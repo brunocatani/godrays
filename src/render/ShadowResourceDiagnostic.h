@@ -11,6 +11,16 @@ namespace godrays::render
     inline constexpr std::size_t outputMergerDetourCapacity = 2;
     inline constexpr std::size_t directionalShadowSchedulingPathCount = 4;
 
+    struct DirectionalShadowExecutorSnapshot
+    {
+        bool readable{};
+        bool dispatchExecutable{};
+        bool dispatchOwnedByExecutable{};
+        std::uintptr_t object{};
+        std::uintptr_t vtable{};
+        std::uintptr_t dispatchTarget{};
+    };
+
     struct DirectionalShadowCascadeSnapshot
     {
         bool readable{};
@@ -20,6 +30,8 @@ namespace godrays::render
         std::int32_t rawFieldEC{};
         std::int32_t rawFieldF0{};
         std::int32_t rawFieldF4{};
+        DirectionalShadowExecutorSnapshot primaryExecutor{};
+        DirectionalShadowExecutorSnapshot secondaryExecutor{};
     };
 
     struct DirectionalShadowResourceSnapshot
@@ -27,13 +39,17 @@ namespace godrays::render
         bool observed{};
         bool shaderResourceBound{};
         bool shaderResourceViewCreated{};
+        bool fullArrayShaderResourceViewCreated{};
         std::uint32_t captureClassMask{};
         std::uint32_t contextTypeMask{};
         std::uint32_t sourceMask{};
         std::uint32_t cascadeMask{};
+        std::uint32_t observedArraySliceMask{};
         std::uint32_t renderTargetCount{};
+        std::uint32_t firstCaptureWindow{};
         std::uintptr_t identity{};
         std::uint64_t observations{};
+        std::uint64_t firstProducerSequence{};
         std::uint32_t width{};
         std::uint32_t height{};
         std::uint32_t textureFormat{};
@@ -46,6 +62,7 @@ namespace godrays::render
         std::uint32_t viewArraySize{};
         std::uint32_t shaderResourceFormat{};
         std::int32_t shaderResourceResult{};
+        std::int32_t fullArrayShaderResourceResult{};
     };
 
     struct ShadowResourceDiagnosticSnapshot
@@ -75,6 +92,7 @@ namespace godrays::render
         std::uint32_t captureWindowCount{};
         std::uint32_t uniqueResources{};
         std::uint32_t schedulingPathMask{};
+        std::uint32_t executorObservationPathMask{};
         std::array<
             std::uint64_t,
             directionalShadowSchedulingPathCount>
@@ -83,6 +101,7 @@ namespace godrays::render
         bool lastImmediateExecutionEligible{};
         std::uint8_t lastSecondaryCommandMode{};
         std::uint32_t lastSourceIndex{};
+        std::uintptr_t lastCommandContext{};
         std::uintptr_t lastGroup{};
         std::uintptr_t lastEntries{};
         std::uint32_t lastCascadeMask{};

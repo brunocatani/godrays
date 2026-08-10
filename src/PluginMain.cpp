@@ -130,7 +130,7 @@ namespace
             camera.origin[1][1],
             camera.origin[1][2]);
         godrays::logging::info(
-            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, deferredCovered={}, OMImplementations={}, windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, group=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
+            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, deferredCovered={}, OMImplementations={}, windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, executorMask=0x{:X}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, group=0x{:X}, commandContext=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
             trigger ? trigger : "unknown",
             shadow.installed,
             shadow.callOwned[0],
@@ -159,6 +159,7 @@ namespace
             shadow.callsites[1],
             shadow.callsites[2],
             shadow.schedulingPathMask,
+            shadow.executorObservationPathMask,
             shadow.schedulingPathCounts[0],
             shadow.schedulingPathCounts[1],
             shadow.schedulingPathCounts[2],
@@ -169,6 +170,7 @@ namespace
             shadow.lastSourceIndex,
             shadow.groupReadable,
             shadow.lastGroup,
+            shadow.lastCommandContext,
             shadow.lastEntries,
             shadow.lastCascadeMask,
             shadow.lastCascadeCount);
@@ -177,14 +179,17 @@ namespace
              ++index) {
             const auto& resource = shadow.resources[index];
             godrays::logging::info(
-                "Directional-shadow snapshot resource {}: id=0x{:X}, observations={}, captureClasses=0x{:X}, contextTypes=0x{:X}, sources=0x{:X}, cascadeMask=0x{:X}, renderTargets={}, {}x{}, format={}, bind=0x{:X}, samples={}, array={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, created={}, result=0x{:08X}.",
+                "Directional-shadow snapshot resource {}: id=0x{:X}, observations={}, firstWindow={}, firstProducerSequence={}, captureClasses=0x{:X}, contextTypes=0x{:X}, sources=0x{:X}, cascadeMask=0x{:X}, observedSliceMask=0x{:X}, renderTargets={}, {}x{}, format={}, bind=0x{:X}, samples={}, array={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, viewCreated={}, viewResult=0x{:08X}, fullArrayCreated={}, fullArrayResult=0x{:08X}.",
                 index,
                 resource.identity,
                 resource.observations,
+                resource.firstCaptureWindow,
+                resource.firstProducerSequence,
                 resource.captureClassMask,
                 resource.contextTypeMask,
                 resource.sourceMask,
                 resource.cascadeMask,
+                resource.observedArraySliceMask,
                 resource.renderTargetCount,
                 resource.width,
                 resource.height,
@@ -199,7 +204,35 @@ namespace
                 resource.shaderResourceFormat,
                 resource.shaderResourceViewCreated,
                 static_cast<std::uint32_t>(
-                    resource.shaderResourceResult));
+                    resource.shaderResourceResult),
+                resource.fullArrayShaderResourceViewCreated,
+                static_cast<std::uint32_t>(
+                    resource.fullArrayShaderResourceResult));
+        }
+        for (std::uint32_t index = 0;
+             index < shadow.lastCascadeCount &&
+             index < shadow.cascades.size();
+             ++index) {
+            const auto& cascade = shadow.cascades[index];
+            const auto& primary = cascade.primaryExecutor;
+            const auto& secondary = cascade.secondaryExecutor;
+            godrays::logging::info(
+                "Directional-shadow snapshot cascade {}: readable={}, camera=0x{:X}, primary=[object=0x{:X},vtable=0x{:X},dispatch=0x{:X},readable={},executable={},owned={}], secondary=[object=0x{:X},vtable=0x{:X},dispatch=0x{:X},readable={},executable={},owned={}].",
+                index,
+                cascade.readable,
+                cascade.camera,
+                primary.object,
+                primary.vtable,
+                primary.dispatchTarget,
+                primary.readable,
+                primary.dispatchExecutable,
+                primary.dispatchOwnedByExecutable,
+                secondary.object,
+                secondary.vtable,
+                secondary.dispatchTarget,
+                secondary.readable,
+                secondary.dispatchExecutable,
+                secondary.dispatchOwnedByExecutable);
         }
 
         if (bootstrap.importInstalled && !bootstrap.importOwned) {

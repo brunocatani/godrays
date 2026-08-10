@@ -133,3 +133,33 @@ if(rearm_validator_result EQUAL 0 OR
   message(FATAL_ERROR
     "Shadow-resource validator did not specifically reject removal of late-producer rearm")
 endif()
+
+string(REPLACE
+  "executorDispatchVtableOffset = 0x160"
+  "executorDispatchVtableOffset = 0x168"
+  invalid_executor_source
+  "${valid_source}")
+if(invalid_executor_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong executor-dispatch offset fixture")
+endif()
+
+set(unsafe_executor_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_executor_dispatch_offset.cpp")
+file(WRITE "${unsafe_executor_fixture}" "${invalid_executor_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_executor_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE executor_validator_result
+  OUTPUT_VARIABLE executor_validator_output
+  ERROR_VARIABLE executor_validator_error)
+string(FIND "${executor_validator_error}"
+  "executorDispatchVtableOffset = 0x160"
+  expected_executor_rejection_at)
+if(executor_validator_result EQUAL 0 OR
+    expected_executor_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong executor-dispatch offset")
+endif()

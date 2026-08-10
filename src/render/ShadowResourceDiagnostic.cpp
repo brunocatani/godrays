@@ -38,11 +38,14 @@ namespace godrays::render
         constexpr std::uintptr_t cascadeEntriesOffset = 0x198;
         constexpr std::uintptr_t cascadeEntryStride = 0x110;
         constexpr std::uintptr_t cascadeCameraOffset = 0x40;
+        constexpr std::uintptr_t cascadePrimaryExecutorOffset = 0x50;
+        constexpr std::uintptr_t cascadeSecondaryExecutorOffset = 0x58;
         constexpr std::uintptr_t cascadeTexelScaleOffset = 0xE0;
         constexpr std::uintptr_t cascadeRawFieldE8Offset = 0xE8;
         constexpr std::uintptr_t cascadeRawFieldECOffset = 0xEC;
         constexpr std::uintptr_t cascadeRawFieldF0Offset = 0xF0;
         constexpr std::uintptr_t cascadeRawFieldF4Offset = 0xF4;
+        constexpr std::uintptr_t executorDispatchVtableOffset = 0x160;
 
         constexpr std::array<std::uint8_t, 18>
             directionalShadowRenderPrologue{
@@ -133,6 +136,7 @@ namespace godrays::render
         {
             bool readable{};
             std::uintptr_t group{};
+            std::uintptr_t commandContext{};
             std::uintptr_t entries{};
             std::uint32_t cascadeMask{};
             std::uint32_t cascadeCount{};
@@ -146,6 +150,7 @@ namespace godrays::render
         {
             ComPtr<IUnknown> identity;
             ComPtr<ID3D11ShaderResourceView> shaderResourceView;
+            ComPtr<ID3D11ShaderResourceView> fullArrayShaderResourceView;
             DirectionalShadowResourceSnapshot observation{};
         };
 
@@ -172,6 +177,8 @@ namespace godrays::render
             directionalShadowSchedulingPathCount>
             schedulingPathCounts{};
         std::atomic<std::uint32_t> schedulingPathMask{};
+        std::atomic<std::uint32_t> executorObservationPathMask{};
+        std::atomic<std::uint64_t> latestProducerSequence{};
         std::atomic<bool> outputMergerInstallAttempted{};
         std::atomic<bool> outputMergerDetourInstalled{};
         std::atomic<bool> outputMergerStrictPassThrough{};
@@ -203,6 +210,12 @@ namespace godrays::render
         thread_local const ActiveDirectionalShadowScope*
             activeDirectionalShadowScope{};
 
+        [[nodiscard]] bool isExecutableAddress(
+            const void* address) noexcept;
+        [[nodiscard]] bool addressBelongsToModule(
+            const void* address,
+            HMODULE expectedModule) noexcept;
+
         template <class Value>
         [[nodiscard]] bool readProcessValue(
             std::uintptr_t address,
@@ -225,6 +238,33 @@ namespace godrays::render
                 value <= 0x00007FFFFFFFFFFFULL;
         }
 
+        void observeExecutorIdentity(
+            std::uintptr_t object,
+            DirectionalShadowExecutorSnapshot& output) noexcept
+        {
+            output = {};
+            output.object = object;
+            if (!plausiblePointer(object) ||
+                !readProcessValue(object, output.vtable) ||
+                !plausiblePointer(output.vtable) ||
+                output.vtable >
+                    (std::numeric_limits<std::uintptr_t>::max)() -
+                        executorDispatchVtableOffset ||
+                !readProcessValue(
+                    output.vtable + executorDispatchVtableOffset,
+                    output.dispatchTarget) ||
+                !plausiblePointer(output.dispatchTarget)) {
+                return;
+            }
+
+            output.readable = true;
+            output.dispatchExecutable = isExecutableAddress(
+                reinterpret_cast<const void*>(output.dispatchTarget));
+            output.dispatchOwnedByExecutable = addressBelongsToModule(
+                reinterpret_cast<const void*>(output.dispatchTarget),
+                GetModuleHandleW(nullptr));
+        }
+
         [[nodiscard]] ComPtr<IUnknown> identity(IUnknown* value) noexcept
         {
             ComPtr<IUnknown> result;
@@ -237,11 +277,13 @@ namespace godrays::render
 
         [[nodiscard]] bool observeGroup(
             std::uintptr_t group,
+            std::uintptr_t commandContext,
             std::uint32_t cascadeMask,
             GroupObservation& output) noexcept
         {
             output = {};
             output.group = group;
+            output.commandContext = commandContext;
             output.cascadeMask = cascadeMask;
             if (!plausiblePointer(group)) {
                 return false;
@@ -274,6 +316,8 @@ namespace godrays::render
                     static_cast<std::uintptr_t>(index) *
                         cascadeEntryStride;
                 auto& cascade = output.cascades[index];
+                std::uintptr_t primaryExecutor{};
+                std::uintptr_t secondaryExecutor{};
                 cascade.readable =
                     readProcessValue(
                         entry + cascadeCameraOffset,
@@ -295,6 +339,20 @@ namespace godrays::render
                         cascade.rawFieldF4) &&
                     plausiblePointer(cascade.camera) &&
                     std::isfinite(cascade.texelScale);
+                if (readProcessValue(
+                        entry + cascadePrimaryExecutorOffset,
+                        primaryExecutor)) {
+                    observeExecutorIdentity(
+                        primaryExecutor,
+                        cascade.primaryExecutor);
+                }
+                if (readProcessValue(
+                        entry + cascadeSecondaryExecutorOffset,
+                        secondaryExecutor)) {
+                    observeExecutorIdentity(
+                        secondaryExecutor,
+                        cascade.secondaryExecutor);
+                }
             }
 
             output.readable = true;
@@ -373,6 +431,7 @@ namespace godrays::render
             const D3D11_TEXTURE2D_DESC& textureDescription,
             const D3D11_DEPTH_STENCIL_VIEW_DESC& viewDescription,
             DXGI_FORMAT format,
+            bool fullArray,
             ComPtr<ID3D11ShaderResourceView>& output) noexcept
         {
             if (!device || !texture || format == DXGI_FORMAT_UNKNOWN ||
@@ -394,7 +453,8 @@ namespace godrays::render
                 description.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DMS;
                 break;
             case D3D11_DSV_DIMENSION_TEXTURE2DARRAY:
-                if (viewDescription.Texture2DArray.ArraySize == 0) {
+                if (viewDescription.Texture2DArray.ArraySize == 0 ||
+                    textureDescription.ArraySize == 0) {
                     return E_INVALIDARG;
                 }
                 description.ViewDimension =
@@ -403,20 +463,25 @@ namespace godrays::render
                     viewDescription.Texture2DArray.MipSlice;
                 description.Texture2DArray.MipLevels = 1;
                 description.Texture2DArray.FirstArraySlice =
-                    viewDescription.Texture2DArray.FirstArraySlice;
+                    fullArray ? 0u :
+                        viewDescription.Texture2DArray.FirstArraySlice;
                 description.Texture2DArray.ArraySize =
-                    viewDescription.Texture2DArray.ArraySize;
+                    fullArray ? textureDescription.ArraySize :
+                        viewDescription.Texture2DArray.ArraySize;
                 break;
             case D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY:
-                if (viewDescription.Texture2DMSArray.ArraySize == 0) {
+                if (viewDescription.Texture2DMSArray.ArraySize == 0 ||
+                    textureDescription.ArraySize == 0) {
                     return E_INVALIDARG;
                 }
                 description.ViewDimension =
                     D3D11_SRV_DIMENSION_TEXTURE2DMSARRAY;
                 description.Texture2DMSArray.FirstArraySlice =
-                    viewDescription.Texture2DMSArray.FirstArraySlice;
+                    fullArray ? 0u :
+                        viewDescription.Texture2DMSArray.FirstArraySlice;
                 description.Texture2DMSArray.ArraySize =
-                    viewDescription.Texture2DMSArray.ArraySize;
+                    fullArray ? textureDescription.ArraySize :
+                        viewDescription.Texture2DMSArray.ArraySize;
                 break;
             default:
                 return E_INVALIDARG;
@@ -425,6 +490,37 @@ namespace godrays::render
                 texture,
                 &description,
                 output.GetAddressOf());
+        }
+
+        [[nodiscard]] std::uint32_t observedArraySliceMask(
+            const D3D11_TEXTURE2D_DESC& texture,
+            const D3D11_DEPTH_STENCIL_VIEW_DESC& view) noexcept
+        {
+            std::uint32_t firstSlice{};
+            std::uint32_t sliceCount{ 1 };
+            if (view.ViewDimension ==
+                D3D11_DSV_DIMENSION_TEXTURE2DARRAY) {
+                firstSlice = view.Texture2DArray.FirstArraySlice;
+                sliceCount = view.Texture2DArray.ArraySize;
+            } else if (view.ViewDimension ==
+                D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY) {
+                firstSlice = view.Texture2DMSArray.FirstArraySlice;
+                sliceCount = view.Texture2DMSArray.ArraySize;
+            }
+
+            const auto trackedSliceCount = (std::min)(
+                texture.ArraySize,
+                std::uint32_t{ 32 });
+            if (sliceCount == 0 || firstSlice >= trackedSliceCount) {
+                return 0;
+            }
+            const auto boundedCount = (std::min)(
+                sliceCount,
+                trackedSliceCount - firstSlice);
+            const auto lowBits = boundedCount == 32 ?
+                (std::numeric_limits<std::uint32_t>::max)() :
+                (std::uint32_t{ 1 } << boundedCount) - 1;
+            return lowBits << firstSlice;
         }
 
         [[nodiscard]] bool isExecutableAddress(const void* address) noexcept
@@ -908,6 +1004,37 @@ namespace godrays::render
                 return;
             }
 
+            D3D11_TEXTURE2D_DESC textureDescription{};
+            D3D11_DEPTH_STENCIL_VIEW_DESC viewDescription{};
+            depthTexture->GetDesc(&textureDescription);
+            depthView->GetDesc(&viewDescription);
+            std::uint32_t width{};
+            std::uint32_t height{};
+            if (!depthExtent(
+                    textureDescription,
+                    viewDescription,
+                    width,
+                    height)) {
+                return;
+            }
+
+            std::uint32_t firstArraySlice{};
+            std::uint32_t viewArraySize{ 1 };
+            if (viewDescription.ViewDimension ==
+                D3D11_DSV_DIMENSION_TEXTURE2DARRAY) {
+                firstArraySlice =
+                    viewDescription.Texture2DArray.FirstArraySlice;
+                viewArraySize = viewDescription.Texture2DArray.ArraySize;
+            } else if (viewDescription.ViewDimension ==
+                D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY) {
+                firstArraySlice =
+                    viewDescription.Texture2DMSArray.FirstArraySlice;
+                viewArraySize = viewDescription.Texture2DMSArray.ArraySize;
+            }
+            const auto sliceMask = observedArraySliceMask(
+                textureDescription,
+                viewDescription);
+
             successfulCaptures.fetch_add(1, std::memory_order_relaxed);
             if (scope) {
                 scopedCaptures.fetch_add(1, std::memory_order_relaxed);
@@ -917,11 +1044,15 @@ namespace godrays::render
                     std::size_t resourceIndex) noexcept {
                     const auto firstScopedCorrelation = scope &&
                         (retained.observation.captureClassMask & 0x1u) == 0;
+                    const auto previousSliceMask =
+                        retained.observation.observedArraySliceMask;
                     retained.observation.captureClassMask |=
                         captureClassMask;
                     retained.observation.contextTypeMask |=
                         contextTypeMask;
                     retained.observation.sourceMask |= sourceBit;
+                    retained.observation.observedArraySliceMask |=
+                        sliceMask;
                     if (group) {
                         retained.observation.cascadeMask |=
                             group->cascadeMask;
@@ -931,6 +1062,17 @@ namespace godrays::render
                             retained.observation.renderTargetCount,
                             renderTargetCount);
                     ++retained.observation.observations;
+                    if (previousSliceMask !=
+                        retained.observation.observedArraySliceMask) {
+                        logging::info(
+                            "Directional-shadow DSV resource #{} slice coverage advanced: id=0x{:X}, previous=0x{:X}, current=0x{:X}, observedView=[{},{}].",
+                            resourceIndex,
+                            retained.observation.identity,
+                            previousSliceMask,
+                            retained.observation.observedArraySliceMask,
+                            firstArraySlice,
+                            viewArraySize);
+                    }
                     if (firstScopedCorrelation) {
                         logging::info(
                             "Correlated retained DSV resource #{} with directional-shadow callsite {}: id=0x{:X}, {}x{}, contextTypes=0x{:X}, cascadeMask=0x{:X}, group=0x{:X}, entries=0x{:X}, cascades={}, groupReadable={}.",
@@ -970,34 +1112,6 @@ namespace godrays::render
                 }
             }
 
-            D3D11_TEXTURE2D_DESC textureDescription{};
-            D3D11_DEPTH_STENCIL_VIEW_DESC viewDescription{};
-            depthTexture->GetDesc(&textureDescription);
-            depthView->GetDesc(&viewDescription);
-            std::uint32_t width{};
-            std::uint32_t height{};
-            if (!depthExtent(
-                    textureDescription,
-                    viewDescription,
-                    width,
-                    height)) {
-                return;
-            }
-
-            std::uint32_t firstArraySlice{};
-            std::uint32_t viewArraySize{ 1 };
-            if (viewDescription.ViewDimension ==
-                D3D11_DSV_DIMENSION_TEXTURE2DARRAY) {
-                firstArraySlice =
-                    viewDescription.Texture2DArray.FirstArraySlice;
-                viewArraySize = viewDescription.Texture2DArray.ArraySize;
-            } else if (viewDescription.ViewDimension ==
-                D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY) {
-                firstArraySlice =
-                    viewDescription.Texture2DMSArray.FirstArraySlice;
-                viewArraySize = viewDescription.Texture2DMSArray.ArraySize;
-            }
-
             const auto srvFormat = shaderResourceFormat(
                 textureDescription.Format,
                 viewDescription.Format);
@@ -1008,7 +1122,28 @@ namespace godrays::render
                 textureDescription,
                 viewDescription,
                 srvFormat,
+                false,
                 shaderResourceView);
+            ComPtr<ID3D11ShaderResourceView>
+                fullArrayShaderResourceView;
+            auto fullArraySrvResult = srvResult;
+            const auto arrayView =
+                viewDescription.ViewDimension ==
+                    D3D11_DSV_DIMENSION_TEXTURE2DARRAY ||
+                viewDescription.ViewDimension ==
+                    D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY;
+            if (arrayView && textureDescription.ArraySize > 1) {
+                fullArraySrvResult = createDepthShaderResourceView(
+                    device,
+                    depthTexture.Get(),
+                    textureDescription,
+                    viewDescription,
+                    srvFormat,
+                    true,
+                    fullArrayShaderResourceView);
+            } else {
+                fullArrayShaderResourceView = shaderResourceView;
+            }
 
             DirectionalShadowResourceSnapshot observation{
                 .observed = true,
@@ -1017,14 +1152,22 @@ namespace godrays::render
                         D3D11_BIND_SHADER_RESOURCE) != 0,
                 .shaderResourceViewCreated =
                     SUCCEEDED(srvResult) && shaderResourceView,
+                .fullArrayShaderResourceViewCreated =
+                    SUCCEEDED(fullArraySrvResult) &&
+                    fullArrayShaderResourceView,
                 .captureClassMask = captureClassMask,
                 .contextTypeMask = contextTypeMask,
                 .sourceMask = sourceBit,
                 .cascadeMask = group ? group->cascadeMask : 0u,
+                .observedArraySliceMask = sliceMask,
                 .renderTargetCount = renderTargetCount,
+                .firstCaptureWindow = captureWindowCount.load(
+                    std::memory_order_acquire),
                 .identity = reinterpret_cast<std::uintptr_t>(
                     depthIdentity.Get()),
                 .observations = 1,
+                .firstProducerSequence = latestProducerSequence.load(
+                    std::memory_order_acquire),
                 .width = width,
                 .height = height,
                 .textureFormat = static_cast<std::uint32_t>(
@@ -1040,7 +1183,8 @@ namespace godrays::render
                 .viewArraySize = viewArraySize,
                 .shaderResourceFormat = static_cast<std::uint32_t>(
                     srvFormat),
-                .shaderResourceResult = srvResult
+                .shaderResourceResult = srvResult,
+                .fullArrayShaderResourceResult = fullArraySrvResult
             };
 
             bool inserted{};
@@ -1061,6 +1205,8 @@ namespace godrays::render
                     retainedResources[resourceIndex] = {
                         .identity = std::move(depthIdentity),
                         .shaderResourceView = std::move(shaderResourceView),
+                        .fullArrayShaderResourceView =
+                            std::move(fullArrayShaderResourceView),
                         .observation = observation
                     };
                     inserted = true;
@@ -1071,9 +1217,11 @@ namespace godrays::render
             }
 
             logging::info(
-                "Bounded output-merger census observed DSV resource #{}: id=0x{:X}, captureClasses=0x{:X}, contextTypes=0x{:X}, sources=0x{:X}, cascadeMask=0x{:X}, renderTargets={}, {}x{}, textureFormat={}, bind=0x{:X}, samples={}, textureArray={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, created={}, result=0x{:08X}; group=0x{:X}, entries=0x{:X}, cascadeCount={}, groupReadable={}.",
+                "Bounded output-merger census observed DSV resource #{}: id=0x{:X}, window={}, producerSequence={}, captureClasses=0x{:X}, contextTypes=0x{:X}, sources=0x{:X}, cascadeMask=0x{:X}, renderTargets={}, {}x{}, textureFormat={}, bind=0x{:X}, samples={}, textureArray={}, DSV format={}, dimension={}, slices=[{},{}], observedSliceMask=0x{:X}, SRV format={}, viewCreated={}, viewResult=0x{:08X}, fullArrayCreated={}, fullArrayResult=0x{:08X}; group=0x{:X}, entries=0x{:X}, cascadeCount={}, groupReadable={}.",
                 resourceIndex,
                 observation.identity,
+                observation.firstCaptureWindow,
+                observation.firstProducerSequence,
                 observation.captureClassMask,
                 observation.contextTypeMask,
                 observation.sourceMask,
@@ -1089,9 +1237,13 @@ namespace godrays::render
                 observation.viewDimension,
                 observation.firstArraySlice,
                 observation.viewArraySize,
+                observation.observedArraySliceMask,
                 observation.shaderResourceFormat,
                 observation.shaderResourceViewCreated,
                 static_cast<std::uint32_t>(observation.shaderResourceResult),
+                observation.fullArrayShaderResourceViewCreated,
+                static_cast<std::uint32_t>(
+                    observation.fullArrayShaderResourceResult),
                 group ? group->group : 0u,
                 group ? group->entries : 0u,
                 group ? group->cascadeCount : 0u,
@@ -1217,13 +1369,13 @@ namespace godrays::render
                 window);
         }
 
-        void observeDirectionalShadowScheduling(
+        [[nodiscard]] std::uint32_t observeDirectionalShadowScheduling(
             std::uint32_t sourceIndex) noexcept
         {
             if (!threadedRendererPredicate ||
                 !immediateExecutionPredicate ||
                 !secondaryCommandMode) {
-                return;
+                return directionalShadowSchedulingPathCount;
             }
             const auto threadedRenderer =
                 threadedRendererPredicate() != 0;
@@ -1256,6 +1408,57 @@ namespace godrays::render
                     immediateExecutionEligible,
                     secondaryMode);
             }
+            return path;
+        }
+
+        void logExecutorObservationIfNeeded(
+            std::uint32_t schedulingPath,
+            std::uint32_t sourceIndex,
+            const GroupObservation& group) noexcept
+        {
+            if (!group.readable ||
+                schedulingPath >= directionalShadowSchedulingPathCount) {
+                return;
+            }
+            const auto pathBit = 1u << schedulingPath;
+            const auto previous = executorObservationPathMask.fetch_or(
+                pathBit,
+                std::memory_order_acq_rel);
+            if ((previous & pathBit) != 0) {
+                return;
+            }
+
+            logging::info(
+                "Directional-shadow executor group first observed on scheduling path {} at callsite {}: group=0x{:X}, commandContext=0x{:X}, entries=0x{:X}, cascadeMask=0x{:X}, cascades={}.",
+                schedulingPath,
+                sourceIndex,
+                group.group,
+                group.commandContext,
+                group.entries,
+                group.cascadeMask,
+                group.cascadeCount);
+            for (std::uint32_t index = 0;
+                 index < group.cascadeCount;
+                 ++index) {
+                const auto& cascade = group.cascades[index];
+                const auto& primary = cascade.primaryExecutor;
+                const auto& secondary = cascade.secondaryExecutor;
+                logging::info(
+                    "Directional-shadow executor cascade {}: primary=[object=0x{:X},vtable=0x{:X},dispatch=0x{:X},readable={},executable={},owned={}], secondary=[object=0x{:X},vtable=0x{:X},dispatch=0x{:X},readable={},executable={},owned={}].",
+                    index,
+                    primary.object,
+                    primary.vtable,
+                    primary.dispatchTarget,
+                    primary.readable,
+                    primary.dispatchExecutable,
+                    primary.dispatchOwnedByExecutable,
+                    secondary.object,
+                    secondary.vtable,
+                    secondary.dispatchTarget,
+                    secondary.readable,
+                    secondary.dispatchExecutable,
+                    secondary.dispatchOwnedByExecutable);
+            }
         }
 
         void invokeDirectionalShadowHook(
@@ -1265,17 +1468,28 @@ namespace godrays::render
             std::uint32_t cascadeMask,
             std::uintptr_t renderMode) noexcept
         {
-            hookInvocations.fetch_add(1, std::memory_order_relaxed);
+            const auto producerSequence = hookInvocations.fetch_add(
+                1,
+                std::memory_order_relaxed) + 1;
+            latestProducerSequence.store(
+                producerSequence,
+                std::memory_order_release);
             rearmCaptureForLateDirectionalShadow();
-            observeDirectionalShadowScheduling(sourceIndex);
+            const auto schedulingPath =
+                observeDirectionalShadowScheduling(sourceIndex);
             GroupObservation groupObservation;
             if (captureRequested.load(std::memory_order_acquire)) {
                 try {
                     (void)observeGroup(
                         group,
+                        commandContext,
                         cascadeMask,
                         groupObservation);
                     recordGroupObservation(
+                        sourceIndex,
+                        groupObservation);
+                    logExecutorObservationIfNeeded(
+                        schedulingPath,
                         sourceIndex,
                         groupObservation);
                     if (!outputMergerDetourInstalled.load(
@@ -1535,6 +1749,8 @@ namespace godrays::render
             result.groupReadable = lastGroupObservation.readable;
             result.lastSourceIndex = lastSourceIndex;
             result.lastGroup = lastGroupObservation.group;
+            result.lastCommandContext =
+                lastGroupObservation.commandContext;
             result.lastEntries = lastGroupObservation.entries;
             result.lastCascadeMask = lastGroupObservation.cascadeMask;
             result.lastCascadeCount =
@@ -1600,6 +1816,9 @@ namespace godrays::render
             std::memory_order_relaxed);
         result.schedulingPathMask = schedulingPathMask.load(
             std::memory_order_relaxed);
+        result.executorObservationPathMask =
+            executorObservationPathMask.load(
+                std::memory_order_relaxed);
         for (std::size_t index = 0;
              index < schedulingPathCounts.size();
              ++index) {
