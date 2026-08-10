@@ -550,7 +550,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo depth reconstruction, native directional-shadow resource/cascade diagnostics, DFLight final shadow-constant capture, and native weather/cell Godrays-data diagnostic mode; matching live depth remains false-colored per eye at final atlas submission.");
+            "FO4VR Godrays loaded in stereo depth reconstruction, native directional-shadow resource/cascade diagnostics, exact DFLight final shadow-constant and PS t5 shadow-array identity capture, and native weather/cell Godrays-data diagnostic mode; matching live depth remains false-colored per eye at final atlas submission.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

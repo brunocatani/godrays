@@ -1,8 +1,12 @@
 #include "PCH.h"
 
 #include "render/DFLightShadowDiagnostic.h"
+#include "render/ShadowResourceDiagnostic.h"
 
 #include "support/Logger.h"
+
+#include <d3d11.h>
+#include <wrl/client.h>
 
 #include <array>
 #include <bit>
@@ -17,14 +21,48 @@ namespace godrays::render
     {
         // Independently verified against raw Fallout4VR.exe 1.2.72
         // disassembly and the unpacked executable. BSDFLightShader vtable
-        // slot 3 stages the final per-eye directional-shadow constants.
+        // slot 3 stages the final per-eye directional-shadow constants. Slot
+        // 9 selects the directional cascade resource and writes its resolved
+        // SRV into the pixel-stage t4/t5 cache before the state flush.
         constexpr std::uintptr_t dFLightVtableRva = 0x030BF3C8;
         constexpr std::size_t techniqueSetupSlot = 3;
         constexpr std::uintptr_t techniqueSetupRva = 0x02922810;
+        constexpr std::size_t geometrySetupSlot = 9;
+        constexpr std::uintptr_t geometrySetupRva = 0x0291DCA0;
         constexpr std::size_t passDescriptorOffset = 0x48;
+        constexpr std::size_t passShadowOwnerHandleOffset = 0x38;
+        constexpr std::size_t passCascadeIndexOffset = 0x4D;
         constexpr std::uint32_t directionalDescriptorMask = 0x00000003;
         constexpr std::uint32_t ambientDescriptorMask = 0x00020000;
         constexpr std::uint32_t characterDescriptorMask = 0x04000000;
+
+        // Raw geometry setup at 0x1429205CF selects the current 0x110-byte
+        // cascade entry, reads its native resource ID at +0x60, and sends that
+        // ID to raw helper 0x141DBA470 for PS slots 4 and 5. The helper remaps
+        // the ID and writes the resolved ID3D11ShaderResourceView into the
+        // active renderer state cache at +0x3E0 + slot*8. Raw immediate helper
+        // 0x141D90BA0 consumes that same cache through the D3D11
+        // PSSetShaderResources vtable slot +0x40.
+        constexpr std::uintptr_t ownerSelectionRva = 0x029205CF;
+        constexpr std::uintptr_t shadowBindingPairRva = 0x029208D3;
+        constexpr std::uintptr_t resourceResolverRva = 0x01DBA470;
+        constexpr std::uintptr_t pixelShaderDirectWrapperRva = 0x01D90BE2;
+        constexpr std::size_t shadowOwnerCascadeCountOffset = 0x190;
+        constexpr std::size_t shadowOwnerEntriesOffset = 0x198;
+        constexpr std::size_t cascadeEntryStride = 0x110;
+        constexpr std::size_t cascadeEntryResourceIdOffset = 0x60;
+        constexpr std::size_t maximumCascadeEntries = 8;
+        constexpr std::uintptr_t resourceIdRemapRva = 0x038AD60C;
+        constexpr std::uintptr_t resourceTableRva = 0x0623B960;
+        constexpr std::size_t resourceTableStride = 0x98;
+        constexpr std::uintptr_t activeRendererContextRva = 0x06235AC8;
+        constexpr std::uintptr_t fallbackRendererContextRva = 0x06235AC0;
+        constexpr std::size_t rendererStateOffset = 0x1EE0;
+        constexpr std::size_t pixelShaderResourceCacheOffset = 0x3E0;
+        constexpr std::size_t pixelShaderShadowSlot = 5;
+        constexpr std::uint32_t expectedShadowWidth = 8192;
+        constexpr std::uint32_t expectedShadowHeight = 8192;
+        constexpr std::uint32_t expectedShadowArraySize = 4;
 
         // Raw slot-3 disassembly establishes these compiled-program and
         // constant-staging fields. Metadata bytes are float offsets into the
@@ -67,11 +105,70 @@ namespace godrays::render
             std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 },
         };
 
+        constexpr std::array<std::byte, 41> geometrySetupIdentity{
+            std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0xC4 },
+            std::byte{ 0x4C }, std::byte{ 0x89 }, std::byte{ 0x40 },
+            std::byte{ 0x18 }, std::byte{ 0x48 }, std::byte{ 0x89 },
+            std::byte{ 0x50 }, std::byte{ 0x10 }, std::byte{ 0x55 },
+            std::byte{ 0x53 }, std::byte{ 0x41 }, std::byte{ 0x54 },
+            std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0xA8 },
+            std::byte{ 0x98 }, std::byte{ 0xFD }, std::byte{ 0xFF },
+            std::byte{ 0xFF }, std::byte{ 0x48 }, std::byte{ 0x81 },
+            std::byte{ 0xEC }, std::byte{ 0x50 }, std::byte{ 0x03 },
+            std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x49 },
+            std::byte{ 0x8B }, std::byte{ 0x58 }, std::byte{ 0x08 },
+            std::byte{ 0x48 }, std::byte{ 0x89 }, std::byte{ 0x70 },
+            std::byte{ 0x08 }, std::byte{ 0x48 }, std::byte{ 0x89 },
+            std::byte{ 0x78 }, std::byte{ 0xE0 },
+        };
+
+        constexpr std::array<std::byte, 48> ownerSelectionIdentity{
+            std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x85 }, std::byte{ 0x78 }, std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x48 },
+            std::byte{ 0x8B }, std::byte{ 0x5C }, std::byte{ 0x24 }, std::byte{ 0x50 }, std::byte{ 0x41 }, std::byte{ 0x8B }, std::byte{ 0xD7 }, std::byte{ 0x0F },
+            std::byte{ 0xB6 }, std::byte{ 0x48 }, std::byte{ 0x4D }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x83 }, std::byte{ 0x98 }, std::byte{ 0x01 },
+            std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x48 }, std::byte{ 0x69 }, std::byte{ 0xC9 }, std::byte{ 0x10 }, std::byte{ 0x01 }, std::byte{ 0x00 },
+            std::byte{ 0x00 }, std::byte{ 0x8B }, std::byte{ 0x44 }, std::byte{ 0x01 }, std::byte{ 0x60 }, std::byte{ 0xB9 }, std::byte{ 0x0A }, std::byte{ 0x00 },
+            std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x89 }, std::byte{ 0x85 }, std::byte{ 0x78 }, std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+        };
+
+        constexpr std::array<std::byte, 40> shadowBindingPairIdentity{
+            std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0x85 }, std::byte{ 0x78 }, std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0xBA },
+            std::byte{ 0x04 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0xCD }, std::byte{ 0xE8 },
+            std::byte{ 0x89 }, std::byte{ 0x9B }, std::byte{ 0x49 }, std::byte{ 0xFF }, std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0x85 }, std::byte{ 0x78 },
+            std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0xBA }, std::byte{ 0x05 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+            std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0xCD }, std::byte{ 0xE8 }, std::byte{ 0x75 }, std::byte{ 0x9B }, std::byte{ 0x49 }, std::byte{ 0xFF },
+        };
+
+        constexpr std::array<std::byte, 40> resourceResolverIdentity{
+            std::byte{ 0x49 }, std::byte{ 0x63 }, std::byte{ 0xC0 }, std::byte{ 0x4C }, std::byte{ 0x63 }, std::byte{ 0x84 }, std::byte{ 0x81 }, std::byte{ 0xFC },
+            std::byte{ 0x15 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x05 }, std::byte{ 0x46 }, std::byte{ 0xB6 },
+            std::byte{ 0x47 }, std::byte{ 0x04 }, std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x0D }, std::byte{ 0xD7 }, std::byte{ 0x14 }, std::byte{ 0x48 },
+            std::byte{ 0x04 }, std::byte{ 0x4D }, std::byte{ 0x69 }, std::byte{ 0xC0 }, std::byte{ 0x98 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+            std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0x0C }, std::byte{ 0x08 }, std::byte{ 0x48 }, std::byte{ 0x85 }, std::byte{ 0xC0 }, std::byte{ 0x75 },
+        };
+
+        constexpr std::array<std::byte, 80> pixelShaderDirectWrapperIdentity{
+            std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x0D }, std::byte{ 0xC7 }, std::byte{ 0x4E }, std::byte{ 0x4A }, std::byte{ 0x04 }, std::byte{ 0xBB },
+            std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x4C }, std::byte{ 0x8D }, std::byte{ 0x4C }, std::byte{ 0x24 },
+            std::byte{ 0x40 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x01 }, std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0xC3 }, std::byte{ 0x8B },
+            std::byte{ 0xD7 }, std::byte{ 0xFF }, std::byte{ 0x50 }, std::byte{ 0x40 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x15 }, std::byte{ 0xC3 },
+            std::byte{ 0x4E }, std::byte{ 0x4A }, std::byte{ 0x04 }, std::byte{ 0x48 }, std::byte{ 0x85 }, std::byte{ 0xD2 }, std::byte{ 0x75 }, std::byte{ 0x07 },
+            std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x15 }, std::byte{ 0xAF }, std::byte{ 0x4E }, std::byte{ 0x4A }, std::byte{ 0x04 }, std::byte{ 0x48 },
+            std::byte{ 0x8B }, std::byte{ 0x44 }, std::byte{ 0x24 }, std::byte{ 0x40 }, std::byte{ 0x48 }, std::byte{ 0x81 }, std::byte{ 0xC2 }, std::byte{ 0xE0 },
+            std::byte{ 0x1E }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x8B }, std::byte{ 0xCF }, std::byte{ 0xD3 }, std::byte{ 0xE3 }, std::byte{ 0x48 },
+            std::byte{ 0x89 }, std::byte{ 0x84 }, std::byte{ 0xFA }, std::byte{ 0xE0 }, std::byte{ 0x03 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0xF7 },
+            std::byte{ 0xD3 }, std::byte{ 0x21 }, std::byte{ 0x5A }, std::byte{ 0x14 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x5C }, std::byte{ 0x24 },
+        };
+
         using TechniqueSetupFunction = void(__fastcall*)(
             void* receiver,
             void* pass,
             void* compiledProgram,
             void* techniqueState);
+        using GeometrySetupFunction = void(__fastcall*)(
+            void* receiver,
+            void* pass,
+            void* compiledProgram);
 
         struct CapturePayload
         {
@@ -92,6 +189,32 @@ namespace godrays::render
             std::uint32_t matrixNonZeroMask{};
         };
 
+        struct BindingCapturePayload
+        {
+            std::uint32_t descriptor{};
+            std::uintptr_t pass{};
+            std::uintptr_t shadowOwner{};
+            std::uintptr_t entries{};
+            std::uint32_t cascadeIndex{};
+            std::int32_t resourceId{ -1 };
+            std::int32_t remappedResourceIndex{ -1 };
+            std::uintptr_t resolvedShaderResourceView{};
+            std::uintptr_t cachedShaderResourceView{};
+            bool cacheMatches{};
+            std::uintptr_t textureIdentity{};
+            std::uint32_t textureWidth{};
+            std::uint32_t textureHeight{};
+            std::uint32_t textureArraySize{};
+            std::uint32_t textureFormat{};
+            std::uint32_t textureBindFlags{};
+            std::uint32_t textureSampleCount{};
+            std::uint32_t viewFormat{};
+            std::uint32_t viewDimension{};
+            std::uint32_t firstArraySlice{};
+            std::uint32_t viewArraySize{};
+            bool textureContractValid{};
+        };
+
         struct PointerPatchOutcome
         {
             bool owned{};
@@ -101,9 +224,14 @@ namespace godrays::render
 
         std::mutex lifecycleMutex;
         TechniqueSetupFunction originalTechniqueSetup{};
+        GeometrySetupFunction originalGeometrySetup{};
         void** techniqueSetupCell{};
+        void** geometrySetupCell{};
+        std::byte* executableImage{};
+        std::size_t executableImageExtent{};
         std::atomic_bool installed{};
         std::atomic_bool identityVerified{};
+        std::atomic_bool geometryIdentityVerified{};
         std::atomic_bool protectionRestored{};
         std::atomic_uint64_t invocations{};
         std::atomic_uint64_t directionalInvocations{};
@@ -132,6 +260,49 @@ namespace godrays::render
             capturedMatrixBits{};
         std::atomic_uint32_t capturedMatrixFiniteMask{};
         std::atomic_uint32_t capturedMatrixNonZeroMask{};
+
+        std::atomic_uint64_t geometryInvocations{};
+        std::atomic_uint64_t directionalGeometryInvocations{};
+        std::atomic_uint64_t successfulBindingCaptures{};
+        std::atomic_uint64_t rejectedBindingCaptures{};
+        std::atomic_uint32_t lastGeometryDescriptor{};
+        std::atomic_bool firstBindingReportQueued{};
+        std::atomic_bool firstBindingReportCompleted{};
+        std::atomic_uint64_t firstBindingReportQueueFailures{};
+        std::atomic_flag bindingCaptureWriter = ATOMIC_FLAG_INIT;
+        std::atomic_uint64_t bindingCaptureSequence{};
+        std::atomic_uint32_t capturedBindingDescriptor{};
+        std::atomic_uintptr_t capturedBindingPass{};
+        std::atomic_uintptr_t capturedShadowOwner{};
+        std::atomic_uintptr_t capturedEntries{};
+        std::atomic_uint32_t capturedCascadeIndex{};
+        std::atomic_int32_t capturedResourceId{ -1 };
+        std::atomic_int32_t capturedRemappedResourceIndex{ -1 };
+        std::atomic_uintptr_t capturedResolvedShaderResourceView{};
+        std::atomic_uintptr_t capturedCachedShaderResourceView{};
+        std::atomic_bool capturedCacheMatches{};
+        std::atomic_uintptr_t capturedTextureIdentity{};
+        std::atomic_uint32_t capturedTextureWidth{};
+        std::atomic_uint32_t capturedTextureHeight{};
+        std::atomic_uint32_t capturedTextureArraySize{};
+        std::atomic_uint32_t capturedTextureFormat{};
+        std::atomic_uint32_t capturedTextureBindFlags{};
+        std::atomic_uint32_t capturedTextureSampleCount{};
+        std::atomic_uint32_t capturedViewFormat{};
+        std::atomic_uint32_t capturedViewDimension{};
+        std::atomic_uint32_t capturedFirstArraySlice{};
+        std::atomic_uint32_t capturedViewArraySize{};
+        std::atomic_bool capturedTextureContractValid{};
+
+        void __fastcall hookTechniqueSetup(
+            void* receiver,
+            void* pass,
+            void* compiledProgram,
+            void* techniqueState) noexcept;
+        void __fastcall hookGeometrySetup(
+            void* receiver,
+            void* pass,
+            void* compiledProgram) noexcept;
 
         DWORD WINAPI reportFirstCapture(void*) noexcept
         {
@@ -162,6 +333,36 @@ namespace godrays::render
                     1,
                     std::memory_order_relaxed);
                 firstCaptureReportQueued.store(false, std::memory_order_release);
+            }
+        }
+
+        DWORD WINAPI reportFirstBindingCapture(void*) noexcept
+        {
+            firstBindingReportCompleted.store(true, std::memory_order_release);
+            logDFLightShadowDiagnosticSnapshot("FirstBindingWorker");
+            return 0;
+        }
+
+        void queueFirstBindingCaptureReport() noexcept
+        {
+            bool expected = false;
+            if (!firstBindingReportQueued.compare_exchange_strong(
+                    expected,
+                    true,
+                    std::memory_order_acq_rel,
+                    std::memory_order_relaxed)) {
+                return;
+            }
+            if (!QueueUserWorkItem(
+                    reportFirstBindingCapture,
+                    nullptr,
+                    WT_EXECUTEDEFAULT)) {
+                firstBindingReportQueueFailures.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                firstBindingReportQueued.store(
+                    false,
+                    std::memory_order_release);
             }
         }
 
@@ -254,6 +455,34 @@ namespace godrays::render
             return true;
         }
 
+        [[nodiscard]] bool checkedIndexedOffset(
+            std::size_t index,
+            std::size_t stride,
+            std::size_t tail,
+            std::size_t& offset) noexcept
+        {
+            if (stride != 0 &&
+                index >
+                    (std::numeric_limits<std::size_t>::max() - tail) /
+                        stride) {
+                return false;
+            }
+            offset = index * stride + tail;
+            return true;
+        }
+
+        template <class T>
+        [[nodiscard]] bool readImageValue(
+            std::size_t offset,
+            T& value) noexcept
+        {
+            if (!executableImage || offset > executableImageExtent ||
+                sizeof(value) > executableImageExtent - offset) {
+                return false;
+            }
+            return readValue(executableImage, offset, value);
+        }
+
         [[nodiscard]] bool readConstantBlock(
             const void* staging,
             std::uint8_t location,
@@ -285,6 +514,18 @@ namespace godrays::render
             return cell ? ReadPointerAcquire(
                               reinterpret_cast<void* const volatile*>(cell)) :
                           nullptr;
+        }
+
+        [[nodiscard]] bool ownsTechniqueHook() noexcept
+        {
+            return readPointerCell(techniqueSetupCell) ==
+                reinterpret_cast<void*>(&hookTechniqueSetup);
+        }
+
+        [[nodiscard]] bool ownsGeometryHook() noexcept
+        {
+            return readPointerCell(geometrySetupCell) ==
+                reinterpret_cast<void*>(&hookGeometrySetup);
         }
 
         [[nodiscard]] PointerPatchOutcome patchPointerCell(
@@ -566,6 +807,314 @@ namespace godrays::render
             publishCapture(payload);
         }
 
+        [[nodiscard]] bool buildBindingCapture(
+            void* pass,
+            BindingCapturePayload& payload) noexcept
+        {
+            payload.pass = reinterpret_cast<std::uintptr_t>(pass);
+            std::uintptr_t shadowOwnerHandle{};
+            if (!readValue(
+                    pass,
+                    passDescriptorOffset,
+                    payload.descriptor) ||
+                !readValue(
+                    pass,
+                    passShadowOwnerHandleOffset,
+                    shadowOwnerHandle) ||
+                !readValue(
+                    reinterpret_cast<const void*>(shadowOwnerHandle),
+                    0,
+                    payload.shadowOwner)) {
+                return false;
+            }
+
+            std::uint8_t cascadeIndex{};
+            std::uint32_t cascadeCount{};
+            if (!readValue(
+                    pass,
+                    passCascadeIndexOffset,
+                    cascadeIndex) ||
+                !readValue(
+                    reinterpret_cast<const void*>(payload.shadowOwner),
+                    shadowOwnerCascadeCountOffset,
+                    cascadeCount) ||
+                !readValue(
+                    reinterpret_cast<const void*>(payload.shadowOwner),
+                    shadowOwnerEntriesOffset,
+                    payload.entries) ||
+                cascadeCount == 0 ||
+                cascadeCount > maximumCascadeEntries ||
+                cascadeIndex >= cascadeCount) {
+                return false;
+            }
+            payload.cascadeIndex = cascadeIndex;
+
+            std::size_t resourceIdOffset{};
+            if (!checkedIndexedOffset(
+                    payload.cascadeIndex,
+                    cascadeEntryStride,
+                    cascadeEntryResourceIdOffset,
+                    resourceIdOffset) ||
+                !readValue(
+                    reinterpret_cast<const void*>(payload.entries),
+                    resourceIdOffset,
+                    payload.resourceId) ||
+                payload.resourceId < 0) {
+                return false;
+            }
+
+            std::size_t remapOffset{};
+            if (!checkedIndexedOffset(
+                    static_cast<std::size_t>(payload.resourceId),
+                    sizeof(std::int32_t),
+                    resourceIdRemapRva,
+                    remapOffset) ||
+                !readImageValue(
+                    remapOffset,
+                    payload.remappedResourceIndex) ||
+                payload.remappedResourceIndex < 0) {
+                return false;
+            }
+
+            std::size_t resourceOffset{};
+            if (!checkedIndexedOffset(
+                    static_cast<std::size_t>(
+                        payload.remappedResourceIndex),
+                    resourceTableStride,
+                    resourceTableRva,
+                    resourceOffset) ||
+                !readImageValue(
+                    resourceOffset,
+                    payload.resolvedShaderResourceView) ||
+                payload.resolvedShaderResourceView == 0) {
+                return false;
+            }
+
+            std::uintptr_t rendererContext{};
+            if (!readImageValue(
+                    activeRendererContextRva,
+                    rendererContext)) {
+                return false;
+            }
+            if (rendererContext == 0 &&
+                !readImageValue(
+                    fallbackRendererContextRva,
+                    rendererContext)) {
+                return false;
+            }
+            std::size_t cachedSlotOffset{};
+            if (rendererContext == 0 ||
+                !checkedIndexedOffset(
+                    pixelShaderShadowSlot,
+                    sizeof(void*),
+                    rendererStateOffset +
+                        pixelShaderResourceCacheOffset,
+                    cachedSlotOffset) ||
+                !readValue(
+                    reinterpret_cast<const void*>(rendererContext),
+                    cachedSlotOffset,
+                    payload.cachedShaderResourceView)) {
+                return false;
+            }
+            payload.cacheMatches =
+                payload.cachedShaderResourceView ==
+                payload.resolvedShaderResourceView;
+            if (!payload.cacheMatches) {
+                return false;
+            }
+
+            auto* shaderResourceView =
+                reinterpret_cast<ID3D11ShaderResourceView*>(
+                    payload.resolvedShaderResourceView);
+            void** viewVtable{};
+            void* getResourceMethod{};
+            void* getDescriptionMethod{};
+            if (!readValue(shaderResourceView, 0, viewVtable) ||
+                !readValue(
+                    viewVtable,
+                    7 * sizeof(void*),
+                    getResourceMethod) ||
+                !readValue(
+                    viewVtable,
+                    8 * sizeof(void*),
+                    getDescriptionMethod) ||
+                !isExecutableRange(getResourceMethod, 1) ||
+                !isExecutableRange(getDescriptionMethod, 1)) {
+                return false;
+            }
+
+            Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+            shaderResourceView->GetResource(resource.GetAddressOf());
+            if (!resource) {
+                return false;
+            }
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+            if (FAILED(resource.As(&texture)) || !texture) {
+                return false;
+            }
+            Microsoft::WRL::ComPtr<IUnknown> identity;
+            if (FAILED(texture.As(&identity)) || !identity) {
+                return false;
+            }
+
+            D3D11_TEXTURE2D_DESC textureDescription{};
+            D3D11_SHADER_RESOURCE_VIEW_DESC viewDescription{};
+            texture->GetDesc(&textureDescription);
+            shaderResourceView->GetDesc(&viewDescription);
+            payload.textureIdentity =
+                reinterpret_cast<std::uintptr_t>(identity.Get());
+            payload.textureWidth = textureDescription.Width;
+            payload.textureHeight = textureDescription.Height;
+            payload.textureArraySize = textureDescription.ArraySize;
+            payload.textureFormat = textureDescription.Format;
+            payload.textureBindFlags = textureDescription.BindFlags;
+            payload.textureSampleCount = textureDescription.SampleDesc.Count;
+            payload.viewFormat = viewDescription.Format;
+            payload.viewDimension = viewDescription.ViewDimension;
+            if (viewDescription.ViewDimension ==
+                D3D11_SRV_DIMENSION_TEXTURE2DARRAY) {
+                payload.firstArraySlice =
+                    viewDescription.Texture2DArray.FirstArraySlice;
+                payload.viewArraySize =
+                    viewDescription.Texture2DArray.ArraySize;
+            }
+            constexpr std::uint32_t requiredBindFlags =
+                D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+            payload.textureContractValid =
+                textureDescription.Width == expectedShadowWidth &&
+                textureDescription.Height == expectedShadowHeight &&
+                textureDescription.ArraySize == expectedShadowArraySize &&
+                textureDescription.MipLevels == 1 &&
+                textureDescription.Format == DXGI_FORMAT_R16_TYPELESS &&
+                (textureDescription.BindFlags & requiredBindFlags) ==
+                    requiredBindFlags &&
+                textureDescription.SampleDesc.Count == 1 &&
+                viewDescription.Format == DXGI_FORMAT_R16_UNORM &&
+                viewDescription.ViewDimension ==
+                    D3D11_SRV_DIMENSION_TEXTURE2DARRAY &&
+                viewDescription.Texture2DArray.MostDetailedMip == 0 &&
+                viewDescription.Texture2DArray.MipLevels == 1 &&
+                viewDescription.Texture2DArray.FirstArraySlice == 0 &&
+                viewDescription.Texture2DArray.ArraySize ==
+                    expectedShadowArraySize;
+            return payload.textureContractValid;
+        }
+
+        void publishBindingCapture(
+            const BindingCapturePayload& payload) noexcept
+        {
+            if (bindingCaptureWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                rejectedBindingCaptures.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
+            bindingCaptureSequence.fetch_add(1, std::memory_order_acq_rel);
+            capturedBindingDescriptor.store(
+                payload.descriptor,
+                std::memory_order_relaxed);
+            capturedBindingPass.store(payload.pass, std::memory_order_relaxed);
+            capturedShadowOwner.store(
+                payload.shadowOwner,
+                std::memory_order_relaxed);
+            capturedEntries.store(payload.entries, std::memory_order_relaxed);
+            capturedCascadeIndex.store(
+                payload.cascadeIndex,
+                std::memory_order_relaxed);
+            capturedResourceId.store(
+                payload.resourceId,
+                std::memory_order_relaxed);
+            capturedRemappedResourceIndex.store(
+                payload.remappedResourceIndex,
+                std::memory_order_relaxed);
+            capturedResolvedShaderResourceView.store(
+                payload.resolvedShaderResourceView,
+                std::memory_order_relaxed);
+            capturedCachedShaderResourceView.store(
+                payload.cachedShaderResourceView,
+                std::memory_order_relaxed);
+            capturedCacheMatches.store(
+                payload.cacheMatches,
+                std::memory_order_relaxed);
+            capturedTextureIdentity.store(
+                payload.textureIdentity,
+                std::memory_order_relaxed);
+            capturedTextureWidth.store(
+                payload.textureWidth,
+                std::memory_order_relaxed);
+            capturedTextureHeight.store(
+                payload.textureHeight,
+                std::memory_order_relaxed);
+            capturedTextureArraySize.store(
+                payload.textureArraySize,
+                std::memory_order_relaxed);
+            capturedTextureFormat.store(
+                payload.textureFormat,
+                std::memory_order_relaxed);
+            capturedTextureBindFlags.store(
+                payload.textureBindFlags,
+                std::memory_order_relaxed);
+            capturedTextureSampleCount.store(
+                payload.textureSampleCount,
+                std::memory_order_relaxed);
+            capturedViewFormat.store(
+                payload.viewFormat,
+                std::memory_order_relaxed);
+            capturedViewDimension.store(
+                payload.viewDimension,
+                std::memory_order_relaxed);
+            capturedFirstArraySlice.store(
+                payload.firstArraySlice,
+                std::memory_order_relaxed);
+            capturedViewArraySize.store(
+                payload.viewArraySize,
+                std::memory_order_relaxed);
+            capturedTextureContractValid.store(
+                payload.textureContractValid,
+                std::memory_order_relaxed);
+            bindingCaptureSequence.fetch_add(1, std::memory_order_release);
+            successfulBindingCaptures.fetch_add(
+                1,
+                std::memory_order_release);
+            bindingCaptureWriter.clear(std::memory_order_release);
+            queueFirstBindingCaptureReport();
+        }
+
+        void captureDirectionalBinding(void* pass) noexcept
+        {
+            std::uint32_t descriptor{};
+            if (!readValue(pass, passDescriptorOffset, descriptor)) {
+                rejectedBindingCaptures.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
+            lastGeometryDescriptor.store(
+                descriptor,
+                std::memory_order_relaxed);
+            if ((descriptor & directionalDescriptorMask) == 0 ||
+                (descriptor & ambientDescriptorMask) != 0 ||
+                (descriptor & characterDescriptorMask) != 0) {
+                return;
+            }
+            directionalGeometryInvocations.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            if (successfulBindingCaptures.load(std::memory_order_acquire) != 0) {
+                return;
+            }
+
+            BindingCapturePayload payload;
+            if (!buildBindingCapture(pass, payload)) {
+                rejectedBindingCaptures.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
+            publishBindingCapture(payload);
+        }
+
         void __fastcall hookTechniqueSetup(
             void* receiver,
             void* pass,
@@ -579,6 +1128,16 @@ namespace godrays::render
                 techniqueState);
             invocations.fetch_add(1, std::memory_order_relaxed);
             captureDirectionalConstants(pass, compiledProgram);
+        }
+
+        void __fastcall hookGeometrySetup(
+            void* receiver,
+            void* pass,
+            void* compiledProgram) noexcept
+        {
+            originalGeometrySetup(receiver, pass, compiledProgram);
+            geometryInvocations.fetch_add(1, std::memory_order_relaxed);
+            captureDirectionalBinding(pass);
         }
 
         void readPublishedCapture(
@@ -670,14 +1229,84 @@ namespace godrays::render
                 }
             }
         }
+
+        void readPublishedBindingCapture(
+            DFLightShadowDiagnosticSnapshot& output) noexcept
+        {
+            for (std::size_t attempt = 0; attempt < 4; ++attempt) {
+                const auto before =
+                    bindingCaptureSequence.load(std::memory_order_acquire);
+                if ((before & 1u) != 0) {
+                    continue;
+                }
+                output.lastGeometryDescriptor =
+                    capturedBindingDescriptor.load(
+                        std::memory_order_relaxed);
+                output.pass =
+                    capturedBindingPass.load(std::memory_order_relaxed);
+                output.shadowOwner =
+                    capturedShadowOwner.load(std::memory_order_relaxed);
+                output.entries =
+                    capturedEntries.load(std::memory_order_relaxed);
+                output.cascadeIndex =
+                    capturedCascadeIndex.load(std::memory_order_relaxed);
+                output.resourceId =
+                    capturedResourceId.load(std::memory_order_relaxed);
+                output.remappedResourceIndex =
+                    capturedRemappedResourceIndex.load(
+                        std::memory_order_relaxed);
+                output.resolvedShaderResourceView =
+                    capturedResolvedShaderResourceView.load(
+                        std::memory_order_relaxed);
+                output.cachedShaderResourceView =
+                    capturedCachedShaderResourceView.load(
+                        std::memory_order_relaxed);
+                output.cacheMatches =
+                    capturedCacheMatches.load(std::memory_order_relaxed);
+                output.textureIdentity =
+                    capturedTextureIdentity.load(std::memory_order_relaxed);
+                output.textureWidth =
+                    capturedTextureWidth.load(std::memory_order_relaxed);
+                output.textureHeight =
+                    capturedTextureHeight.load(std::memory_order_relaxed);
+                output.textureArraySize =
+                    capturedTextureArraySize.load(std::memory_order_relaxed);
+                output.textureFormat =
+                    capturedTextureFormat.load(std::memory_order_relaxed);
+                output.textureBindFlags =
+                    capturedTextureBindFlags.load(std::memory_order_relaxed);
+                output.textureSampleCount =
+                    capturedTextureSampleCount.load(std::memory_order_relaxed);
+                output.viewFormat =
+                    capturedViewFormat.load(std::memory_order_relaxed);
+                output.viewDimension =
+                    capturedViewDimension.load(std::memory_order_relaxed);
+                output.firstArraySlice =
+                    capturedFirstArraySlice.load(std::memory_order_relaxed);
+                output.viewArraySize =
+                    capturedViewArraySize.load(std::memory_order_relaxed);
+                output.textureContractValid =
+                    capturedTextureContractValid.load(
+                        std::memory_order_relaxed);
+                const auto after =
+                    bindingCaptureSequence.load(std::memory_order_acquire);
+                if (before == after && (after & 1u) == 0) {
+                    output.bindingCaptureStable = true;
+                    return;
+                }
+            }
+        }
     }
 
     bool installDFLightShadowDiagnostic() noexcept
     {
         std::scoped_lock lock(lifecycleMutex);
         if (installed.load(std::memory_order_acquire)) {
-            return ownsDFLightShadowDiagnosticHook() &&
+            return ownsTechniqueHook() && ownsGeometryHook() &&
                 protectionRestored.load(std::memory_order_acquire);
+        }
+        if (ownsDFLightShadowDiagnosticHook()) {
+            return false;
         }
         if (!REL::Module::IsVR() ||
             REL::Module::get().version() != F4SE::RUNTIME_VR_1_2_72) {
@@ -689,65 +1318,152 @@ namespace godrays::render
         std::size_t executableImageSize{};
         if (!imageSize(image, executableImageSize) ||
             dFLightVtableRva +
-                    (techniqueSetupSlot + 1) * sizeof(void*) >
+                    (geometrySetupSlot + 1) * sizeof(void*) >
                 executableImageSize ||
             techniqueSetupRva + techniqueSetupIdentity.size() >
+                executableImageSize ||
+            geometrySetupRva + geometrySetupIdentity.size() >
+                executableImageSize ||
+            ownerSelectionRva + ownerSelectionIdentity.size() >
+                executableImageSize ||
+            shadowBindingPairRva + shadowBindingPairIdentity.size() >
+                executableImageSize ||
+            resourceResolverRva + resourceResolverIdentity.size() >
+                executableImageSize ||
+            pixelShaderDirectWrapperRva +
+                    pixelShaderDirectWrapperIdentity.size() >
+                executableImageSize ||
+            resourceIdRemapRva + sizeof(std::int32_t) >
+                executableImageSize ||
+            resourceTableRva + sizeof(void*) > executableImageSize ||
+            activeRendererContextRva + sizeof(void*) >
+                executableImageSize ||
+            fallbackRendererContextRva + sizeof(void*) >
                 executableImageSize) {
             logging::critical(
                 "DFLight shadow diagnostic rejected invalid Fallout4VR image bounds.");
             return false;
         }
 
-        auto** cell = reinterpret_cast<void**>(
+        auto** techniqueCell = reinterpret_cast<void**>(
             image + dFLightVtableRva + techniqueSetupSlot * sizeof(void*));
-        auto* expected = image + techniqueSetupRva;
-        if (!isReadableRange(cell, sizeof(*cell)) ||
-            readPointerCell(cell) != expected ||
-            !isExecutableRange(expected, techniqueSetupIdentity.size()) ||
-            std::memcmp(
-                expected,
-                techniqueSetupIdentity.data(),
-                techniqueSetupIdentity.size()) != 0) {
+        auto** geometryCell = reinterpret_cast<void**>(
+            image + dFLightVtableRva + geometrySetupSlot * sizeof(void*));
+        auto* expectedTechnique = image + techniqueSetupRva;
+        auto* expectedGeometry = image + geometrySetupRva;
+        const auto exactExecutableIdentity = [image](
+                                                  std::uintptr_t rva,
+                                                  const auto& identity) {
+            auto* target = image + rva;
+            return isExecutableRange(target, identity.size()) &&
+                std::memcmp(
+                    target,
+                    identity.data(),
+                    identity.size()) == 0;
+        };
+        if (!isReadableRange(techniqueCell, sizeof(*techniqueCell)) ||
+            !isReadableRange(geometryCell, sizeof(*geometryCell)) ||
+            readPointerCell(techniqueCell) != expectedTechnique ||
+            readPointerCell(geometryCell) != expectedGeometry ||
+            !exactExecutableIdentity(
+                techniqueSetupRva,
+                techniqueSetupIdentity) ||
+            !exactExecutableIdentity(
+                geometrySetupRva,
+                geometrySetupIdentity) ||
+            !exactExecutableIdentity(
+                ownerSelectionRva,
+                ownerSelectionIdentity) ||
+            !exactExecutableIdentity(
+                shadowBindingPairRva,
+                shadowBindingPairIdentity) ||
+            !exactExecutableIdentity(
+                resourceResolverRva,
+                resourceResolverIdentity) ||
+            !exactExecutableIdentity(
+                pixelShaderDirectWrapperRva,
+                pixelShaderDirectWrapperIdentity)) {
             logging::critical(
-                "DFLight shadow diagnostic live vtable/function identity gate failed.");
+                "DFLight shadow diagnostic live slot-3/slot-9/binding identity gate failed.");
             return false;
         }
         identityVerified.store(true, std::memory_order_release);
+        geometryIdentityVerified.store(true, std::memory_order_release);
         originalTechniqueSetup =
-            reinterpret_cast<TechniqueSetupFunction>(expected);
-        techniqueSetupCell = cell;
+            reinterpret_cast<TechniqueSetupFunction>(expectedTechnique);
+        originalGeometrySetup =
+            reinterpret_cast<GeometrySetupFunction>(expectedGeometry);
+        techniqueSetupCell = techniqueCell;
+        geometrySetupCell = geometryCell;
+        executableImage = image;
+        executableImageExtent = executableImageSize;
 
-        const auto outcome = patchPointerCell(
-            cell,
-            expected,
+        const auto techniqueOutcome = patchPointerCell(
+            techniqueCell,
+            expectedTechnique,
             reinterpret_cast<void*>(&hookTechniqueSetup));
-        protectionRestored.store(
-            outcome.protectionRestored,
-            std::memory_order_release);
-        installed.store(outcome.owned, std::memory_order_release);
-        if (!outcome.owned || !outcome.protectionRestored) {
-            if (!outcome.owned) {
+        if (!techniqueOutcome.owned ||
+            !techniqueOutcome.protectionRestored) {
+            protectionRestored.store(false, std::memory_order_release);
+            installed.store(false, std::memory_order_release);
+            if (!ownsTechniqueHook()) {
                 originalTechniqueSetup = nullptr;
                 techniqueSetupCell = nullptr;
             }
             logging::critical(
-                "DFLight shadow diagnostic vtable patch failed (owned={}, protectionRestored={}, rolledBack={}).",
-                outcome.owned,
-                outcome.protectionRestored,
-                outcome.rolledBack);
+                "DFLight slot-3 patch failed (owned={}, protectionRestored={}, rolledBack={}).",
+                techniqueOutcome.owned,
+                techniqueOutcome.protectionRestored,
+                techniqueOutcome.rolledBack);
             return false;
         }
 
+        const auto geometryOutcome = patchPointerCell(
+            geometryCell,
+            expectedGeometry,
+            reinterpret_cast<void*>(&hookGeometrySetup));
+        if (!geometryOutcome.owned ||
+            !geometryOutcome.protectionRestored) {
+            const auto techniqueRollback = patchPointerCell(
+                techniqueCell,
+                reinterpret_cast<void*>(&hookTechniqueSetup),
+                expectedTechnique);
+            const auto techniqueStillOwned = ownsTechniqueHook();
+            const auto geometryStillOwned = ownsGeometryHook();
+            if (!techniqueStillOwned) {
+                originalTechniqueSetup = nullptr;
+                techniqueSetupCell = nullptr;
+            }
+            if (!geometryStillOwned) {
+                originalGeometrySetup = nullptr;
+                geometrySetupCell = nullptr;
+            }
+            protectionRestored.store(false, std::memory_order_release);
+            installed.store(false, std::memory_order_release);
+            logging::critical(
+                "DFLight slot-9 patch failed (owned={}, protectionRestored={}, rolledBack={}); slot-3 rollback=[stillOwned={}, protectionRestored={}, rolledBack={}].",
+                geometryOutcome.owned,
+                geometryOutcome.protectionRestored,
+                geometryOutcome.rolledBack,
+                techniqueStillOwned,
+                techniqueRollback.protectionRestored,
+                techniqueRollback.rolledBack);
+            return false;
+        }
+
+        protectionRestored.store(true, std::memory_order_release);
+        installed.store(true, std::memory_order_release);
         logging::info(
-            "Installed verified Fallout4VR DFLight slot-3 shadow-constant diagnostic (vtable RVA 0x030BF3C8, target RVA 0x02922810)." );
+            "Installed verified Fallout4VR DFLight shadow diagnostics (vtable RVA 0x030BF3C8, slot 3 target RVA 0x02922810, slot 9 target RVA 0x0291DCA0, exact PS t5 binding path verified)." );
         return true;
     }
 
     bool ownsDFLightShadowDiagnosticHook() noexcept
     {
-        return installed.load(std::memory_order_acquire) &&
-            readPointerCell(techniqueSetupCell) ==
-                reinterpret_cast<void*>(&hookTechniqueSetup);
+        // This is intentionally an any-owned test. A partial installation
+        // failure must keep the DLL resident while either published vtable
+        // entry still targets plugin code.
+        return ownsTechniqueHook() || ownsGeometryHook();
     }
 
     DFLightShadowDiagnosticSnapshot
@@ -755,9 +1471,14 @@ namespace godrays::render
     {
         DFLightShadowDiagnosticSnapshot result;
         result.installed = installed.load(std::memory_order_acquire);
-        result.vtableOwned = ownsDFLightShadowDiagnosticHook();
+        result.techniqueVtableOwned = ownsTechniqueHook();
+        result.geometryVtableOwned = ownsGeometryHook();
+        result.vtableOwned = result.techniqueVtableOwned &&
+            result.geometryVtableOwned;
         result.identityVerified =
             identityVerified.load(std::memory_order_acquire);
+        result.geometryIdentityVerified =
+            geometryIdentityVerified.load(std::memory_order_acquire);
         result.protectionRestored =
             protectionRestored.load(std::memory_order_acquire);
         result.invocations = invocations.load(std::memory_order_relaxed);
@@ -780,6 +1501,43 @@ namespace godrays::render
             result.lastDescriptor =
                 lastDescriptor.load(std::memory_order_relaxed);
         }
+        result.geometryInvocations =
+            geometryInvocations.load(std::memory_order_relaxed);
+        result.directionalGeometryInvocations =
+            directionalGeometryInvocations.load(std::memory_order_relaxed);
+        result.rejectedBindingCaptures =
+            rejectedBindingCaptures.load(std::memory_order_relaxed);
+        result.firstBindingReportQueued =
+            firstBindingReportQueued.load(std::memory_order_acquire);
+        result.firstBindingReportCompleted =
+            firstBindingReportCompleted.load(std::memory_order_acquire);
+        result.firstBindingReportQueueFailures =
+            firstBindingReportQueueFailures.load(std::memory_order_relaxed);
+        readPublishedBindingCapture(result);
+        result.successfulBindingCaptures =
+            successfulBindingCaptures.load(std::memory_order_acquire);
+        if (result.successfulBindingCaptures == 0) {
+            result.lastGeometryDescriptor =
+                lastGeometryDescriptor.load(std::memory_order_relaxed);
+        }
+        if (result.bindingCaptureStable &&
+            result.successfulBindingCaptures != 0 &&
+            result.textureIdentity != 0) {
+            const auto resourceSnapshot =
+                shadowResourceDiagnosticSnapshot();
+            for (std::size_t index = 0;
+                 index < resourceSnapshot.resources.size();
+                 ++index) {
+                const auto& resource = resourceSnapshot.resources[index];
+                if (resource.observed &&
+                    resource.identity == result.textureIdentity) {
+                    result.resourceCensusMatched = true;
+                    result.resourceCensusIndex =
+                        static_cast<std::uint32_t>(index);
+                    break;
+                }
+            }
+        }
         return result;
     }
 
@@ -787,11 +1545,14 @@ namespace godrays::render
     {
         const auto snapshot = dFLightShadowDiagnosticSnapshot();
         logging::info(
-            "DFLight shadow snapshot [{}]: installed={}, owned={}, identity={}, protectionRestored={}, stable={}, invocations={}, directional={}, captures={}, rejected={}, contended={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, descriptor=0x{:08X}, metadata=0x{:X}, constantGroup=0x{:X}, staging=0x{:X}, locations=[splitBlend={},splitDistances={},matrices={},projection={}], valid=[{},{},{}], splitBlend=[{},{},{},{}], splitDistances=[{},{},{},{}], projection=[{},{},{},{}].",
+            "DFLight shadow snapshot [{}]: installed={}, owned=[both={},technique={},geometry={}], identity=[technique={},geometry={},protectionRestored={}], stable={}, invocations={}, directional={}, captures={}, rejected={}, contended={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, descriptor=0x{:08X}, metadata=0x{:X}, constantGroup=0x{:X}, staging=0x{:X}, locations=[splitBlend={},splitDistances={},matrices={},projection={}], valid=[{},{},{}], splitBlend=[{},{},{},{}], splitDistances=[{},{},{},{}], projection=[{},{},{},{}].",
             trigger ? trigger : "unknown",
             snapshot.installed,
             snapshot.vtableOwned,
+            snapshot.techniqueVtableOwned,
+            snapshot.geometryVtableOwned,
             snapshot.identityVerified,
+            snapshot.geometryIdentityVerified,
             snapshot.protectionRestored,
             snapshot.captureStable,
             snapshot.invocations,
@@ -825,6 +1586,41 @@ namespace godrays::render
             snapshot.projection[1],
             snapshot.projection[2],
             snapshot.projection[3]);
+        logging::info(
+            "DFLight t5 binding [{}]: stable={}, geometryInvocations={}, directional={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, descriptor=0x{:08X}, pass=0x{:X}, owner=0x{:X}, entries=0x{:X}, cascade={}, resourceId={}, remapped={}, srv=0x{:X}, cachedT5=0x{:X}, cacheMatches={}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
+            trigger ? trigger : "unknown",
+            snapshot.bindingCaptureStable,
+            snapshot.geometryInvocations,
+            snapshot.directionalGeometryInvocations,
+            snapshot.successfulBindingCaptures,
+            snapshot.rejectedBindingCaptures,
+            snapshot.firstBindingReportQueued,
+            snapshot.firstBindingReportCompleted,
+            snapshot.firstBindingReportQueueFailures,
+            snapshot.lastGeometryDescriptor,
+            snapshot.pass,
+            snapshot.shadowOwner,
+            snapshot.entries,
+            snapshot.cascadeIndex,
+            snapshot.resourceId,
+            snapshot.remappedResourceIndex,
+            snapshot.resolvedShaderResourceView,
+            snapshot.cachedShaderResourceView,
+            snapshot.cacheMatches,
+            snapshot.textureIdentity,
+            snapshot.textureWidth,
+            snapshot.textureHeight,
+            snapshot.textureArraySize,
+            snapshot.textureFormat,
+            snapshot.textureBindFlags,
+            snapshot.textureSampleCount,
+            snapshot.viewFormat,
+            snapshot.viewDimension,
+            snapshot.firstArraySlice,
+            snapshot.viewArraySize,
+            snapshot.textureContractValid,
+            snapshot.resourceCensusMatched,
+            snapshot.resourceCensusIndex);
         if (!snapshot.captureStable || snapshot.successfulCaptures == 0) {
             return;
         }

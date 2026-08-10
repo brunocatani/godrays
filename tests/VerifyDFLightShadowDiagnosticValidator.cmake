@@ -41,6 +41,36 @@ expect_dflight_rejection(
   "dFLightVtableRva")
 
 string(REPLACE
+  "geometrySetupSlot = 9"
+  "geometrySetupSlot = 8"
+  wrong_geometry_slot_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_geometry_slot"
+  "${wrong_geometry_slot_source}"
+  "geometrySetupSlot")
+
+string(REPLACE
+  "geometrySetupRva = 0x0291DCA0"
+  "geometrySetupRva = 0x0291DCA1"
+  wrong_geometry_rva_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_geometry_rva"
+  "${wrong_geometry_rva_source}"
+  "geometrySetupRva")
+
+string(REPLACE
+  "pixelShaderResourceCacheOffset = 0x3E0"
+  "pixelShaderResourceCacheOffset = 0x3D8"
+  wrong_pixel_cache_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_pixel_cache"
+  "${wrong_pixel_cache_source}"
+  "pixelShaderResourceCacheOffset")
+
+string(REPLACE
   "matrixMetadataOffset = 0x61"
   "matrixMetadataOffset = 0x62"
   wrong_matrix_metadata_source
@@ -61,6 +91,16 @@ expect_dflight_rejection(
   "originalTechniqueSetup")
 
 string(REPLACE
+  "originalGeometrySetup("
+  "removedNativeGeometrySetup("
+  missing_geometry_original_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_geometry_native_call"
+  "${missing_geometry_original_source}"
+  "originalGeometrySetup")
+
+string(REPLACE
   "QueueUserWorkItem("
   "removedWorkerQueue("
   missing_worker_queue_source
@@ -69,3 +109,13 @@ expect_dflight_rejection(
   "missing_dflight_worker_queue"
   "${missing_worker_queue_source}"
   "QueueUserWorkItem")
+
+string(REPLACE
+  "reportFirstBindingCapture"
+  "removedFirstBindingCaptureWorker"
+  missing_binding_worker_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_binding_worker"
+  "${missing_binding_worker_source}"
+  "reportFirstBindingCapture")

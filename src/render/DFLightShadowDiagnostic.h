@@ -22,7 +22,10 @@ namespace godrays::render
     {
         bool installed{};
         bool vtableOwned{};
+        bool techniqueVtableOwned{};
+        bool geometryVtableOwned{};
         bool identityVerified{};
+        bool geometryIdentityVerified{};
         bool protectionRestored{};
         bool captureStable{};
         std::uint64_t invocations{};
@@ -52,6 +55,38 @@ namespace godrays::render
             matrixFinite{};
         std::array<bool, dFLightEyeCount * dFLightCascadeCount>
             matrixNonZero{};
+        bool bindingCaptureStable{};
+        std::uint64_t geometryInvocations{};
+        std::uint64_t directionalGeometryInvocations{};
+        std::uint64_t successfulBindingCaptures{};
+        std::uint64_t rejectedBindingCaptures{};
+        bool firstBindingReportQueued{};
+        bool firstBindingReportCompleted{};
+        std::uint64_t firstBindingReportQueueFailures{};
+        std::uint32_t lastGeometryDescriptor{};
+        std::uintptr_t pass{};
+        std::uintptr_t shadowOwner{};
+        std::uintptr_t entries{};
+        std::uint32_t cascadeIndex{};
+        std::int32_t resourceId{ -1 };
+        std::int32_t remappedResourceIndex{ -1 };
+        std::uintptr_t resolvedShaderResourceView{};
+        std::uintptr_t cachedShaderResourceView{};
+        bool cacheMatches{};
+        std::uintptr_t textureIdentity{};
+        std::uint32_t textureWidth{};
+        std::uint32_t textureHeight{};
+        std::uint32_t textureArraySize{};
+        std::uint32_t textureFormat{};
+        std::uint32_t textureBindFlags{};
+        std::uint32_t textureSampleCount{};
+        std::uint32_t viewFormat{};
+        std::uint32_t viewDimension{};
+        std::uint32_t firstArraySlice{};
+        std::uint32_t viewArraySize{};
+        bool textureContractValid{};
+        bool resourceCensusMatched{};
+        std::uint32_t resourceCensusIndex{ static_cast<std::uint32_t>(-1) };
     };
 
     [[nodiscard]] bool installDFLightShadowDiagnostic() noexcept;
