@@ -1,0 +1,13 @@
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+namespace godrays::version
+{
+    inline constexpr std::uint32_t major = @PROJECT_VERSION_MAJOR@;
+    inline constexpr std::uint32_t minor = @PROJECT_VERSION_MINOR@;
+    inline constexpr std::uint32_t patch = @PROJECT_VERSION_PATCH@;
+    inline constexpr std::uint32_t packed = major * 10000 + minor * 100 + patch;
+    inline constexpr std::string_view string = "@PROJECT_VERSION@";
+}

@@ -1,0 +1,74 @@
+if(NOT DEFINED VALIDATOR OR NOT EXISTS "${VALIDATOR}")
+  message(FATAL_ERROR "VALIDATOR must name VerifyFo4VrLoader.cmake")
+endif()
+if(NOT DEFINED VALIDATOR_WORK_DIR)
+  message(FATAL_ERROR "VALIDATOR_WORK_DIR is required")
+endif()
+
+file(MAKE_DIRECTORY "${VALIDATOR_WORK_DIR}")
+
+set(query_contract [=[
+bool F4SEPlugin_Query(const Query* a_f4se) {
+  a_f4se->IsEditor();
+  REL::Module::IsVR();
+  const auto requiredRuntime = F4SE::RUNTIME_1_10_138;
+  a_f4se->RuntimeVersion() < requiredRuntime;
+  const auto executableVersion = REL::Module::get().version();
+  executableVersion != F4SE::RUNTIME_VR_1_2_72;
+]=])
+set(load_contract [=[
+}
+bool F4SEPlugin_Load() {
+  installEarlyD3D11Bootstrap();
+  ownsD3D11CreationImport();
+}
+]=])
+
+function(expect_validator_rejection name query_body)
+  set(fixture "${VALIDATOR_WORK_DIR}/${name}.cpp")
+  file(WRITE "${fixture}"
+    "${query_contract}${query_body}${load_contract}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DLOADER_SOURCE=${fixture}" -P "${VALIDATOR}"
+    RESULT_VARIABLE validator_result
+    OUTPUT_VARIABLE validator_output
+    ERROR_VARIABLE validator_error)
+  if(validator_result EQUAL 0)
+    message(FATAL_ERROR
+      "Loader validator accepted forbidden fixture '${name}'")
+  endif()
+endfunction()
+
+expect_validator_rejection(
+  "runtime_left_executable_right"
+  "a_f4se->RuntimeVersion() == F4SE::RUNTIME_VR_1_2_72;\n")
+expect_validator_rejection(
+  "executable_left_runtime_right"
+  "F4SE::RUNTIME_LATEST_VR != a_f4se->RuntimeVersion();\n")
+
+set(boundary_fixture "${VALIDATOR_WORK_DIR}/query_boundary.cpp")
+file(WRITE "${boundary_fixture}" [=[
+bool F4SEPlugin_Query(const Query* a_f4se) {
+  const auto requiredRuntime = F4SE::RUNTIME_1_10_138;
+  a_f4se->RuntimeVersion() < requiredRuntime;
+  const auto executableVersion = REL::Module::get().version();
+  executableVersion != F4SE::RUNTIME_VR_1_2_72;
+}
+bool F4SEPlugin_Load() {
+  a_f4se->IsEditor();
+  REL::Module::IsVR();
+  installEarlyD3D11Bootstrap();
+  ownsD3D11CreationImport();
+}
+]=])
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DLOADER_SOURCE=${boundary_fixture}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE boundary_result
+  OUTPUT_VARIABLE boundary_output
+  ERROR_VARIABLE boundary_error)
+if(boundary_result EQUAL 0)
+  message(FATAL_ERROR
+    "Loader validator accepted Query tokens hidden in the Load boundary")
+endif()

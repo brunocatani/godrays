@@ -1,0 +1,8 @@
+/build/
+/build-fast/
+/build-tests/
+/.vs/
+/out/
+*.user
+*.VC.db
+*.VC.opendb

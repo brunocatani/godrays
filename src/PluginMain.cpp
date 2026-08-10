@@ -1,0 +1,187 @@
+#include "PCH.h"
+
+#include "Version.h"
+#include "render/D3D11Bootstrap.h"
+#include "support/Logger.h"
+
+extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData F4SEPlugin_Version = []() noexcept {
+    F4SE::PluginVersionData value{};
+    value.PluginName("FO4VR Godrays");
+    value.PluginVersion(REL::Version(
+        godrays::version::major,
+        godrays::version::minor,
+        godrays::version::patch));
+    value.AuthorName("PROJECT_ROCK_V2");
+    return value;
+}();
+
+namespace
+{
+    void reportPluginBoundaryFailure(
+        const char* boundary,
+        const char* detail) noexcept
+    {
+        char message[1024]{};
+        std::snprintf(
+            message,
+            sizeof(message),
+            "FO4VR Godrays: unhandled exception in %s%s%s\n",
+            boundary ? boundary : "plugin boundary",
+            detail ? ": " : "",
+            detail ? detail : "");
+        OutputDebugStringA(message);
+        godrays::logging::critical("{}", message);
+    }
+
+    void logD3D11Snapshot(const char* trigger) noexcept
+    {
+        const auto snapshot = godrays::render::d3d11BootstrapSnapshot();
+        godrays::logging::info(
+            "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
+            trigger ? trigger : "unknown",
+            snapshot.importInstalled,
+            snapshot.importOwned,
+            snapshot.importProtectionRestored,
+            snapshot.deviceCreationCalls,
+            snapshot.successfulCaptures,
+            snapshot.additionalDevicesIgnored,
+            snapshot.failedDeviceCreations,
+            static_cast<std::uint32_t>(snapshot.lastResult),
+            snapshot.importCell,
+            snapshot.expectedExport,
+            snapshot.device,
+            snapshot.immediateContext,
+            snapshot.swapChain,
+            snapshot.featureLevel,
+            snapshot.renderWidth,
+            snapshot.renderHeight);
+
+        if (snapshot.importInstalled && !snapshot.importOwned) {
+            godrays::logging::critical(
+                "D3D11 creation-import ownership was lost after installation; no renderer mutation is permitted.");
+        }
+    }
+
+    void F4SEAPI onF4SEMessage(
+        F4SE::MessagingInterface::Message* message) noexcept
+    {
+        if (!message) {
+            return;
+        }
+
+        switch (message->type) {
+        case F4SE::MessagingInterface::kPostPostLoad:
+            logD3D11Snapshot("PostPostLoad");
+            break;
+        case F4SE::MessagingInterface::kGameDataReady:
+            logD3D11Snapshot("GameDataReady");
+            break;
+        case F4SE::MessagingInterface::kPostLoadGame:
+            logD3D11Snapshot("PostLoadGame");
+            break;
+        case F4SE::MessagingInterface::kNewGame:
+            logD3D11Snapshot("NewGame");
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
+    const F4SE::QueryInterface* a_f4se,
+    F4SE::PluginInfo* a_info) noexcept
+{
+    try {
+        if (!a_f4se || !a_info) {
+            return false;
+        }
+
+        godrays::logging::init();
+        godrays::logging::info(
+            "=== FO4VR Godrays v{} query ===",
+            godrays::version::string);
+
+        a_info->infoVersion = F4SE::PluginInfo::kVersion;
+        a_info->name = "FO4VR Godrays";
+        a_info->version = godrays::version::packed;
+
+        if (a_f4se->IsEditor()) {
+            godrays::logging::critical("Editor runtime is unsupported.");
+            return false;
+        }
+        if (!REL::Module::IsVR()) {
+            godrays::logging::critical("Fallout 4 VR runtime is required.");
+            return false;
+        }
+
+        // F4SEVR 0.6.21 publishes its flat-compatible loader version here;
+        // this is intentionally separate from the Fallout4VR.exe version.
+        const auto requiredRuntime = F4SE::RUNTIME_1_10_138;
+        if (a_f4se->RuntimeVersion() < requiredRuntime) {
+            godrays::logging::critical(
+                "Unsupported F4SE compatibility runtime {} (need >= {}).",
+                a_f4se->RuntimeVersion().string(),
+                requiredRuntime.string());
+            return false;
+        }
+
+        const auto executableVersion = REL::Module::get().version();
+        if (executableVersion != F4SE::RUNTIME_VR_1_2_72) {
+            godrays::logging::critical(
+                "Only Fallout4VR.exe 1.2.72 is supported; executable={}, F4SE compatibility runtime={}.",
+                executableVersion.string(),
+                a_f4se->RuntimeVersion().string());
+            return false;
+        }
+
+        godrays::logging::info(
+            "Runtime gate passed: Fallout4VR.exe {}, F4SE compatibility runtime {}.",
+            executableVersion.string(),
+            a_f4se->RuntimeVersion().string());
+        return true;
+    } catch (const std::exception& error) {
+        reportPluginBoundaryFailure("F4SEPlugin_Query", error.what());
+        return false;
+    } catch (...) {
+        reportPluginBoundaryFailure("F4SEPlugin_Query", nullptr);
+        return false;
+    }
+}
+
+extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
+    const F4SE::LoadInterface* a_f4se) noexcept
+{
+    try {
+        if (!a_f4se) {
+            return false;
+        }
+        F4SE::Init(a_f4se, false);
+
+        const auto* messaging = F4SE::GetMessagingInterface();
+        if (!messaging || !messaging->RegisterListener(onF4SEMessage)) {
+            godrays::logging::critical(
+                "F4SE messaging registration failed before D3D ownership was acquired.");
+            return false;
+        }
+
+        if (!godrays::render::installEarlyD3D11Bootstrap()) {
+            godrays::logging::critical(
+                "Verified D3D11 creation-import ownership could not be acquired; refusing a diagnostic-only partial load.");
+            return false;
+        }
+
+        godrays::logging::info(
+            "FO4VR Godrays loaded in renderer-qualification mode; D3D device capture is active and all image output remains vanilla.");
+        return true;
+    } catch (const std::exception& error) {
+        reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());
+    } catch (...) {
+        reportPluginBoundaryFailure("F4SEPlugin_Load", nullptr);
+    }
+
+    // Returning false while our IAT cell still points into this DLL could let
+    // the loader unload live hook code. Keep the process-lifetime pass-through
+    // resident if an unexpected exception happened after ownership transfer.
+    return godrays::render::ownsD3D11CreationImport();
+}
