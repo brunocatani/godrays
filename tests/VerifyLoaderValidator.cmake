@@ -22,10 +22,12 @@ bool F4SEPlugin_Load() {
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
+  installDepthResourceDiagnostic();
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
   ownsStereoSubmissionHooks();
+  ownsDepthResourceDiagnosticHook();
 }
 ]=])
 
@@ -65,10 +67,12 @@ bool F4SEPlugin_Load() {
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
+  installDepthResourceDiagnostic();
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
   ownsStereoSubmissionHooks();
+  ownsDepthResourceDiagnosticHook();
 }
 ]=])
 execute_process(
@@ -98,9 +102,11 @@ bool F4SEPlugin_Load() {
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
+  installDepthResourceDiagnostic();
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
   ownsStereoSubmissionHooks();
+  ownsDepthResourceDiagnosticHook();
 }
 ]=])
 execute_process(

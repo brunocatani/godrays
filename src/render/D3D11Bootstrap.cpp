@@ -67,6 +67,8 @@ namespace godrays::render
         std::atomic_uint64_t additionalDevicesIgnored{};
         std::atomic_uint64_t failedDeviceCreations{};
         std::atomic_long lastDeviceCreationResult{ E_PENDING };
+        std::atomic<ID3D11Device*> publishedDevice{};
+        std::atomic<ID3D11DeviceContext*> publishedImmediateContext{};
 
         // These point into process-lifetime modules (Fallout4VR.exe and
         // d3d11.dll). They are published before the IAT ownership transfer and
@@ -429,6 +431,10 @@ namespace godrays::render
                 state.renderHeight = swapChainDescription->BufferDesc.Height;
             }
 
+            publishedDevice.store(state.device.Get(), std::memory_order_release);
+            publishedImmediateContext.store(
+                state.immediateContext.Get(),
+                std::memory_order_release);
             successfulCaptures.fetch_add(1, std::memory_order_relaxed);
             deviceCaptured.store(true, std::memory_order_release);
             logging::info(
@@ -610,6 +616,16 @@ namespace godrays::render
         const auto import = deviceCreationImportCell.load(
             std::memory_order_acquire);
         return import && readPointerCell(import) == hook;
+    }
+
+    ID3D11Device* capturedD3D11Device() noexcept
+    {
+        return publishedDevice.load(std::memory_order_acquire);
+    }
+
+    ID3D11DeviceContext* capturedD3D11Context() noexcept
+    {
+        return publishedImmediateContext.load(std::memory_order_acquire);
     }
 
     D3D11BootstrapSnapshot d3d11BootstrapSnapshot() noexcept

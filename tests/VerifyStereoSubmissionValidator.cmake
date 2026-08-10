@@ -4,6 +4,9 @@ endif()
 if(NOT DEFINED SOURCE_UNDER_TEST OR NOT EXISTS "${SOURCE_UNDER_TEST}")
   message(FATAL_ERROR "SOURCE_UNDER_TEST must name StereoSubmission.cpp")
 endif()
+if(NOT DEFINED PATCH_SOURCE OR NOT EXISTS "${PATCH_SOURCE}")
+  message(FATAL_ERROR "PATCH_SOURCE must name ExecutableCallPatch.cpp")
+endif()
 if(NOT DEFINED VALIDATOR_WORK_DIR)
   message(FATAL_ERROR "VALIDATOR_WORK_DIR is required")
 endif()
@@ -25,6 +28,7 @@ file(WRITE "${unsafe_fixture}" "${invalid_source}")
 execute_process(
   COMMAND "${CMAKE_COMMAND}"
     "-DSTEREO_SUBMISSION_SOURCE=${unsafe_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
     -P "${VALIDATOR}"
   RESULT_VARIABLE validator_result
   OUTPUT_VARIABLE validator_output

@@ -36,10 +36,12 @@ function(godrays_verify_fo4vr_loader source_path)
       "installEarlyD3D11Bootstrap()"
       "F4SE::AllocTrampoline(256)"
       "installStereoSubmissionHooks()"
+      "installDepthResourceDiagnostic()"
       "RegisterListener(onF4SEMessage)"
       "listenerRegistered ||"
       "ownsD3D11CreationImport()"
-      "ownsStereoSubmissionHooks()")
+      "ownsStereoSubmissionHooks()"
+      "ownsDepthResourceDiagnosticHook()")
     string(FIND "${loader_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -55,14 +57,18 @@ function(godrays_verify_fo4vr_loader source_path)
   string(FIND "${load_source}"
     "installStereoSubmissionHooks()" submission_at)
   string(FIND "${load_source}"
+    "installDepthResourceDiagnostic()" depth_at)
+  string(FIND "${load_source}"
     "RegisterListener(onF4SEMessage)" listener_at)
   if(bootstrap_at EQUAL -1 OR trampoline_at EQUAL -1 OR
-      submission_at EQUAL -1 OR listener_at EQUAL -1 OR
+      submission_at EQUAL -1 OR depth_at EQUAL -1 OR
+      listener_at EQUAL -1 OR
       trampoline_at LESS bootstrap_at OR
       submission_at LESS trampoline_at OR
-      listener_at LESS submission_at)
+      depth_at LESS submission_at OR
+      listener_at LESS depth_at)
     message(FATAL_ERROR
-      "FO4VR Load contract regression: D3D bootstrap, trampoline allocation, stereo hook installation, and listener registration are no longer in their required lifetime-safe order.")
+      "FO4VR Load contract regression: D3D bootstrap, trampoline allocation, stereo hook installation, depth hook installation, and listener registration are no longer in their required lifetime-safe order.")
   endif()
 
   if(query_source MATCHES

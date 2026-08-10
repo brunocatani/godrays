@@ -2,11 +2,12 @@
 
 #include "render/StereoSubmission.h"
 
+#include "render/DepthResourceDiagnostic.h"
 #include "render/StereoDiagnosticCompositor.h"
+#include "runtime/ExecutableCallPatch.h"
 #include "support/Logger.h"
 
 #include <array>
-#include <cstring>
 
 #include <d3d11.h>
 
@@ -49,199 +50,17 @@ namespace godrays::render
         std::uintptr_t fullCallsite{};
         std::uintptr_t specialCallsite{};
         SubmitStereoTexture originalSubmit{};
-        std::array<std::uint8_t, 5> fullInstalledCall{};
-        std::array<std::uint8_t, 5> specialInstalledCall{};
-        bool fullPatchEscaped{};
-        bool specialPatchEscaped{};
-
-        template <std::size_t Size>
-        [[nodiscard]] bool readBytes(
-            std::uintptr_t address,
-            std::array<std::uint8_t, Size>& output) noexcept
-        {
-            SIZE_T bytesRead{};
-            return address != 0 &&
-                ReadProcessMemory(
-                    GetCurrentProcess(),
-                    reinterpret_cast<const void*>(address),
-                    output.data(),
-                    output.size(),
-                    &bytesRead) != FALSE &&
-                bytesRead == output.size();
-        }
-
-        template <std::size_t Size>
-        [[nodiscard]] bool matchesBytes(
-            std::uintptr_t address,
-            const std::array<std::uint8_t, Size>& expected) noexcept
-        {
-            std::array<std::uint8_t, Size> observed{};
-            return readBytes(address, observed) && observed == expected;
-        }
-
-        [[nodiscard]] constexpr std::uintptr_t relativeCallTarget(
-            std::uintptr_t callsite,
-            std::int32_t displacement) noexcept
-        {
-            return static_cast<std::uintptr_t>(
-                static_cast<std::intptr_t>(callsite + 5) + displacement);
-        }
-
-        [[nodiscard]] bool callTargets(
-            std::uintptr_t callsite,
-            std::uintptr_t expectedTarget) noexcept
-        {
-            std::array<std::uint8_t, 5> instruction{};
-            if (!readBytes(callsite, instruction) || instruction[0] != 0xE8) {
-                return false;
-            }
-            std::int32_t displacement{};
-            std::memcpy(
-                &displacement,
-                instruction.data() + 1,
-                sizeof(displacement));
-            return relativeCallTarget(callsite, displacement) == expectedTarget;
-        }
-
-        template <std::size_t Size>
-        [[nodiscard]] bool replaceOwnedBytes(
-            std::uintptr_t address,
-            const std::array<std::uint8_t, Size>& owned,
-            const std::array<std::uint8_t, Size>& replacement) noexcept
-        {
-            if (!matchesBytes(address, owned)) {
-                return false;
-            }
-
-            DWORD oldProtection{};
-            auto* destination = reinterpret_cast<void*>(address);
-            if (VirtualProtect(
-                    destination,
-                    replacement.size(),
-                    PAGE_EXECUTE_READWRITE,
-                    &oldProtection) == FALSE) {
-                return false;
-            }
-
-            std::memcpy(destination, replacement.data(), replacement.size());
-            const auto flushed = FlushInstructionCache(
-                GetCurrentProcess(),
-                destination,
-                replacement.size()) != FALSE;
-            DWORD ignored{};
-            const auto protectionRestored = VirtualProtect(
-                destination,
-                replacement.size(),
-                oldProtection,
-                &ignored) != FALSE;
-            return flushed && protectionRestored &&
-                matchesBytes(address, replacement);
-        }
-
-        [[nodiscard]] bool ownsCallUnlocked(
-            std::uintptr_t callsite,
-            const std::array<std::uint8_t, 5>& installedCall,
-            bool escaped) noexcept
-        {
-            if (!escaped) {
-                return false;
-            }
-            const auto identityUnknown = std::all_of(
-                installedCall.begin(),
-                installedCall.end(),
-                [](std::uint8_t value) { return value == 0; });
-            return identityUnknown || matchesBytes(callsite, installedCall);
-        }
-
-        [[nodiscard]] bool rollbackFullCall() noexcept
-        {
-            if (!fullPatchEscaped) {
-                return true;
-            }
-            if (std::all_of(
-                    fullInstalledCall.begin(),
-                    fullInstalledCall.end(),
-                    [](std::uint8_t value) { return value == 0; })) {
-                std::array<std::uint8_t, 5> observed{};
-                if (!readBytes(fullCallsite, observed)) {
-                    return false;
-                }
-                if (observed == fullSubmitOriginalCall) {
-                    fullPatchEscaped = false;
-                    return true;
-                }
-                fullInstalledCall = observed;
-            }
-            if (!replaceOwnedBytes(
-                    fullCallsite,
-                    fullInstalledCall,
-                    fullSubmitOriginalCall)) {
-                return false;
-            }
-            fullPatchEscaped = false;
-            fullInstalledCall = {};
-            return true;
-        }
-
-        [[nodiscard]] bool rollbackSpecialCall() noexcept
-        {
-            if (!specialPatchEscaped) {
-                return true;
-            }
-            if (std::all_of(
-                    specialInstalledCall.begin(),
-                    specialInstalledCall.end(),
-                    [](std::uint8_t value) { return value == 0; })) {
-                std::array<std::uint8_t, 5> observed{};
-                if (!readBytes(specialCallsite, observed)) {
-                    return false;
-                }
-                if (observed == specialSubmitOriginalCall) {
-                    specialPatchEscaped = false;
-                    return true;
-                }
-                specialInstalledCall = observed;
-            }
-            if (!replaceOwnedBytes(
-                    specialCallsite,
-                    specialInstalledCall,
-                    specialSubmitOriginalCall)) {
-                return false;
-            }
-            specialPatchEscaped = false;
-            specialInstalledCall = {};
-            return true;
-        }
+        runtime::ExecutableCallPatch fullPatch;
+        runtime::ExecutableCallPatch specialPatch;
 
         void hookSubmitStereoTexture(ID3D11Texture2D* texture) noexcept
         {
             wrapperInvocations.fetch_add(1, std::memory_order_relaxed);
+            noteSubmittedDepthTarget(texture);
             renderStereoDiagnostic(texture);
             if (originalSubmit) {
                 originalSubmit(texture);
             }
-        }
-
-        [[nodiscard]] bool captureInstalledCall(
-            std::uintptr_t callsite,
-            const std::array<std::uint8_t, 5>& original,
-            std::array<std::uint8_t, 5>& installedCall,
-            bool& escaped) noexcept
-        {
-            // write_call has returned after mutating executable code. Retain
-            // conservative ownership unless a subsequent read proves that the
-            // original bytes are still present.
-            escaped = true;
-            if (!readBytes(callsite, installedCall)) {
-                installedCall = {};
-                return false;
-            }
-            if (installedCall == original) {
-                installedCall = {};
-                escaped = false;
-                return false;
-            }
-            return installedCall[0] == 0xE8;
         }
     }
 
@@ -266,17 +85,17 @@ namespace godrays::render
             const auto guarded =
                 fullCallsite >= callsitePrefixSize &&
                 specialCallsite >= callsitePrefixSize &&
-                matchesBytes(
+                runtime::matchesProcessBytes(
                     fullCallsite - callsitePrefixSize,
                     fullSubmitBoundary) &&
-                matchesBytes(
+                runtime::matchesProcessBytes(
                     specialCallsite - callsitePrefixSize,
                     specialSubmitBoundary) &&
-                matchesBytes(
+                runtime::matchesProcessBytes(
                     submitTarget,
                     submitStereoTexturePrologue) &&
-                callTargets(fullCallsite, submitTarget) &&
-                callTargets(specialCallsite, submitTarget);
+                runtime::callTargets(fullCallsite, submitTarget) &&
+                runtime::callTargets(specialCallsite, submitTarget);
             if (!guarded) {
                 logging::critical(
                     "FO4VR stereo submission byte/target identity gate failed; no callsite was patched.");
@@ -285,18 +104,19 @@ namespace godrays::render
 
             originalSubmit = reinterpret_cast<SubmitStereoTexture>(
                 submitTarget);
+            fullPatch.configure(fullCallsite, fullSubmitOriginalCall);
+            specialPatch.configure(
+                specialCallsite,
+                specialSubmitOriginalCall);
             auto& trampoline = F4SE::GetTrampoline();
-            fullPatchEscaped = true;
+
+            fullPatch.markPotentiallyInstalled();
             const auto fullOriginal = trampoline.write_call<5>(
                 fullCallsite,
                 hookSubmitStereoTexture);
-            const auto fullCaptured = captureInstalledCall(
-                fullCallsite,
-                fullSubmitOriginalCall,
-                fullInstalledCall,
-                fullPatchEscaped);
+            const auto fullCaptured = fullPatch.captureInstalledBytes();
             if (fullOriginal != submitTarget || !fullCaptured) {
-                const auto restored = rollbackFullCall();
+                const auto restored = fullPatch.rollback();
                 if (!restored) {
                     logging::critical(
                         "Full stereo submission hook returned an unexpected target and could not be rolled back; retaining DLL residency.");
@@ -304,18 +124,14 @@ namespace godrays::render
                 return false;
             }
 
-            specialPatchEscaped = true;
+            specialPatch.markPotentiallyInstalled();
             const auto specialOriginal = trampoline.write_call<5>(
                 specialCallsite,
                 hookSubmitStereoTexture);
-            const auto specialCaptured = captureInstalledCall(
-                specialCallsite,
-                specialSubmitOriginalCall,
-                specialInstalledCall,
-                specialPatchEscaped);
+            const auto specialCaptured = specialPatch.captureInstalledBytes();
             if (specialOriginal != submitTarget || !specialCaptured) {
-                const auto specialRestored = rollbackSpecialCall();
-                const auto fullRestored = rollbackFullCall();
+                const auto specialRestored = specialPatch.rollback();
+                const auto fullRestored = fullPatch.rollback();
                 if (!specialRestored || !fullRestored) {
                     logging::critical(
                         "Stereo submission hook transaction could not be fully rolled back; retaining DLL residency.");
@@ -331,16 +147,16 @@ namespace godrays::render
                 submitTarget);
             return true;
         } catch (const std::exception& error) {
-            const auto specialRestored = rollbackSpecialCall();
-            const auto fullRestored = rollbackFullCall();
+            const auto specialRestored = specialPatch.rollback();
+            const auto fullRestored = fullPatch.rollback();
             logging::critical(
                 "Stereo submission hook installation threw an exception (specialRestored={}, fullRestored={}): {}",
                 specialRestored,
                 fullRestored,
                 error.what());
         } catch (...) {
-            const auto specialRestored = rollbackSpecialCall();
-            const auto fullRestored = rollbackFullCall();
+            const auto specialRestored = specialPatch.rollback();
+            const auto fullRestored = fullPatch.rollback();
             logging::critical(
                 "Stereo submission hook installation threw an unknown exception (specialRestored={}, fullRestored={}).",
                 specialRestored,
@@ -352,14 +168,7 @@ namespace godrays::render
     bool ownsStereoSubmissionHooks() noexcept
     {
         std::scoped_lock lock(installMutex);
-        return ownsCallUnlocked(
-                   fullCallsite,
-                   fullInstalledCall,
-                   fullPatchEscaped) ||
-            ownsCallUnlocked(
-                specialCallsite,
-                specialInstalledCall,
-                specialPatchEscaped);
+        return fullPatch.ownsCode() || specialPatch.ownsCode();
     }
 
     StereoSubmissionSnapshot stereoSubmissionSnapshot() noexcept
@@ -367,14 +176,8 @@ namespace godrays::render
         std::scoped_lock lock(installMutex);
         return {
             .installed = installed.load(std::memory_order_acquire),
-            .fullCallOwned = ownsCallUnlocked(
-                fullCallsite,
-                fullInstalledCall,
-                fullPatchEscaped),
-            .specialCallOwned = ownsCallUnlocked(
-                specialCallsite,
-                specialInstalledCall,
-                specialPatchEscaped),
+            .fullCallOwned = fullPatch.ownsCode(),
+            .specialCallOwned = specialPatch.ownsCode(),
             .submitTarget = submitTarget,
             .fullCallsite = fullCallsite,
             .specialCallsite = specialCallsite,

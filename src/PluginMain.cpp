@@ -2,6 +2,7 @@
 
 #include "Version.h"
 #include "render/D3D11Bootstrap.h"
+#include "render/DepthResourceDiagnostic.h"
 #include "render/StereoDiagnosticCompositor.h"
 #include "render/StereoSubmission.h"
 #include "support/Logger.h"
@@ -42,6 +43,8 @@ namespace
             godrays::render::stereoSubmissionSnapshot();
         const auto diagnostic =
             godrays::render::stereoDiagnosticSnapshot();
+        const auto depth =
+            godrays::render::depthResourceDiagnosticSnapshot();
         godrays::logging::info(
             "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
             trigger ? trigger : "unknown",
@@ -80,6 +83,34 @@ namespace
             diagnostic.targetHeight,
             diagnostic.targetFormat,
             static_cast<std::uint32_t>(diagnostic.lastResult));
+        godrays::logging::info(
+            "Depth diagnostic snapshot [{}]: installed={}, owned={}, requested={}, qualified={}, timedOut={}, hookCalls={}, attempts={}, matches={}, color={}x{} format={} bind=0x{:X}, depth={}x{} format={} bind=0x{:X} samples={}, DSV format={} dimension={} flags=0x{:X}, comparison={}, SRV bound={} format={} created={} result=0x{:08X}.",
+            trigger ? trigger : "unknown",
+            depth.installed,
+            depth.callOwned,
+            depth.captureRequested,
+            depth.qualified,
+            depth.timedOut,
+            depth.hookInvocations,
+            depth.captureAttempts,
+            depth.matchingCaptures,
+            depth.colorWidth,
+            depth.colorHeight,
+            depth.colorFormat,
+            depth.colorBindFlags,
+            depth.depthWidth,
+            depth.depthHeight,
+            depth.depthFormat,
+            depth.depthBindFlags,
+            depth.depthSampleCount,
+            depth.depthViewFormat,
+            depth.depthViewDimension,
+            depth.depthViewFlags,
+            depth.depthComparison,
+            depth.shaderResourceBound,
+            depth.shaderResourceFormat,
+            depth.shaderResourceViewCreated,
+            static_cast<std::uint32_t>(depth.shaderResourceResult));
 
         if (bootstrap.importInstalled && !bootstrap.importOwned) {
             godrays::logging::critical(
@@ -89,6 +120,10 @@ namespace
             (!submission.fullCallOwned || !submission.specialCallOwned)) {
             godrays::logging::critical(
                 "Stereo submission ownership was lost after installation; diagnostic image mutation is no longer trustworthy.");
+        }
+        if (depth.installed && !depth.callOwned) {
+            godrays::logging::critical(
+                "Depth-resource callsite ownership was lost after installation.");
         }
     }
 
@@ -202,6 +237,13 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return godrays::render::ownsD3D11CreationImport() ||
                 godrays::render::ownsStereoSubmissionHooks();
         }
+        if (!godrays::render::installDepthResourceDiagnostic()) {
+            godrays::logging::critical(
+                "Verified depth-resource diagnostic ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
+            return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsStereoSubmissionHooks() ||
+                godrays::render::ownsDepthResourceDiagnosticHook();
+        }
 
         const auto* messaging = F4SE::GetMessagingInterface();
         listenerRegistered = messaging &&
@@ -210,11 +252,12 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             godrays::logging::critical(
                 "F4SE messaging registration failed after renderer-hook ownership transfer; retaining residency while any process-lifetime hook remains installed.");
             return godrays::render::ownsD3D11CreationImport() ||
-                godrays::render::ownsStereoSubmissionHooks();
+                godrays::render::ownsStereoSubmissionHooks() ||
+                godrays::render::ownsDepthResourceDiagnosticHook();
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo-diagnostic mode; each submitted eye atlas will receive a distinct guarded frame/cross marker.");
+            "FO4VR Godrays loaded in stereo/depth qualification mode; atlas markers remain active and matching depth resources will be inspected once.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());
@@ -226,5 +269,6 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
     // unload a registered callback, an owned IAT hook, or a patched callsite.
     return listenerRegistered ||
         godrays::render::ownsD3D11CreationImport() ||
-        godrays::render::ownsStereoSubmissionHooks();
+        godrays::render::ownsStereoSubmissionHooks() ||
+        godrays::render::ownsDepthResourceDiagnosticHook();
 }
