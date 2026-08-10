@@ -21,11 +21,14 @@ namespace godrays::render
     namespace
     {
         // Independently verified against raw Fallout4VR.exe 1.2.72
-        // disassembly and the unpacked executable. BSDFLightShader vtable
-        // slot 3 stages the final per-eye directional-shadow constants. The
-        // exact common-path call at 0x14291FBED submits the selected resource
-        // ID to pixel-stage t5 before the state flush.
+        // disassembly and the unpacked executable. The two FO4VR-only
+        // BSDFLightShader vtable entries at slots 2/3 build the pass packet
+        // and stage the final per-eye directional-shadow constants. Flat FO4
+        // lacks both entries. Slot 2's exact call at 0x1429225F4 inserts the
+        // selected resource into the packet's pixel-stage t5 entry.
         constexpr std::uintptr_t dFLightVtableRva = 0x030BF3C8;
+        constexpr std::size_t packetSetupSlot = 2;
+        constexpr std::uintptr_t packetSetupRva = 0x029223E0;
         constexpr std::size_t techniqueSetupSlot = 3;
         constexpr std::uintptr_t techniqueSetupRva = 0x02922810;
         constexpr std::size_t passDescriptorOffset = 0x48;
@@ -33,37 +36,32 @@ namespace godrays::render
         constexpr std::uint32_t ambientDescriptorMask = 0x00020000;
         constexpr std::uint32_t characterDescriptorMask = 0x04000000;
 
-        // Raw setup at 0x14291EF52 selects the current 0x110-byte cascade
-        // entry, reads its native resource ID at +0x60, and preserves it at
-        // [RSP+0x48]. After every matrix-generation branch reconverges, the
-        // common path at 0x14291FB7D sends that ID to raw helper 0x141DBA470
-        // for PS slots 4 and 5. The helper remaps the ID and writes the
-        // resolved ID3D11ShaderResourceView into the active renderer state
-        // cache at +0x3E0 + slot*8. Raw immediate helper 0x141D90BA0 consumes
-        // that same cache through the D3D11 PSSetShaderResources vtable slot
-        // +0x40. The later equivalent pair at 0x1429208E2/0x1429208F6 is
-        // feature-gated and did not execute during the v0.14.0 active pass.
-        constexpr std::uintptr_t shadowResourceOwnerLoadRva = 0x0291EF52;
-        constexpr std::uintptr_t shadowResourceSelectionRva = 0x0291EF7C;
-        constexpr std::uintptr_t shadowVertexBindingRva = 0x0291FB7D;
-        constexpr std::uintptr_t shadowPixelBindingRva = 0x0291FBE2;
-        constexpr std::uintptr_t pixelShadowBindCallsiteRva = 0x0291FBED;
-        constexpr std::uintptr_t resourceResolverRva = 0x01DBA470;
-        constexpr std::uintptr_t pixelShaderDirectWrapperRva = 0x01D90BE2;
+        // Raw slot-2 path 0x142922582..0x1429225F8 reads the same selected
+        // 0x110-byte cascade entry and stages its +0x60 resource ID in packet
+        // slots 4 and 5. Packet helper 0x14292FBC0 remaps through fixed object
+        // 0x1438AC010, obtains the 0x98-byte registry entry, stores that entry
+        // at packet + 0xAA8 + slot*8 for stage argument zero, and marks the
+        // packet bit. The caller forwards the packet-bearing descriptor at
+        // 0x1429227C5; the downstream submission semantics remain unknown.
+        constexpr std::uintptr_t activeShadowPacketPathRva = 0x02922582;
+        constexpr std::uintptr_t pixelShadowPacketCallsiteRva = 0x029225F4;
+        constexpr std::uintptr_t packetForwardBoundaryRva = 0x029227B1;
+        constexpr std::uintptr_t packetResourceStageLayoutRva = 0x0292FBD5;
+        constexpr std::uintptr_t packetResourceStageResolutionRva =
+            0x0292FC3A;
+        constexpr std::uintptr_t packetResourceStageRva = 0x0292FBC0;
+        constexpr std::uintptr_t resourceIdRemapRva = 0x01DBB4F0;
         constexpr std::uintptr_t resourceBindingObjectRva = 0x038AC010;
         constexpr std::size_t resourceIdRemapOffset = 0x15FC;
         constexpr std::uintptr_t resourceTableRva = 0x0623B960;
         constexpr std::size_t resourceTableStride = 0x98;
-        constexpr std::uintptr_t activeRendererContextRva = 0x06235AC8;
-        constexpr std::uintptr_t fallbackRendererContextRva = 0x06235AC0;
-        constexpr std::size_t rendererStateOffset = 0x1EE0;
-        constexpr std::size_t pixelShaderResourceCacheOffset = 0x3E0;
+        constexpr std::size_t packetPixelResourceEntryBaseOffset = 0xAA8;
         constexpr std::size_t pixelShaderShadowSlot = 5;
         constexpr std::uint32_t expectedShadowWidth = 8192;
         constexpr std::uint32_t expectedShadowHeight = 8192;
         constexpr std::uint32_t expectedShadowArraySize = 4;
-        constexpr std::array<std::uint8_t, 5> originalPixelShadowBindCall{
-            0xE8, 0x7E, 0xA8, 0x49, 0xFF
+        constexpr std::array<std::uint8_t, 5> originalPixelShadowPacketCall{
+            0xE8, 0xC7, 0xD5, 0x00, 0x00
         };
 
         // Raw slot-3 disassembly establishes these compiled-program and
@@ -87,6 +85,24 @@ namespace godrays::render
         constexpr std::uint64_t maximumBindingCaptureAttempts = 16;
         constexpr float nonZeroThreshold = 1.0e-7f;
 
+        constexpr std::array<std::byte, 45> packetSetupIdentity{
+            std::byte{ 0x48 }, std::byte{ 0x89 }, std::byte{ 0x5C },
+            std::byte{ 0x24 }, std::byte{ 0x10 }, std::byte{ 0x4C },
+            std::byte{ 0x89 }, std::byte{ 0x44 }, std::byte{ 0x24 },
+            std::byte{ 0x18 }, std::byte{ 0x55 }, std::byte{ 0x56 },
+            std::byte{ 0x57 }, std::byte{ 0x41 }, std::byte{ 0x54 },
+            std::byte{ 0x41 }, std::byte{ 0x55 }, std::byte{ 0x41 },
+            std::byte{ 0x56 }, std::byte{ 0x41 }, std::byte{ 0x57 },
+            std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0xAC },
+            std::byte{ 0x24 }, std::byte{ 0xE0 }, std::byte{ 0xE6 },
+            std::byte{ 0xFF }, std::byte{ 0xFF }, std::byte{ 0xB8 },
+            std::byte{ 0x20 }, std::byte{ 0x1A }, std::byte{ 0x00 },
+            std::byte{ 0x00 }, std::byte{ 0xE8 }, std::byte{ 0x69 },
+            std::byte{ 0xF2 }, std::byte{ 0x06 }, std::byte{ 0x00 },
+            std::byte{ 0x48 }, std::byte{ 0x2B }, std::byte{ 0xE0 },
+            std::byte{ 0x4C }, std::byte{ 0x8B }, std::byte{ 0x6A },
+        };
+
         constexpr std::array<std::byte, 45> techniqueSetupIdentity{
             std::byte{ 0x48 }, std::byte{ 0x89 }, std::byte{ 0x5C },
             std::byte{ 0x24 }, std::byte{ 0x08 },
@@ -108,60 +124,62 @@ namespace godrays::render
             std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 },
         };
 
-        constexpr std::array<std::byte, 7> shadowResourceOwnerLoadIdentity{
-            std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x87 },
-            std::byte{ 0x98 }, std::byte{ 0x01 }, std::byte{ 0x00 },
-            std::byte{ 0x00 },
+        constexpr std::array<std::byte, 119> activeShadowPacketPathIdentity{
+            std::byte{ 0x41 }, std::byte{ 0xF7 }, std::byte{ 0xC6 }, std::byte{ 0x03 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x02 }, std::byte{ 0x74 },
+            std::byte{ 0x73 }, std::byte{ 0x41 }, std::byte{ 0xF7 }, std::byte{ 0xC6 }, std::byte{ 0x40 }, std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+            std::byte{ 0x0F }, std::byte{ 0x85 }, std::byte{ 0x38 }, std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x41 }, std::byte{ 0xF6 },
+            std::byte{ 0xC6 }, std::byte{ 0x02 }, std::byte{ 0x0F }, std::byte{ 0x84 }, std::byte{ 0x2E }, std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+            std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x43 }, std::byte{ 0x38 }, std::byte{ 0x0F }, std::byte{ 0xB6 }, std::byte{ 0x4B }, std::byte{ 0x4D },
+            std::byte{ 0x41 }, std::byte{ 0x8D }, std::byte{ 0x55 }, std::byte{ 0x03 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x00 }, std::byte{ 0x48 },
+            std::byte{ 0x69 }, std::byte{ 0xC9 }, std::byte{ 0x10 }, std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x45 }, std::byte{ 0x33 },
+            std::byte{ 0xC9 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x80 }, std::byte{ 0x98 }, std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+            std::byte{ 0x89 }, std::byte{ 0x74 }, std::byte{ 0x24 }, std::byte{ 0x28 }, std::byte{ 0x89 }, std::byte{ 0x74 }, std::byte{ 0x24 }, std::byte{ 0x20 },
+            std::byte{ 0x8B }, std::byte{ 0x5C }, std::byte{ 0x08 }, std::byte{ 0x60 }, std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x4D }, std::byte{ 0xC0 },
+            std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0xC3 }, std::byte{ 0xE8 }, std::byte{ 0xE6 }, std::byte{ 0xD5 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+            std::byte{ 0x41 }, std::byte{ 0x8D }, std::byte{ 0x55 }, std::byte{ 0x04 }, std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x4D }, std::byte{ 0xC0 },
+            std::byte{ 0x45 }, std::byte{ 0x33 }, std::byte{ 0xC9 }, std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0xC3 }, std::byte{ 0x89 }, std::byte{ 0x74 },
+            std::byte{ 0x24 }, std::byte{ 0x28 }, std::byte{ 0xC7 }, std::byte{ 0x44 }, std::byte{ 0x24 }, std::byte{ 0x20 }, std::byte{ 0x04 }, std::byte{ 0x00 },
+            std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0xE8 }, std::byte{ 0xC7 }, std::byte{ 0xD5 }, std::byte{ 0x00 }, std::byte{ 0x00 },
         };
 
-        constexpr std::array<std::byte, 66> shadowResourceSelectionIdentity{
-            std::byte{ 0x4C }, std::byte{ 0x8B }, std::byte{ 0xAD }, std::byte{ 0x78 }, std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x45 },
-            std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0xF4 }, std::byte{ 0x0F }, std::byte{ 0xC6 }, std::byte{ 0xC8 }, std::byte{ 0x44 }, std::byte{ 0x0F },
-            std::byte{ 0xC6 }, std::byte{ 0xD0 }, std::byte{ 0xEE }, std::byte{ 0x41 }, std::byte{ 0x0F }, std::byte{ 0xB6 }, std::byte{ 0x4D }, std::byte{ 0x4D },
-            std::byte{ 0x48 }, std::byte{ 0x69 }, std::byte{ 0xC9 }, std::byte{ 0x10 }, std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x80 },
-            std::byte{ 0xBD }, std::byte{ 0x88 }, std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x44 }, std::byte{ 0x0F },
-            std::byte{ 0xC6 }, std::byte{ 0xF1 }, std::byte{ 0x88 }, std::byte{ 0x44 }, std::byte{ 0x0F }, std::byte{ 0xC6 }, std::byte{ 0xE1 }, std::byte{ 0xDD },
-            std::byte{ 0x44 }, std::byte{ 0x0F }, std::byte{ 0xC6 }, std::byte{ 0xFA }, std::byte{ 0x88 }, std::byte{ 0x44 }, std::byte{ 0x0F }, std::byte{ 0xC6 },
-            std::byte{ 0xDA }, std::byte{ 0xDD }, std::byte{ 0x8B }, std::byte{ 0x44 }, std::byte{ 0x01 }, std::byte{ 0x60 }, std::byte{ 0x89 }, std::byte{ 0x44 },
-            std::byte{ 0x24 }, std::byte{ 0x48 },
-        };
-
-        constexpr std::array<std::byte, 37> shadowVertexBindingIdentity{
-            std::byte{ 0x8B }, std::byte{ 0x5C }, std::byte{ 0x24 }, std::byte{ 0x48 }, std::byte{ 0xF3 }, std::byte{ 0x45 }, std::byte{ 0x0F }, std::byte{ 0x59 },
-            std::byte{ 0xC0 }, std::byte{ 0x4C }, std::byte{ 0x8D }, std::byte{ 0x2D }, std::byte{ 0x83 }, std::byte{ 0xC4 }, std::byte{ 0xF8 }, std::byte{ 0x00 },
-            std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0xC3 }, std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0xCD }, std::byte{ 0xF3 }, std::byte{ 0x44 },
-            std::byte{ 0x0F }, std::byte{ 0x11 }, std::byte{ 0x02 }, std::byte{ 0xBA }, std::byte{ 0x04 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 },
-            std::byte{ 0xE8 }, std::byte{ 0xCE }, std::byte{ 0xA8 }, std::byte{ 0x49 }, std::byte{ 0xFF },
-        };
-
-        constexpr std::array<std::byte, 16> shadowPixelBindingIdentity{
-            std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0xC3 },
-            std::byte{ 0xBA }, std::byte{ 0x05 }, std::byte{ 0x00 },
-            std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x49 },
-            std::byte{ 0x8B }, std::byte{ 0xCD }, std::byte{ 0xE8 },
-            std::byte{ 0x7E }, std::byte{ 0xA8 }, std::byte{ 0x49 },
+        constexpr std::array<std::byte, 25> packetForwardBoundaryIdentity{
+            std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x0D },
+            std::byte{ 0x58 }, std::byte{ 0x98 }, std::byte{ 0xF8 },
+            std::byte{ 0x00 }, std::byte{ 0xE8 }, std::byte{ 0xC3 },
+            std::byte{ 0x77 }, std::byte{ 0x49 }, std::byte{ 0xFF },
+            std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x54 },
+            std::byte{ 0x24 }, std::byte{ 0x40 }, std::byte{ 0x48 },
+            std::byte{ 0x8B }, std::byte{ 0xCF }, std::byte{ 0xE8 },
+            std::byte{ 0x36 }, std::byte{ 0x12 }, std::byte{ 0xEF },
             std::byte{ 0xFF },
         };
 
-        constexpr std::array<std::byte, 40> resourceResolverIdentity{
-            std::byte{ 0x49 }, std::byte{ 0x63 }, std::byte{ 0xC0 }, std::byte{ 0x4C }, std::byte{ 0x63 }, std::byte{ 0x84 }, std::byte{ 0x81 }, std::byte{ 0xFC },
-            std::byte{ 0x15 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x05 }, std::byte{ 0x46 }, std::byte{ 0xB6 },
-            std::byte{ 0x47 }, std::byte{ 0x04 }, std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x0D }, std::byte{ 0xD7 }, std::byte{ 0x14 }, std::byte{ 0x48 },
-            std::byte{ 0x04 }, std::byte{ 0x4D }, std::byte{ 0x69 }, std::byte{ 0xC0 }, std::byte{ 0x98 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 },
-            std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0x0C }, std::byte{ 0x08 }, std::byte{ 0x48 }, std::byte{ 0x85 }, std::byte{ 0xC0 }, std::byte{ 0x75 },
+        constexpr std::array<std::byte, 31> packetResourceStageLayoutIdentity{
+            std::byte{ 0x48 }, std::byte{ 0x63 }, std::byte{ 0x7C }, std::byte{ 0x24 }, std::byte{ 0x58 }, std::byte{ 0x8B }, std::byte{ 0xF2 }, std::byte{ 0x48 },
+            std::byte{ 0x8B }, std::byte{ 0xD9 }, std::byte{ 0x4C }, std::byte{ 0x8B }, std::byte{ 0xD7 }, std::byte{ 0x49 }, std::byte{ 0xC1 }, std::byte{ 0xE2 },
+            std::byte{ 0x04 }, std::byte{ 0x4C }, std::byte{ 0x03 }, std::byte{ 0xD6 }, std::byte{ 0x4F }, std::byte{ 0x8D }, std::byte{ 0x34 }, std::byte{ 0x52 },
+            std::byte{ 0x49 }, std::byte{ 0xC1 }, std::byte{ 0xE6 }, std::byte{ 0x04 }, std::byte{ 0x4C }, std::byte{ 0x03 }, std::byte{ 0xF1 },
         };
 
-        constexpr std::array<std::byte, 80> pixelShaderDirectWrapperIdentity{
-            std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x0D }, std::byte{ 0xC7 }, std::byte{ 0x4E }, std::byte{ 0x4A }, std::byte{ 0x04 }, std::byte{ 0xBB },
-            std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x4C }, std::byte{ 0x8D }, std::byte{ 0x4C }, std::byte{ 0x24 },
-            std::byte{ 0x40 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x01 }, std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0xC3 }, std::byte{ 0x8B },
-            std::byte{ 0xD7 }, std::byte{ 0xFF }, std::byte{ 0x50 }, std::byte{ 0x40 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x15 }, std::byte{ 0xC3 },
-            std::byte{ 0x4E }, std::byte{ 0x4A }, std::byte{ 0x04 }, std::byte{ 0x48 }, std::byte{ 0x85 }, std::byte{ 0xD2 }, std::byte{ 0x75 }, std::byte{ 0x07 },
-            std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x15 }, std::byte{ 0xAF }, std::byte{ 0x4E }, std::byte{ 0x4A }, std::byte{ 0x04 }, std::byte{ 0x48 },
-            std::byte{ 0x8B }, std::byte{ 0x44 }, std::byte{ 0x24 }, std::byte{ 0x40 }, std::byte{ 0x48 }, std::byte{ 0x81 }, std::byte{ 0xC2 }, std::byte{ 0xE0 },
-            std::byte{ 0x1E }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x8B }, std::byte{ 0xCF }, std::byte{ 0xD3 }, std::byte{ 0xE3 }, std::byte{ 0x48 },
-            std::byte{ 0x89 }, std::byte{ 0x84 }, std::byte{ 0xFA }, std::byte{ 0xE0 }, std::byte{ 0x03 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0xF7 },
-            std::byte{ 0xD3 }, std::byte{ 0x21 }, std::byte{ 0x5A }, std::byte{ 0x14 }, std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x5C }, std::byte{ 0x24 },
+        constexpr std::array<std::byte, 83> packetResourceStageResolutionIdentity{
+            std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x0D }, std::byte{ 0xCF }, std::byte{ 0xC3 }, std::byte{ 0xF7 }, std::byte{ 0x00 }, std::byte{ 0xE8 },
+            std::byte{ 0xAA }, std::byte{ 0xB8 }, std::byte{ 0x48 }, std::byte{ 0xFF }, std::byte{ 0x48 }, std::byte{ 0x63 }, std::byte{ 0xD0 }, std::byte{ 0x41 },
+            std::byte{ 0x89 }, std::byte{ 0x46 }, std::byte{ 0x50 }, std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x05 }, std::byte{ 0x0C }, std::byte{ 0xBD },
+            std::byte{ 0x90 }, std::byte{ 0x03 }, std::byte{ 0x48 }, std::byte{ 0x69 }, std::byte{ 0xD2 }, std::byte{ 0x98 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+            std::byte{ 0x00 }, std::byte{ 0x48 }, std::byte{ 0x03 }, std::byte{ 0xD0 }, std::byte{ 0x85 }, std::byte{ 0xFF }, std::byte{ 0x74 }, std::byte{ 0x12 },
+            std::byte{ 0xFF }, std::byte{ 0xCF }, std::byte{ 0x74 }, std::byte{ 0x09 }, std::byte{ 0xFF }, std::byte{ 0xCF }, std::byte{ 0x75 }, std::byte{ 0x23 },
+            std::byte{ 0x8D }, std::byte{ 0x4E }, std::byte{ 0x20 }, std::byte{ 0xEB }, std::byte{ 0x08 }, std::byte{ 0x8D }, std::byte{ 0x4E }, std::byte{ 0x10 },
+            std::byte{ 0xEB }, std::byte{ 0x03 }, std::byte{ 0x8D }, std::byte{ 0x4E }, std::byte{ 0x30 }, std::byte{ 0x48 }, std::byte{ 0x63 }, std::byte{ 0xC1 },
+            std::byte{ 0x48 }, std::byte{ 0x89 }, std::byte{ 0x94 }, std::byte{ 0xC3 }, std::byte{ 0x28 }, std::byte{ 0x09 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+            std::byte{ 0xB8 }, std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x48 }, std::byte{ 0xD3 }, std::byte{ 0xE0 },
+            std::byte{ 0x48 }, std::byte{ 0x09 }, std::byte{ 0x03 },
+        };
+
+        constexpr std::array<std::byte, 11> resourceIdRemapIdentity{
+            std::byte{ 0x48 }, std::byte{ 0x63 }, std::byte{ 0xC2 },
+            std::byte{ 0x8B }, std::byte{ 0x84 }, std::byte{ 0x81 },
+            std::byte{ 0xFC }, std::byte{ 0x15 }, std::byte{ 0x00 },
+            std::byte{ 0x00 }, std::byte{ 0xC3 },
         };
 
         using TechniqueSetupFunction = void(__fastcall*)(
@@ -169,10 +187,13 @@ namespace godrays::render
             void* pass,
             void* compiledProgram,
             void* techniqueState);
-        using PixelResourceStageFunction = void(__fastcall*)(
-            void* bindingObject,
+        using PacketResourceStageFunction = void(__fastcall*)(
+            void* packetBuilder,
             std::uint32_t slot,
-            std::int32_t resourceId);
+            std::int32_t resourceId,
+            std::int32_t auxiliary0,
+            std::int32_t auxiliary1,
+            std::int32_t auxiliary2);
 
         struct CapturePayload
         {
@@ -196,17 +217,17 @@ namespace godrays::render
         enum class BindingCaptureFailure : std::uint32_t
         {
             none,
-            bindingObject,
+            packetBuilder,
             bindingSlot,
+            auxiliaryArguments,
             resourceId,
             remapAddress,
             remappedResourceIndex,
             resourceTableAddress,
+            packetSlotAddress,
+            packetResourceEntry,
+            packetEntryMismatch,
             resolvedShaderResourceView,
-            rendererContext,
-            cachedSlotAddress,
-            cachedShaderResourceView,
-            cacheMismatch,
             viewVtable,
             viewMethods,
             viewResource,
@@ -221,10 +242,12 @@ namespace godrays::render
             switch (failure) {
             case BindingCaptureFailure::none:
                 return "none";
-            case BindingCaptureFailure::bindingObject:
-                return "bindingObject";
+            case BindingCaptureFailure::packetBuilder:
+                return "packetBuilder";
             case BindingCaptureFailure::bindingSlot:
                 return "bindingSlot";
+            case BindingCaptureFailure::auxiliaryArguments:
+                return "auxiliaryArguments";
             case BindingCaptureFailure::resourceId:
                 return "resourceId";
             case BindingCaptureFailure::remapAddress:
@@ -233,16 +256,14 @@ namespace godrays::render
                 return "remappedResourceIndex";
             case BindingCaptureFailure::resourceTableAddress:
                 return "resourceTableAddress";
+            case BindingCaptureFailure::packetSlotAddress:
+                return "packetSlotAddress";
+            case BindingCaptureFailure::packetResourceEntry:
+                return "packetResourceEntry";
+            case BindingCaptureFailure::packetEntryMismatch:
+                return "packetEntryMismatch";
             case BindingCaptureFailure::resolvedShaderResourceView:
                 return "resolvedShaderResourceView";
-            case BindingCaptureFailure::rendererContext:
-                return "rendererContext";
-            case BindingCaptureFailure::cachedSlotAddress:
-                return "cachedSlotAddress";
-            case BindingCaptureFailure::cachedShaderResourceView:
-                return "cachedShaderResourceView";
-            case BindingCaptureFailure::cacheMismatch:
-                return "cacheMismatch";
             case BindingCaptureFailure::viewVtable:
                 return "viewVtable";
             case BindingCaptureFailure::viewMethods:
@@ -261,13 +282,17 @@ namespace godrays::render
 
         struct BindingCapturePayload
         {
-            std::uintptr_t bindingObject{};
+            std::uintptr_t packetBuilder{};
             std::uint32_t bindingSlot{};
             std::int32_t resourceId{ -1 };
+            std::int32_t auxiliary0{};
+            std::int32_t auxiliary1{};
+            std::int32_t auxiliary2{};
             std::int32_t remappedResourceIndex{ -1 };
+            std::uintptr_t resolvedResourceEntry{};
+            std::uintptr_t packetResourceEntry{};
+            bool packetEntryMatches{};
             std::uintptr_t resolvedShaderResourceView{};
-            std::uintptr_t cachedShaderResourceView{};
-            bool cacheMatches{};
             std::uintptr_t textureIdentity{};
             std::uint32_t textureWidth{};
             std::uint32_t textureHeight{};
@@ -291,10 +316,10 @@ namespace godrays::render
 
         std::mutex lifecycleMutex;
         TechniqueSetupFunction originalTechniqueSetup{};
-        PixelResourceStageFunction originalPixelResourceStage{};
+        PacketResourceStageFunction originalPixelResourcePacketStage{};
         void** techniqueSetupCell{};
-        std::uintptr_t pixelShadowBindCallsite{};
-        runtime::ExecutableCallPatch pixelShadowBindPatch;
+        std::uintptr_t pixelShadowPacketCallsite{};
+        runtime::ExecutableCallPatch pixelShadowPacketPatch;
         std::byte* executableImage{};
         std::size_t executableImageExtent{};
         std::atomic_bool installed{};
@@ -339,13 +364,17 @@ namespace godrays::render
         std::atomic_flag bindingCaptureWriter = ATOMIC_FLAG_INIT;
         std::atomic_uint64_t bindingCaptureSequence{};
         std::atomic_uint32_t capturedBindingFailureStage{};
-        std::atomic_uintptr_t capturedBindingObject{};
+        std::atomic_uintptr_t capturedPacketBuilder{};
         std::atomic_uint32_t capturedBindingSlot{};
         std::atomic_int32_t capturedResourceId{ -1 };
+        std::atomic_int32_t capturedAuxiliary0{};
+        std::atomic_int32_t capturedAuxiliary1{};
+        std::atomic_int32_t capturedAuxiliary2{};
         std::atomic_int32_t capturedRemappedResourceIndex{ -1 };
+        std::atomic_uintptr_t capturedResolvedResourceEntry{};
+        std::atomic_uintptr_t capturedPacketResourceEntry{};
+        std::atomic_bool capturedPacketEntryMatches{};
         std::atomic_uintptr_t capturedResolvedShaderResourceView{};
-        std::atomic_uintptr_t capturedCachedShaderResourceView{};
-        std::atomic_bool capturedCacheMatches{};
         std::atomic_uintptr_t capturedTextureIdentity{};
         std::atomic_uint32_t capturedTextureWidth{};
         std::atomic_uint32_t capturedTextureHeight{};
@@ -364,10 +393,13 @@ namespace godrays::render
             void* pass,
             void* compiledProgram,
             void* techniqueState) noexcept;
-        void __fastcall hookPixelShadowBind(
-            void* bindingObject,
+        void __fastcall hookPixelShadowPacketStage(
+            void* packetBuilder,
             std::uint32_t slot,
-            std::int32_t resourceId) noexcept;
+            std::int32_t resourceId,
+            std::int32_t auxiliary0,
+            std::int32_t auxiliary1,
+            std::int32_t auxiliary2) noexcept;
 
         DWORD WINAPI reportFirstCapture(void*) noexcept
         {
@@ -587,9 +619,9 @@ namespace godrays::render
                 reinterpret_cast<void*>(&hookTechniqueSetup);
         }
 
-        [[nodiscard]] bool ownsPixelShadowBindCall() noexcept
+        [[nodiscard]] bool ownsPixelShadowPacketCall() noexcept
         {
-            return pixelShadowBindPatch.ownsCode();
+            return pixelShadowPacketPatch.ownsCode();
         }
 
         [[nodiscard]] PointerPatchOutcome patchPointerCell(
@@ -872,21 +904,29 @@ namespace godrays::render
         }
 
         [[nodiscard]] BindingCaptureFailure buildBindingCapture(
-            void* bindingObject,
+            void* packetBuilder,
             std::uint32_t slot,
             std::int32_t resourceId,
+            std::int32_t auxiliary0,
+            std::int32_t auxiliary1,
+            std::int32_t auxiliary2,
             BindingCapturePayload& payload) noexcept
         {
-            payload.bindingObject =
-                reinterpret_cast<std::uintptr_t>(bindingObject);
+            payload.packetBuilder =
+                reinterpret_cast<std::uintptr_t>(packetBuilder);
             payload.bindingSlot = slot;
             payload.resourceId = resourceId;
-            if (!executableImage || bindingObject !=
-                    executableImage + resourceBindingObjectRva) {
-                return BindingCaptureFailure::bindingObject;
+            payload.auxiliary0 = auxiliary0;
+            payload.auxiliary1 = auxiliary1;
+            payload.auxiliary2 = auxiliary2;
+            if (!executableImage || !packetBuilder) {
+                return BindingCaptureFailure::packetBuilder;
             }
             if (slot != pixelShaderShadowSlot) {
                 return BindingCaptureFailure::bindingSlot;
+            }
+            if (auxiliary0 != 0 || auxiliary1 != 4 || auxiliary2 != 0) {
+                return BindingCaptureFailure::auxiliaryArguments;
             }
             if (resourceId < 0) {
                 return BindingCaptureFailure::resourceId;
@@ -913,49 +953,42 @@ namespace godrays::render
                         payload.remappedResourceIndex),
                     resourceTableStride,
                     resourceTableRva,
-                    resourceOffset)) {
+                    resourceOffset) ||
+                resourceOffset > executableImageExtent ||
+                sizeof(void*) > executableImageExtent - resourceOffset) {
                 return BindingCaptureFailure::resourceTableAddress;
             }
-            if (!readImageValue(
-                    resourceOffset,
+            payload.resolvedResourceEntry = reinterpret_cast<std::uintptr_t>(
+                executableImage + resourceOffset);
+
+            std::size_t packetSlotOffset{};
+            if (!checkedIndexedOffset(
+                    slot,
+                    sizeof(void*),
+                    packetPixelResourceEntryBaseOffset,
+                    packetSlotOffset)) {
+                return BindingCaptureFailure::packetSlotAddress;
+            }
+            if (!readValue(
+                    packetBuilder,
+                    packetSlotOffset,
+                    payload.packetResourceEntry) ||
+                payload.packetResourceEntry == 0) {
+                return BindingCaptureFailure::packetResourceEntry;
+            }
+            payload.packetEntryMatches =
+                payload.packetResourceEntry == payload.resolvedResourceEntry;
+            if (!payload.packetEntryMatches) {
+                return BindingCaptureFailure::packetEntryMismatch;
+            }
+
+            if (!readValue(
+                    reinterpret_cast<const void*>(
+                        payload.resolvedResourceEntry),
+                    0,
                     payload.resolvedShaderResourceView) ||
                 payload.resolvedShaderResourceView == 0) {
                 return BindingCaptureFailure::resolvedShaderResourceView;
-            }
-
-            std::uintptr_t rendererContext{};
-            if (!readImageValue(
-                    activeRendererContextRva,
-                    rendererContext)) {
-                return BindingCaptureFailure::rendererContext;
-            }
-            if (rendererContext == 0 &&
-                !readImageValue(
-                    fallbackRendererContextRva,
-                    rendererContext)) {
-                return BindingCaptureFailure::rendererContext;
-            }
-            std::size_t cachedSlotOffset{};
-            if (rendererContext == 0 ||
-                !checkedIndexedOffset(
-                    pixelShaderShadowSlot,
-                    sizeof(void*),
-                    rendererStateOffset +
-                        pixelShaderResourceCacheOffset,
-                    cachedSlotOffset)) {
-                return BindingCaptureFailure::cachedSlotAddress;
-            }
-            if (!readValue(
-                    reinterpret_cast<const void*>(rendererContext),
-                    cachedSlotOffset,
-                    payload.cachedShaderResourceView)) {
-                return BindingCaptureFailure::cachedShaderResourceView;
-            }
-            payload.cacheMatches =
-                payload.cachedShaderResourceView ==
-                payload.resolvedShaderResourceView;
-            if (!payload.cacheMatches) {
-                return BindingCaptureFailure::cacheMismatch;
             }
 
             auto* shaderResourceView =
@@ -1055,8 +1088,8 @@ namespace godrays::render
             capturedBindingFailureStage.store(
                 static_cast<std::uint32_t>(failure),
                 std::memory_order_relaxed);
-            capturedBindingObject.store(
-                payload.bindingObject,
+            capturedPacketBuilder.store(
+                payload.packetBuilder,
                 std::memory_order_relaxed);
             capturedBindingSlot.store(
                 payload.bindingSlot,
@@ -1064,17 +1097,29 @@ namespace godrays::render
             capturedResourceId.store(
                 payload.resourceId,
                 std::memory_order_relaxed);
+            capturedAuxiliary0.store(
+                payload.auxiliary0,
+                std::memory_order_relaxed);
+            capturedAuxiliary1.store(
+                payload.auxiliary1,
+                std::memory_order_relaxed);
+            capturedAuxiliary2.store(
+                payload.auxiliary2,
+                std::memory_order_relaxed);
             capturedRemappedResourceIndex.store(
                 payload.remappedResourceIndex,
                 std::memory_order_relaxed);
+            capturedResolvedResourceEntry.store(
+                payload.resolvedResourceEntry,
+                std::memory_order_relaxed);
+            capturedPacketResourceEntry.store(
+                payload.packetResourceEntry,
+                std::memory_order_relaxed);
+            capturedPacketEntryMatches.store(
+                payload.packetEntryMatches,
+                std::memory_order_relaxed);
             capturedResolvedShaderResourceView.store(
                 payload.resolvedShaderResourceView,
-                std::memory_order_relaxed);
-            capturedCachedShaderResourceView.store(
-                payload.cachedShaderResourceView,
-                std::memory_order_relaxed);
-            capturedCacheMatches.store(
-                payload.cacheMatches,
                 std::memory_order_relaxed);
             capturedTextureIdentity.store(
                 payload.textureIdentity,
@@ -1141,12 +1186,21 @@ namespace godrays::render
             captureDirectionalConstants(pass, compiledProgram);
         }
 
-        void __fastcall hookPixelShadowBind(
-            void* bindingObject,
+        void __fastcall hookPixelShadowPacketStage(
+            void* packetBuilder,
             std::uint32_t slot,
-            std::int32_t resourceId) noexcept
+            std::int32_t resourceId,
+            std::int32_t auxiliary0,
+            std::int32_t auxiliary1,
+            std::int32_t auxiliary2) noexcept
         {
-            originalPixelResourceStage(bindingObject, slot, resourceId);
+            originalPixelResourcePacketStage(
+                packetBuilder,
+                slot,
+                resourceId,
+                auxiliary0,
+                auxiliary1,
+                auxiliary2);
             bindingCallInvocations.fetch_add(1, std::memory_order_relaxed);
             if (successfulBindingCaptures.load(std::memory_order_acquire) != 0) {
                 return;
@@ -1161,7 +1215,13 @@ namespace godrays::render
 
             BindingCapturePayload payload;
             const auto failure = buildBindingCapture(
-                bindingObject, slot, resourceId, payload);
+                packetBuilder,
+                slot,
+                resourceId,
+                auxiliary0,
+                auxiliary1,
+                auxiliary2,
+                payload);
             publishBindingObservation(payload, failure);
         }
 
@@ -1267,23 +1327,33 @@ namespace godrays::render
                 output.bindingFailureStage =
                     capturedBindingFailureStage.load(
                         std::memory_order_relaxed);
-                output.bindingObject =
-                    capturedBindingObject.load(std::memory_order_relaxed);
+                output.packetBuilder =
+                    capturedPacketBuilder.load(std::memory_order_relaxed);
                 output.bindingSlot =
                     capturedBindingSlot.load(std::memory_order_relaxed);
                 output.resourceId =
                     capturedResourceId.load(std::memory_order_relaxed);
+                output.auxiliary0 =
+                    capturedAuxiliary0.load(std::memory_order_relaxed);
+                output.auxiliary1 =
+                    capturedAuxiliary1.load(std::memory_order_relaxed);
+                output.auxiliary2 =
+                    capturedAuxiliary2.load(std::memory_order_relaxed);
                 output.remappedResourceIndex =
                     capturedRemappedResourceIndex.load(
+                        std::memory_order_relaxed);
+                output.resolvedResourceEntry =
+                    capturedResolvedResourceEntry.load(
+                        std::memory_order_relaxed);
+                output.packetResourceEntry =
+                    capturedPacketResourceEntry.load(
+                        std::memory_order_relaxed);
+                output.packetEntryMatches =
+                    capturedPacketEntryMatches.load(
                         std::memory_order_relaxed);
                 output.resolvedShaderResourceView =
                     capturedResolvedShaderResourceView.load(
                         std::memory_order_relaxed);
-                output.cachedShaderResourceView =
-                    capturedCachedShaderResourceView.load(
-                        std::memory_order_relaxed);
-                output.cacheMatches =
-                    capturedCacheMatches.load(std::memory_order_relaxed);
                 output.textureIdentity =
                     capturedTextureIdentity.load(std::memory_order_relaxed);
                 output.textureWidth =
@@ -1323,7 +1393,7 @@ namespace godrays::render
     {
         std::scoped_lock lock(lifecycleMutex);
         if (installed.load(std::memory_order_acquire)) {
-            return ownsTechniqueHook() && ownsPixelShadowBindCall() &&
+            return ownsTechniqueHook() && ownsPixelShadowPacketCall() &&
                 protectionRestored.load(std::memory_order_acquire);
         }
         if (ownsDFLightShadowDiagnosticHook()) {
@@ -1341,44 +1411,47 @@ namespace godrays::render
             dFLightVtableRva +
                     (techniqueSetupSlot + 1) * sizeof(void*) >
                 executableImageSize ||
+            packetSetupRva + packetSetupIdentity.size() >
+                executableImageSize ||
             techniqueSetupRva + techniqueSetupIdentity.size() >
                 executableImageSize ||
-            shadowResourceOwnerLoadRva +
-                    shadowResourceOwnerLoadIdentity.size() >
+            activeShadowPacketPathRva +
+                    activeShadowPacketPathIdentity.size() >
                 executableImageSize ||
-            shadowResourceSelectionRva +
-                    shadowResourceSelectionIdentity.size() >
+            pixelShadowPacketCallsiteRva +
+                    originalPixelShadowPacketCall.size() >
                 executableImageSize ||
-            shadowVertexBindingRva + shadowVertexBindingIdentity.size() >
+            packetForwardBoundaryRva +
+                    packetForwardBoundaryIdentity.size() >
                 executableImageSize ||
-            shadowPixelBindingRva + shadowPixelBindingIdentity.size() >
+            packetResourceStageLayoutRva +
+                    packetResourceStageLayoutIdentity.size() >
                 executableImageSize ||
-            pixelShadowBindCallsiteRva + originalPixelShadowBindCall.size() >
+            packetResourceStageResolutionRva +
+                    packetResourceStageResolutionIdentity.size() >
                 executableImageSize ||
-            resourceResolverRva + resourceResolverIdentity.size() >
-                executableImageSize ||
-            pixelShaderDirectWrapperRva +
-                    pixelShaderDirectWrapperIdentity.size() >
+            packetResourceStageRva >= executableImageSize ||
+            resourceIdRemapRva + resourceIdRemapIdentity.size() >
                 executableImageSize ||
             resourceBindingObjectRva + resourceIdRemapOffset +
                     sizeof(std::int32_t) >
                 executableImageSize ||
-            resourceTableRva + sizeof(void*) > executableImageSize ||
-            activeRendererContextRva + sizeof(void*) >
-                executableImageSize ||
-            fallbackRendererContextRva + sizeof(void*) >
-                executableImageSize) {
+            resourceTableRva + sizeof(void*) > executableImageSize) {
             logging::critical(
                 "DFLight shadow diagnostic rejected invalid Fallout4VR image bounds.");
             return false;
         }
 
+        auto** packetCell = reinterpret_cast<void**>(
+            image + dFLightVtableRva + packetSetupSlot * sizeof(void*));
         auto** techniqueCell = reinterpret_cast<void**>(
             image + dFLightVtableRva + techniqueSetupSlot * sizeof(void*));
+        auto* expectedPacketSetup = image + packetSetupRva;
         auto* expectedTechnique = image + techniqueSetupRva;
-        const auto bindCallsite = moduleBase + pixelShadowBindCallsiteRva;
-        const auto expectedPixelResourceStage =
-            moduleBase + resourceResolverRva;
+        const auto packetCallsite =
+            moduleBase + pixelShadowPacketCallsiteRva;
+        const auto expectedPacketResourceStage =
+            moduleBase + packetResourceStageRva;
         const auto exactExecutableIdentity = [image](
                                                   std::uintptr_t rva,
                                                   const auto& identity) {
@@ -1389,56 +1462,56 @@ namespace godrays::render
                     identity.data(),
                     identity.size()) == 0;
         };
-        if (!isReadableRange(techniqueCell, sizeof(*techniqueCell)) ||
+        if (!isReadableRange(packetCell, sizeof(*packetCell)) ||
+            readPointerCell(packetCell) != expectedPacketSetup ||
+            !isReadableRange(techniqueCell, sizeof(*techniqueCell)) ||
             readPointerCell(techniqueCell) != expectedTechnique ||
+            !exactExecutableIdentity(packetSetupRva, packetSetupIdentity) ||
             !exactExecutableIdentity(
                 techniqueSetupRva,
                 techniqueSetupIdentity) ||
             !exactExecutableIdentity(
-                shadowResourceOwnerLoadRva,
-                shadowResourceOwnerLoadIdentity) ||
+                activeShadowPacketPathRva,
+                activeShadowPacketPathIdentity) ||
             !exactExecutableIdentity(
-                shadowResourceSelectionRva,
-                shadowResourceSelectionIdentity) ||
+                packetForwardBoundaryRva,
+                packetForwardBoundaryIdentity) ||
             !exactExecutableIdentity(
-                shadowVertexBindingRva,
-                shadowVertexBindingIdentity) ||
+                packetResourceStageLayoutRva,
+                packetResourceStageLayoutIdentity) ||
             !exactExecutableIdentity(
-                shadowPixelBindingRva,
-                shadowPixelBindingIdentity) ||
+                packetResourceStageResolutionRva,
+                packetResourceStageResolutionIdentity) ||
             !exactExecutableIdentity(
-                resourceResolverRva,
-                resourceResolverIdentity) ||
-            !exactExecutableIdentity(
-                pixelShaderDirectWrapperRva,
-                pixelShaderDirectWrapperIdentity) ||
+                resourceIdRemapRva,
+                resourceIdRemapIdentity) ||
             !runtime::matchesProcessBytes(
-                bindCallsite,
-                originalPixelShadowBindCall) ||
+                packetCallsite,
+                originalPixelShadowPacketCall) ||
             !runtime::callTargets(
-                bindCallsite,
-                expectedPixelResourceStage) ||
+                packetCallsite,
+                expectedPacketResourceStage) ||
             !isReadableRange(
                 image + resourceBindingObjectRva,
                 resourceIdRemapOffset + sizeof(std::int32_t))) {
             logging::critical(
-                "DFLight shadow diagnostic live slot-3/exact-t5-call identity gate failed.");
+                "DFLight shadow diagnostic live VR packet/slot-3 exact-t5 identity gate failed.");
             return false;
         }
         identityVerified.store(true, std::memory_order_release);
         bindingIdentityVerified.store(true, std::memory_order_release);
         originalTechniqueSetup =
             reinterpret_cast<TechniqueSetupFunction>(expectedTechnique);
-        originalPixelResourceStage =
-            reinterpret_cast<PixelResourceStageFunction>(
-                expectedPixelResourceStage);
+        originalPixelResourcePacketStage =
+            reinterpret_cast<PacketResourceStageFunction>(
+                expectedPacketResourceStage);
         techniqueSetupCell = techniqueCell;
-        pixelShadowBindCallsite = bindCallsite;
+        pixelShadowPacketCallsite = packetCallsite;
         executableImage = image;
         executableImageExtent = executableImageSize;
-        pixelShadowBindPatch.configure(
-            bindCallsite,
-            originalPixelShadowBindCall);
+        pixelShadowPacketPatch.configure(
+            packetCallsite,
+            originalPixelShadowPacketCall);
 
         const auto techniqueOutcome = patchPointerCell(
             techniqueCell,
@@ -1452,8 +1525,8 @@ namespace godrays::render
                 originalTechniqueSetup = nullptr;
                 techniqueSetupCell = nullptr;
             }
-            originalPixelResourceStage = nullptr;
-            pixelShadowBindCallsite = 0;
+            originalPixelResourcePacketStage = nullptr;
+            pixelShadowPacketCallsite = 0;
             logging::critical(
                 "DFLight slot-3 patch failed (owned={}, protectionRestored={}, rolledBack={}).",
                 techniqueOutcome.owned,
@@ -1463,63 +1536,64 @@ namespace godrays::render
         }
 
         const auto rollbackTransaction = [&]() noexcept {
-            const auto bindRestored = pixelShadowBindPatch.rollback();
+            const auto packetCallRestored = pixelShadowPacketPatch.rollback();
             const auto techniqueRollback = patchPointerCell(
                 techniqueCell,
                 reinterpret_cast<void*>(&hookTechniqueSetup),
                 expectedTechnique);
             const auto techniqueStillOwned = ownsTechniqueHook();
-            const auto bindingStillOwned = ownsPixelShadowBindCall();
+            const auto packetCallStillOwned = ownsPixelShadowPacketCall();
             if (!techniqueStillOwned) {
                 originalTechniqueSetup = nullptr;
                 techniqueSetupCell = nullptr;
             }
-            if (!bindingStillOwned) {
-                originalPixelResourceStage = nullptr;
-                pixelShadowBindCallsite = 0;
+            if (!packetCallStillOwned) {
+                originalPixelResourcePacketStage = nullptr;
+                pixelShadowPacketCallsite = 0;
             }
             protectionRestored.store(false, std::memory_order_release);
             installed.store(false, std::memory_order_release);
             logging::critical(
-                "DFLight exact-t5 call patch failed; rollback=[bindingRestored={}, bindingStillOwned={}, techniqueStillOwned={}, techniqueProtectionRestored={}, techniqueRolledBack={}].",
-                bindRestored,
-                bindingStillOwned,
+                "DFLight packet t5 call patch failed; rollback=[packetCallRestored={}, packetCallStillOwned={}, techniqueStillOwned={}, techniqueProtectionRestored={}, techniqueRolledBack={}].",
+                packetCallRestored,
+                packetCallStillOwned,
                 techniqueStillOwned,
                 techniqueRollback.protectionRestored,
                 techniqueRollback.rolledBack);
         };
 
         try {
-            pixelShadowBindPatch.markPotentiallyInstalled();
+            pixelShadowPacketPatch.markPotentiallyInstalled();
             const auto original = F4SE::GetTrampoline().write_call<5>(
-                bindCallsite,
-                hookPixelShadowBind);
+                packetCallsite,
+                hookPixelShadowPacketStage);
             const auto captured =
-                pixelShadowBindPatch.captureInstalledBytes();
-            if (original != expectedPixelResourceStage || !captured) {
+                pixelShadowPacketPatch.captureInstalledBytes();
+            if (original != expectedPacketResourceStage || !captured) {
                 rollbackTransaction();
                 return false;
             }
         } catch (const std::exception& error) {
             rollbackTransaction();
             logging::critical(
-                "DFLight exact-t5 call patch threw an exception: {}",
+                "DFLight packet t5 call patch threw an exception: {}",
                 error.what());
             return false;
         } catch (...) {
             rollbackTransaction();
             logging::critical(
-                "DFLight exact-t5 call patch threw an unknown exception.");
+                "DFLight packet t5 call patch threw an unknown exception.");
             return false;
         }
 
         protectionRestored.store(true, std::memory_order_release);
         installed.store(true, std::memory_order_release);
         logging::info(
-            "Installed verified Fallout4VR DFLight shadow diagnostics (slot-3 cell=0x{:X}, exact PS t5 callsite=0x{:X}, resolver=0x{:X}).",
+            "Installed verified Fallout4VR DFLight shadow diagnostics (slot-2 cell=0x{:X}, slot-3 cell=0x{:X}, packet PS t5 callsite=0x{:X}, packet stage=0x{:X}).",
+            reinterpret_cast<std::uintptr_t>(packetCell),
             reinterpret_cast<std::uintptr_t>(techniqueCell),
-            pixelShadowBindCallsite,
-            expectedPixelResourceStage);
+            pixelShadowPacketCallsite,
+            expectedPacketResourceStage);
         return true;
     }
 
@@ -1528,7 +1602,7 @@ namespace godrays::render
         // This is intentionally an any-owned test. A partial installation
         // failure must keep the DLL resident while either the published vtable
         // entry or the executable callsite still targets plugin code.
-        return ownsTechniqueHook() || ownsPixelShadowBindCall();
+        return ownsTechniqueHook() || ownsPixelShadowPacketCall();
     }
 
     DFLightShadowDiagnosticSnapshot
@@ -1537,7 +1611,7 @@ namespace godrays::render
         DFLightShadowDiagnosticSnapshot result;
         result.installed = installed.load(std::memory_order_acquire);
         result.techniqueVtableOwned = ownsTechniqueHook();
-        result.bindingCallOwned = ownsPixelShadowBindCall();
+        result.bindingCallOwned = ownsPixelShadowPacketCall();
         result.vtableOwned = result.techniqueVtableOwned;
         result.identityVerified =
             identityVerified.load(std::memory_order_acquire);
@@ -1647,7 +1721,7 @@ namespace godrays::render
             snapshot.projection[2],
             snapshot.projection[3]);
         logging::info(
-            "DFLight t5 binding [{}]: stable={}, bindingCallInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, failure=[{},{}], bindingObject=0x{:X}, slot={}, resourceId={}, remapped={}, srv=0x{:X}, cachedT5=0x{:X}, cacheMatches={}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
+            "DFLight t5 packet [{}]: stable={}, packetCallInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, failure=[{},{}], packetBuilder=0x{:X}, slot={}, auxiliary=[{},{},{}], resourceId={}, remapped={}, resolvedEntry=0x{:X}, packetEntry=0x{:X}, packetEntryMatches={}, srv=0x{:X}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
             trigger ? trigger : "unknown",
             snapshot.bindingCaptureStable,
             snapshot.bindingCallInvocations,
@@ -1661,13 +1735,17 @@ namespace godrays::render
             bindingCaptureFailureName(
                 static_cast<BindingCaptureFailure>(
                     snapshot.bindingFailureStage)),
-            snapshot.bindingObject,
+            snapshot.packetBuilder,
             snapshot.bindingSlot,
+            snapshot.auxiliary0,
+            snapshot.auxiliary1,
+            snapshot.auxiliary2,
             snapshot.resourceId,
             snapshot.remappedResourceIndex,
+            snapshot.resolvedResourceEntry,
+            snapshot.packetResourceEntry,
+            snapshot.packetEntryMatches,
             snapshot.resolvedShaderResourceView,
-            snapshot.cachedShaderResourceView,
-            snapshot.cacheMatches,
             snapshot.textureIdentity,
             snapshot.textureWidth,
             snapshot.textureHeight,

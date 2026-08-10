@@ -7,27 +7,27 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   file(READ "${source_path}" diagnostic_source)
   foreach(required_text IN ITEMS
       "dFLightVtableRva = 0x030BF3C8"
+      "packetSetupSlot = 2"
+      "packetSetupRva = 0x029223E0"
       "techniqueSetupSlot = 3"
       "techniqueSetupRva = 0x02922810"
       "passDescriptorOffset = 0x48"
       "directionalDescriptorMask = 0x00000003"
       "ambientDescriptorMask = 0x00020000"
       "characterDescriptorMask = 0x04000000"
-      "shadowResourceOwnerLoadRva = 0x0291EF52"
-      "shadowResourceSelectionRva = 0x0291EF7C"
-      "shadowVertexBindingRva = 0x0291FB7D"
-      "shadowPixelBindingRva = 0x0291FBE2"
-      "pixelShadowBindCallsiteRva = 0x0291FBED"
-      "resourceResolverRva = 0x01DBA470"
-      "pixelShaderDirectWrapperRva = 0x01D90BE2"
+      "activeShadowPacketPathRva = 0x02922582"
+      "pixelShadowPacketCallsiteRva = 0x029225F4"
+      "packetForwardBoundaryRva = 0x029227B1"
+      "packetResourceStageLayoutRva = 0x0292FBD5"
+      "packetResourceStageResolutionRva ="
+      "0x0292FC3A"
+      "packetResourceStageRva = 0x0292FBC0"
+      "resourceIdRemapRva = 0x01DBB4F0"
       "resourceBindingObjectRva = 0x038AC010"
       "resourceIdRemapOffset = 0x15FC"
       "resourceTableRva = 0x0623B960"
       "resourceTableStride = 0x98"
-      "activeRendererContextRva = 0x06235AC8"
-      "fallbackRendererContextRva = 0x06235AC0"
-      "rendererStateOffset = 0x1EE0"
-      "pixelShaderResourceCacheOffset = 0x3E0"
+      "packetPixelResourceEntryBaseOffset = 0xAA8"
       "pixelShaderShadowSlot = 5"
       "compiledMetadataOffset = 0x78"
       "compiledConstantGroupOffset = 0x160"
@@ -36,35 +36,38 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "splitDistanceMetadataOffset = 0x60"
       "matrixMetadataOffset = 0x61"
       "projectionMetadataOffset = 0x63"
-      "originalPixelShadowBindCall"
-      "0xE8, 0x7E, 0xA8, 0x49, 0xFF"
+      "originalPixelShadowPacketCall"
+      "0xE8, 0xC7, 0xD5, 0x00, 0x00"
+      "packetSetupIdentity"
       "techniqueSetupIdentity"
-      "shadowResourceOwnerLoadIdentity"
-      "shadowResourceSelectionIdentity"
-      "shadowVertexBindingIdentity"
-      "shadowPixelBindingIdentity"
-      "resourceResolverIdentity"
-      "pixelShaderDirectWrapperIdentity"
+      "activeShadowPacketPathIdentity"
+      "packetForwardBoundaryIdentity"
+      "packetResourceStageLayoutIdentity"
+      "packetResourceStageResolutionIdentity"
+      "resourceIdRemapIdentity"
       "REL::Module::IsVR()"
       "REL::Module::get().version() != F4SE::RUNTIME_VR_1_2_72"
       "VirtualQuery("
       "VirtualProtect("
       "InterlockedCompareExchangePointer("
       "std::memcmp("
-      "runtime::ExecutableCallPatch pixelShadowBindPatch"
+      "runtime::ExecutableCallPatch pixelShadowPacketPatch"
       "runtime::matchesProcessBytes("
       "runtime::callTargets("
-      "pixelShadowBindPatch.configure("
-      "pixelShadowBindPatch.markPotentiallyInstalled()"
+      "pixelShadowPacketPatch.configure("
+      "pixelShadowPacketPatch.markPotentiallyInstalled()"
       "F4SE::GetTrampoline().write_call<5>("
-      "pixelShadowBindPatch.captureInstalledBytes()"
-      "pixelShadowBindPatch.rollback()"
+      "pixelShadowPacketPatch.captureInstalledBytes()"
+      "pixelShadowPacketPatch.rollback()"
       "originalTechniqueSetup("
-      "originalPixelResourceStage("
+      "originalPixelResourcePacketStage("
       "captureDirectionalConstants(pass, compiledProgram)"
       "buildBindingCapture("
       "publishBindingObservation(payload, failure)"
-      "ownsTechniqueHook() && ownsPixelShadowBindCall()"
+      "ownsTechniqueHook() && ownsPixelShadowPacketCall()"
+      "auxiliary0 != 0 || auxiliary1 != 4 || auxiliary2 != 0"
+      "payload.packetResourceEntry == payload.resolvedResourceEntry"
+      "payload.resolvedShaderResourceView"
       "captureWriter.test_and_set"
       "captureSequence.fetch_add"
       "bindingCaptureWriter.test_and_set"
@@ -106,7 +109,17 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "passCascadeIndexOffset"
       "shadowOwnerEntriesOffset"
       "captureBindingCandidate"
-      "resourceIdRemapRva"
+      "0x0291FBED"
+      "resourceResolverRva"
+      "pixelShaderDirectWrapperRva"
+      "activeRendererContextRva"
+      "fallbackRendererContextRva"
+      "rendererStateOffset"
+      "pixelShaderResourceCacheOffset"
+      "cachedShaderResourceView"
+      "cacheMatches"
+      "hookPixelShadowBind"
+      "originalPixelResourceStage"
       "spdlog::")
     string(FIND "${diagnostic_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
@@ -125,13 +138,26 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   endif()
 
   string(REGEX MATCHALL
-    "originalPixelResourceStage\\(" binding_original_invocations
+    "originalPixelResourcePacketStage\\(" binding_original_invocations
     "${diagnostic_source}")
   list(LENGTH binding_original_invocations
     binding_original_invocation_count)
   if(NOT binding_original_invocation_count EQUAL 1)
     message(FATAL_ERROR
       "DFLight shadow diagnostic contract regression: the native t5 staging function must be invoked exactly once by the hook")
+  endif()
+  set(expected_packet_native_call [=[originalPixelResourcePacketStage(
+                packetBuilder,
+                slot,
+                resourceId,
+                auxiliary0,
+                auxiliary1,
+                auxiliary2);]=])
+  string(FIND "${diagnostic_source}"
+    "${expected_packet_native_call}" packet_native_call_at)
+  if(packet_native_call_at EQUAL -1)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: the exact six-argument packet t5 native call is absent")
   endif()
 
   string(FIND "${diagnostic_source}"
@@ -147,9 +173,9 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   endif()
 
   string(FIND "${diagnostic_source}"
-    "void __fastcall hookPixelShadowBind(" binding_hook_at REVERSE)
+    "void __fastcall hookPixelShadowPacketStage(" binding_hook_at REVERSE)
   string(FIND "${diagnostic_source}"
-    "originalPixelResourceStage(" binding_original_at REVERSE)
+    "originalPixelResourcePacketStage(" binding_original_at REVERSE)
   string(FIND "${diagnostic_source}"
     "buildBindingCapture(" binding_capture_at REVERSE)
   string(FIND "${diagnostic_source}"

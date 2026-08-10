@@ -41,14 +41,14 @@ expect_dflight_rejection(
   "dFLightVtableRva")
 
 string(REPLACE
-  "pixelShadowBindCallsiteRva = 0x0291FBED"
-  "pixelShadowBindCallsiteRva = 0x0291FBEE"
+  "pixelShadowPacketCallsiteRva = 0x029225F4"
+  "pixelShadowPacketCallsiteRva = 0x029225F5"
   wrong_binding_callsite_source
   "${valid_source}")
 expect_dflight_rejection(
   "wrong_dflight_binding_callsite"
   "${wrong_binding_callsite_source}"
-  "pixelShadowBindCallsiteRva")
+  "pixelShadowPacketCallsiteRva")
 
 string(REPLACE
   "resourceBindingObjectRva = 0x038AC010"
@@ -71,24 +71,44 @@ expect_dflight_rejection(
   "resourceIdRemapOffset")
 
 string(REPLACE
-  "0xE8, 0x7E, 0xA8, 0x49, 0xFF"
-  "0xE8, 0x7D, 0xA8, 0x49, 0xFF"
+  "0xE8, 0xC7, 0xD5, 0x00, 0x00"
+  "0xE8, 0xC6, 0xD5, 0x00, 0x00"
   wrong_binding_call_bytes_source
   "${valid_source}")
 expect_dflight_rejection(
   "wrong_dflight_binding_call_bytes"
   "${wrong_binding_call_bytes_source}"
-  "0xE8, 0x7E")
+  "0xE8, 0xC7")
 
 string(REPLACE
-  "pixelShaderResourceCacheOffset = 0x3E0"
-  "pixelShaderResourceCacheOffset = 0x3D8"
-  wrong_pixel_cache_source
+  "packetPixelResourceEntryBaseOffset = 0xAA8"
+  "packetPixelResourceEntryBaseOffset = 0xAA0"
+  wrong_packet_entry_source
   "${valid_source}")
 expect_dflight_rejection(
-  "wrong_dflight_pixel_cache"
-  "${wrong_pixel_cache_source}"
-  "pixelShaderResourceCacheOffset")
+  "wrong_dflight_packet_entry"
+  "${wrong_packet_entry_source}"
+  "packetPixelResourceEntryBaseOffset")
+
+string(REPLACE
+  "auxiliary0 != 0 || auxiliary1 != 4 || auxiliary2 != 0"
+  "auxiliary0 != 0 || auxiliary1 != 3 || auxiliary2 != 0"
+  wrong_packet_arguments_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_packet_arguments"
+  "${wrong_packet_arguments_source}"
+  "auxiliary0 != 0")
+
+string(REPLACE
+  "payload.packetResourceEntry == payload.resolvedResourceEntry"
+  "payload.packetResourceEntry != payload.resolvedResourceEntry"
+  wrong_packet_entry_match_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_packet_entry_match"
+  "${wrong_packet_entry_match_source}"
+  "payload.packetResourceEntry")
 
 string(REPLACE
   "resourceIdRemapOffset = 0x15FC"
@@ -131,14 +151,14 @@ expect_dflight_rejection(
   "originalTechniqueSetup")
 
 string(REPLACE
-  "originalPixelResourceStage("
-  "removedNativePixelResourceStage("
+  "originalPixelResourcePacketStage("
+  "removedNativePixelResourcePacketStage("
   missing_binding_original_source
   "${valid_source}")
 expect_dflight_rejection(
   "missing_dflight_binding_native_call"
   "${missing_binding_original_source}"
-  "originalPixelResourceStage")
+  "originalPixelResourcePacketStage")
 
 string(REPLACE
   "runtime::callTargets("
@@ -151,14 +171,14 @@ expect_dflight_rejection(
   "runtime::callTargets")
 
 string(REPLACE
-  "ownsTechniqueHook() && ownsPixelShadowBindCall()"
+  "ownsTechniqueHook() && ownsPixelShadowPacketCall()"
   "ownsTechniqueHook()"
   missing_binding_ownership_source
   "${valid_source}")
 expect_dflight_rejection(
   "missing_dflight_binding_ownership"
   "${missing_binding_ownership_source}"
-  "ownsPixelShadowBindCall()")
+  "ownsPixelShadowPacketCall()")
 
 string(REPLACE
   "QueueUserWorkItem("
