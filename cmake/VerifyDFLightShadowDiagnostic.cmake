@@ -55,7 +55,7 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "originalTechniqueSetup("
       "originalGeometrySetup("
       "captureDirectionalConstants(pass, compiledProgram)"
-      "captureDirectionalBinding(pass)"
+      "captureBindingCandidate(pass)"
       "captureWriter.test_and_set"
       "captureSequence.fetch_add"
       "bindingCaptureWriter.test_and_set"
@@ -128,7 +128,7 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   string(FIND "${diagnostic_source}"
     "originalGeometrySetup(" geometry_original_at)
   string(FIND "${diagnostic_source}"
-    "captureDirectionalBinding(pass)" binding_capture_at)
+    "captureBindingCandidate(pass)" binding_capture_at)
   if(geometry_hook_at EQUAL -1 OR geometry_original_at EQUAL -1 OR
       binding_capture_at EQUAL -1 OR
       geometry_original_at LESS geometry_hook_at OR
@@ -136,6 +136,34 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
     message(FATAL_ERROR
       "DFLight shadow diagnostic contract regression: t5 observation must occur only after the native slot-9 function returns")
   endif()
+
+  string(FIND "${diagnostic_source}"
+    "void captureBindingCandidate(" binding_candidate_at)
+  if(binding_candidate_at EQUAL -1)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: slot-9 candidate boundary could not be isolated")
+  endif()
+  string(SUBSTRING "${diagnostic_source}"
+    "${binding_candidate_at}" -1 binding_candidate_tail)
+  string(FIND "${binding_candidate_tail}"
+    "void __fastcall hookTechniqueSetup(" binding_candidate_end)
+  if(binding_candidate_end EQUAL -1)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: slot-9 candidate boundary could not be isolated")
+  endif()
+  string(SUBSTRING "${binding_candidate_tail}"
+    0 "${binding_candidate_end}" binding_candidate_source)
+  foreach(forbidden_candidate_filter IN ITEMS
+      "directionalDescriptorMask"
+      "ambientDescriptorMask"
+      "characterDescriptorMask")
+    string(FIND "${binding_candidate_source}"
+      "${forbidden_candidate_filter}" candidate_filter_at)
+    if(NOT candidate_filter_at EQUAL -1)
+      message(FATAL_ERROR
+        "DFLight shadow diagnostic contract regression: slot-9 candidate capture must not reuse slot-3 descriptor masks")
+    endif()
+  endforeach()
 
   string(SUBSTRING "${diagnostic_source}" "${hook_at}" -1 hook_tail)
   string(FIND "${hook_tail}" "void readPublishedCapture(" hook_end)

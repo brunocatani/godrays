@@ -57,7 +57,7 @@ namespace godrays::render
             matrixNonZero{};
         bool bindingCaptureStable{};
         std::uint64_t geometryInvocations{};
-        std::uint64_t directionalGeometryInvocations{};
+        std::uint64_t bindingCaptureAttempts{};
         std::uint64_t successfulBindingCaptures{};
         std::uint64_t rejectedBindingCaptures{};
         bool firstBindingReportQueued{};

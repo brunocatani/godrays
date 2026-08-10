@@ -262,7 +262,7 @@ namespace godrays::render
         std::atomic_uint32_t capturedMatrixNonZeroMask{};
 
         std::atomic_uint64_t geometryInvocations{};
-        std::atomic_uint64_t directionalGeometryInvocations{};
+        std::atomic_uint64_t bindingCaptureAttempts{};
         std::atomic_uint64_t successfulBindingCaptures{};
         std::atomic_uint64_t rejectedBindingCaptures{};
         std::atomic_uint32_t lastGeometryDescriptor{};
@@ -1081,7 +1081,7 @@ namespace godrays::render
             queueFirstBindingCaptureReport();
         }
 
-        void captureDirectionalBinding(void* pass) noexcept
+        void captureBindingCandidate(void* pass) noexcept
         {
             std::uint32_t descriptor{};
             if (!readValue(pass, passDescriptorOffset, descriptor)) {
@@ -1093,17 +1093,10 @@ namespace godrays::render
             lastGeometryDescriptor.store(
                 descriptor,
                 std::memory_order_relaxed);
-            if ((descriptor & directionalDescriptorMask) == 0 ||
-                (descriptor & ambientDescriptorMask) != 0 ||
-                (descriptor & characterDescriptorMask) != 0) {
-                return;
-            }
-            directionalGeometryInvocations.fetch_add(
-                1,
-                std::memory_order_relaxed);
             if (successfulBindingCaptures.load(std::memory_order_acquire) != 0) {
                 return;
             }
+            bindingCaptureAttempts.fetch_add(1, std::memory_order_relaxed);
 
             BindingCapturePayload payload;
             if (!buildBindingCapture(pass, payload)) {
@@ -1137,7 +1130,7 @@ namespace godrays::render
         {
             originalGeometrySetup(receiver, pass, compiledProgram);
             geometryInvocations.fetch_add(1, std::memory_order_relaxed);
-            captureDirectionalBinding(pass);
+            captureBindingCandidate(pass);
         }
 
         void readPublishedCapture(
@@ -1503,8 +1496,8 @@ namespace godrays::render
         }
         result.geometryInvocations =
             geometryInvocations.load(std::memory_order_relaxed);
-        result.directionalGeometryInvocations =
-            directionalGeometryInvocations.load(std::memory_order_relaxed);
+        result.bindingCaptureAttempts =
+            bindingCaptureAttempts.load(std::memory_order_relaxed);
         result.rejectedBindingCaptures =
             rejectedBindingCaptures.load(std::memory_order_relaxed);
         result.firstBindingReportQueued =
@@ -1587,11 +1580,11 @@ namespace godrays::render
             snapshot.projection[2],
             snapshot.projection[3]);
         logging::info(
-            "DFLight t5 binding [{}]: stable={}, geometryInvocations={}, directional={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, descriptor=0x{:08X}, pass=0x{:X}, owner=0x{:X}, entries=0x{:X}, cascade={}, resourceId={}, remapped={}, srv=0x{:X}, cachedT5=0x{:X}, cacheMatches={}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
+            "DFLight t5 binding [{}]: stable={}, geometryInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, descriptor=0x{:08X}, pass=0x{:X}, owner=0x{:X}, entries=0x{:X}, cascade={}, resourceId={}, remapped={}, srv=0x{:X}, cachedT5=0x{:X}, cacheMatches={}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
             trigger ? trigger : "unknown",
             snapshot.bindingCaptureStable,
             snapshot.geometryInvocations,
-            snapshot.directionalGeometryInvocations,
+            snapshot.bindingCaptureAttempts,
             snapshot.successfulBindingCaptures,
             snapshot.rejectedBindingCaptures,
             snapshot.firstBindingReportQueued,

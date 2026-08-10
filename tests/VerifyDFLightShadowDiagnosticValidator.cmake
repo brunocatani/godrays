@@ -71,6 +71,16 @@ expect_dflight_rejection(
   "pixelShaderResourceCacheOffset")
 
 string(REPLACE
+  "lastGeometryDescriptor.store("
+  "if ((descriptor & directionalDescriptorMask) == 0) { return; }\n            lastGeometryDescriptor.store("
+  reused_slot3_filter_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "reused_dflight_slot3_filter"
+  "${reused_slot3_filter_source}"
+  "must not reuse slot-3 descriptor masks")
+
+string(REPLACE
   "matrixMetadataOffset = 0x61"
   "matrixMetadataOffset = 0x62"
   wrong_matrix_metadata_source
