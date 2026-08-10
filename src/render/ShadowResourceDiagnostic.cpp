@@ -165,6 +165,8 @@ namespace godrays::render
         std::atomic<std::uint64_t> captureAttempts{};
         std::atomic<std::uint64_t> successfulCaptures{};
         std::atomic<std::uint64_t> scopedCaptures{};
+        std::atomic<std::uint32_t> captureWindowCount{};
+        std::atomic<bool> correlationRearmed{};
         std::array<
             std::atomic<std::uint64_t>,
             directionalShadowSchedulingPathCount>
@@ -806,6 +808,7 @@ namespace godrays::render
             outputMergerStrictPassThrough.store(
                 false,
                 std::memory_order_release);
+            captureWindowCount.store(1, std::memory_order_release);
             logging::info(
                 "Installed validated D3D11 output-merger census across immediate/deferred contexts: vtableIndex={}, implementations={}, targets=[{},{}], patches=[{},{}], destinations=[{},{}]; complete native COM vtables remain untouched.",
                 outputMergerSetRenderTargetsVtableIndex,
@@ -1185,6 +1188,35 @@ namespace godrays::render
             ActiveDirectionalShadowScope current_{};
         };
 
+        void rearmCaptureForLateDirectionalShadow() noexcept
+        {
+            if (captureRequested.load(std::memory_order_acquire) ||
+                !timedOut.load(std::memory_order_acquire)) {
+                return;
+            }
+            bool expected{};
+            if (!correlationRearmed.compare_exchange_strong(
+                    expected,
+                    true,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                return;
+            }
+
+            captureAttempts.store(0, std::memory_order_relaxed);
+            timedOut.store(false, std::memory_order_release);
+            outputMergerStrictPassThrough.store(
+                false,
+                std::memory_order_release);
+            const auto window = captureWindowCount.fetch_add(
+                1,
+                std::memory_order_acq_rel) + 1;
+            captureRequested.store(true, std::memory_order_release);
+            logging::info(
+                "Rearmed bounded output-merger census window {} at the first late directional-shadow producer invocation; retained resource identities remain available for exact scoped correlation.",
+                window);
+        }
+
         void observeDirectionalShadowScheduling(
             std::uint32_t sourceIndex) noexcept
         {
@@ -1234,6 +1266,7 @@ namespace godrays::render
             std::uintptr_t renderMode) noexcept
         {
             hookInvocations.fetch_add(1, std::memory_order_relaxed);
+            rearmCaptureForLateDirectionalShadow();
             observeDirectionalShadowScheduling(sourceIndex);
             GroupObservation groupObservation;
             if (captureRequested.load(std::memory_order_acquire)) {
@@ -1539,6 +1572,8 @@ namespace godrays::render
             !result.outputMergerDetourInstalled ||
             outputMergerDetourPatchesOwned();
         result.deferredContextCovered = deferredContextCovered;
+        result.correlationRearmed = correlationRearmed.load(
+            std::memory_order_acquire);
         result.outputMergerDetourCount = static_cast<std::uint32_t>(
             outputMergerDetourCount);
         result.renderTarget = directionalShadowRenderTarget;
@@ -1560,6 +1595,8 @@ namespace godrays::render
         result.successfulCaptures = successfulCaptures.load(
             std::memory_order_relaxed);
         result.scopedCaptures = scopedCaptures.load(
+            std::memory_order_relaxed);
+        result.captureWindowCount = captureWindowCount.load(
             std::memory_order_relaxed);
         result.schedulingPathMask = schedulingPathMask.load(
             std::memory_order_relaxed);

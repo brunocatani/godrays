@@ -58,6 +58,7 @@ namespace godrays::render
         bool outputMergerDetourInstalled{};
         bool outputMergerDetourOwned{};
         bool deferredContextCovered{};
+        bool correlationRearmed{};
         bool groupReadable{};
         std::uintptr_t renderTarget{};
         std::uint32_t outputMergerDetourCount{};
@@ -71,6 +72,7 @@ namespace godrays::render
         std::uint64_t captureAttempts{};
         std::uint64_t successfulCaptures{};
         std::uint64_t scopedCaptures{};
+        std::uint32_t captureWindowCount{};
         std::uint32_t uniqueResources{};
         std::uint32_t schedulingPathMask{};
         std::array<

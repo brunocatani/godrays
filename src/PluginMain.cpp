@@ -130,7 +130,7 @@ namespace
             camera.origin[1][1],
             camera.origin[1][2]);
         godrays::logging::info(
-            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, deferredCovered={}, OMImplementations={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, group=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
+            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, deferredCovered={}, OMImplementations={}, windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, group=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
             trigger ? trigger : "unknown",
             shadow.installed,
             shadow.callOwned[0],
@@ -140,6 +140,8 @@ namespace
             shadow.outputMergerDetourOwned,
             shadow.deferredContextCovered,
             shadow.outputMergerDetourCount,
+            shadow.captureWindowCount,
+            shadow.correlationRearmed,
             shadow.captureRequested,
             shadow.qualified,
             shadow.timedOut,

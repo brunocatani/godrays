@@ -103,3 +103,33 @@ if(deferred_validator_result EQUAL 0 OR
   message(FATAL_ERROR
     "Shadow-resource validator did not specifically reject removal of deferred-context coverage")
 endif()
+
+string(REPLACE
+  "rearmCaptureForLateDirectionalShadow();"
+  "removedLateProducerRearm();"
+  invalid_rearm_source
+  "${valid_source}")
+if(invalid_rearm_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing late-producer rearm fixture")
+endif()
+
+set(unsafe_rearm_fixture
+  "${VALIDATOR_WORK_DIR}/missing_late_producer_rearm.cpp")
+file(WRITE "${unsafe_rearm_fixture}" "${invalid_rearm_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_rearm_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE rearm_validator_result
+  OUTPUT_VARIABLE rearm_validator_output
+  ERROR_VARIABLE rearm_validator_error)
+string(FIND "${rearm_validator_error}"
+  "rearmCaptureForLateDirectionalShadow();"
+  expected_rearm_rejection_at)
+if(rearm_validator_result EQUAL 0 OR
+    expected_rearm_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of late-producer rearm")
+endif()
