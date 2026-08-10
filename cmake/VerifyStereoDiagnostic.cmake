@@ -84,7 +84,10 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path shader_path
       "parameters.w > 0.5f"
       "directionalShadow.SampleLevel("
       "float3(shadowUv, (float)slice)"
-      "insetUv.x < 0.5f ? rawDepth : expandedDepth"
+      "centralBandMinimum = float2(0.12f, 0.28f)"
+      "centralBandMaximum = float2(0.88f, 0.72f)"
+      "bandUv.x < 0.5f ? 0u : 1u"
+      "saturate(invertedDepth * 512.0f)"
       "slice == 0")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)

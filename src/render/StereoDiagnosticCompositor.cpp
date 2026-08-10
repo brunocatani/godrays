@@ -532,7 +532,7 @@ namespace godrays::render
                     1;
                 if (shadowDraw == 1) {
                     logging::info(
-                        "Issued first stereo draw sampling qualified DFLight shadow slices 0/1 in the bounded per-eye inset.");
+                        "Issued first stereo draw sampling qualified DFLight shadow slices 0/1 in the centered per-eye band.");
                 }
             }
             const auto draw = successfulDraws.fetch_add(

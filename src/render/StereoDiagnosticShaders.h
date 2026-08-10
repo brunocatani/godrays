@@ -101,38 +101,37 @@ float4 main(PixelInput input) : SV_Target
         falseColor;
     float outputAlpha = 0.72f;
 
-    // Preserve the qualified scene-depth visualization while exposing a
-    // bounded 2x2 shadow-array inset in each eye. The left column is raw
-    // depth; the right column expands lower-order variation so a valid but
-    // tightly ranged shadow map cannot look accidentally constant.
-    const float2 insetMinimum = float2(0.03f, 0.04f);
-    const float2 insetMaximum = float2(0.47f, 0.42f);
-    const bool insideShadowInset = parameters.w > 0.5f &&
-        all(eyeUv >= insetMinimum) && all(eyeUv <= insetMaximum);
-    if (insideShadowInset) {
-        const float2 insetUv =
-            (eyeUv - insetMinimum) / (insetMaximum - insetMinimum);
-        const uint slice = min((uint)(insetUv.y * 2.0f), 1u);
+    // The lens-visible region crops peripheral per-eye UVs heavily. Keep the
+    // diagnostic in a central horizontal band and let the two slice panels
+    // meet at eye center so both remain visible through the headset optics.
+    const float2 centralBandMinimum = float2(0.12f, 0.28f);
+    const float2 centralBandMaximum = float2(0.88f, 0.72f);
+    const bool insideCentralBand = parameters.w > 0.5f &&
+        all(eyeUv >= centralBandMinimum) &&
+        all(eyeUv <= centralBandMaximum);
+    if (insideCentralBand) {
+        const float2 bandUv =
+            (eyeUv - centralBandMinimum) /
+            (centralBandMaximum - centralBandMinimum);
+        const uint slice = bandUv.x < 0.5f ? 0u : 1u;
         const float2 shadowUv = float2(
-            frac(insetUv.x * 2.0f),
-            frac(insetUv.y * 2.0f));
+            frac(bandUv.x * 2.0f),
+            bandUv.y);
         const float shadowDepth = directionalShadow.SampleLevel(
             pointClamp,
             float3(shadowUv, (float)slice),
             0.0f);
-        const float3 rawDepth = shadowDepth.xxx;
-        const float3 expandedDepth = float3(
-            shadowDepth,
-            frac(shadowDepth * 64.0f),
-            frac(shadowDepth * 4096.0f));
-        outputColor = insetUv.x < 0.5f ? rawDepth : expandedDepth;
-        outputAlpha = 0.96f;
+        const float invertedDepth = saturate(1.0f - shadowDepth);
+        outputColor = float3(
+            saturate(invertedDepth * 32.0f),
+            saturate(invertedDepth * 512.0f),
+            shadowDepth);
+        outputAlpha = 0.98f;
 
         const float edge = min(
-            min(insetUv.x, 1.0f - insetUv.x),
-            min(insetUv.y, 1.0f - insetUv.y));
-        const bool divider = abs(insetUv.x - 0.5f) < 0.006f ||
-            abs(insetUv.y - 0.5f) < 0.008f;
+            min(bandUv.x, 1.0f - bandUv.x),
+            min(bandUv.y, 1.0f - bandUv.y));
+        const bool divider = abs(bandUv.x - 0.5f) < 0.012f;
         if (edge < 0.012f || divider) {
             outputColor = slice == 0 ?
                 float3(0.0f, 0.9f, 1.0f) :
