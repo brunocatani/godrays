@@ -43,3 +43,33 @@ if(validator_result EQUAL 0 OR expected_rejection_at EQUAL -1)
   message(FATAL_ERROR
     "Shadow-resource validator did not specifically reject removal of the exact call-target gate")
 endif()
+
+string(REPLACE
+  "captureMinHookPatchIdentity"
+  "removedMinHookPatchIdentity"
+  invalid_detour_source
+  "${valid_source}")
+if(invalid_detour_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing output-merger ownership fixture")
+endif()
+
+set(unsafe_detour_fixture
+  "${VALIDATOR_WORK_DIR}/missing_output_merger_ownership_gate.cpp")
+file(WRITE "${unsafe_detour_fixture}" "${invalid_detour_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_detour_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE detour_validator_result
+  OUTPUT_VARIABLE detour_validator_output
+  ERROR_VARIABLE detour_validator_error)
+string(FIND "${detour_validator_error}"
+  "captureMinHookPatchIdentity"
+  expected_detour_rejection_at)
+if(detour_validator_result EQUAL 0 OR
+    expected_detour_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the MinHook ownership gate")
+endif()

@@ -14,10 +14,10 @@ namespace godrays::render
         bool readable{};
         std::uintptr_t camera{};
         float texelScale{};
-        std::int32_t rawRectX{};
-        std::int32_t rawRectY{};
-        std::int32_t rawRectWidth{};
-        std::int32_t rawRectHeight{};
+        std::int32_t rawFieldE8{};
+        std::int32_t rawFieldEC{};
+        std::int32_t rawFieldF0{};
+        std::int32_t rawFieldF4{};
     };
 
     struct DirectionalShadowResourceSnapshot
@@ -26,6 +26,8 @@ namespace godrays::render
         bool shaderResourceBound{};
         bool shaderResourceViewCreated{};
         std::uint32_t sourceMask{};
+        std::uint32_t cascadeMask{};
+        std::uint32_t renderTargetCount{};
         std::uintptr_t identity{};
         std::uint64_t observations{};
         std::uint32_t width{};
@@ -49,8 +51,12 @@ namespace godrays::render
         bool captureRequested{};
         bool qualified{};
         bool timedOut{};
+        bool outputMergerDetourInstalled{};
+        bool outputMergerDetourOwned{};
         bool groupReadable{};
         std::uintptr_t renderTarget{};
+        std::uintptr_t outputMergerTarget{};
+        std::uintptr_t outputMergerPatch{};
         std::array<std::uintptr_t, directionalShadowCallsiteCount>
             callsites{};
         std::uint64_t hookInvocations{};
@@ -73,6 +79,7 @@ namespace godrays::render
     };
 
     [[nodiscard]] bool installShadowResourceDiagnostic() noexcept;
+    [[nodiscard]] bool prepareShadowResourceDiagnostic() noexcept;
     [[nodiscard]] bool ownsShadowResourceDiagnosticHooks() noexcept;
     [[nodiscard]] ShadowResourceDiagnosticSnapshot
         shadowResourceDiagnosticSnapshot() noexcept;

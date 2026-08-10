@@ -130,12 +130,14 @@ namespace
             camera.origin[1][1],
             camera.origin[1][2]);
         godrays::logging::info(
-            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], requested={}, qualified={}, timedOut={}, invocations={}, attempts={}, captures={}, unique={}, target=0x{:X}, calls=[0x{:X},0x{:X},0x{:X}], lastSource={}, groupReadable={}, group=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
+            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, scopedBinds={}, depthBinds={}, unique={}, target=0x{:X}, OMTarget=0x{:X}, OMPatch=0x{:X}, calls=[0x{:X},0x{:X},0x{:X}], lastSource={}, groupReadable={}, group=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
             trigger ? trigger : "unknown",
             shadow.installed,
             shadow.callOwned[0],
             shadow.callOwned[1],
             shadow.callOwned[2],
+            shadow.outputMergerDetourInstalled,
+            shadow.outputMergerDetourOwned,
             shadow.captureRequested,
             shadow.qualified,
             shadow.timedOut,
@@ -144,6 +146,8 @@ namespace
             shadow.successfulCaptures,
             shadow.uniqueResources,
             shadow.renderTarget,
+            shadow.outputMergerTarget,
+            shadow.outputMergerPatch,
             shadow.callsites[0],
             shadow.callsites[1],
             shadow.callsites[2],
@@ -158,11 +162,13 @@ namespace
              ++index) {
             const auto& resource = shadow.resources[index];
             godrays::logging::info(
-                "Directional-shadow snapshot resource {}: id=0x{:X}, observations={}, sources=0x{:X}, {}x{}, format={}, bind=0x{:X}, samples={}, array={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, created={}, result=0x{:08X}.",
+                "Directional-shadow snapshot resource {}: id=0x{:X}, observations={}, sources=0x{:X}, cascadeMask=0x{:X}, renderTargets={}, {}x{}, format={}, bind=0x{:X}, samples={}, array={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, created={}, result=0x{:08X}.",
                 index,
                 resource.identity,
                 resource.observations,
                 resource.sourceMask,
+                resource.cascadeMask,
+                resource.renderTargetCount,
                 resource.width,
                 resource.height,
                 resource.textureFormat,
@@ -200,6 +206,11 @@ namespace
             godrays::logging::critical(
                 "Directional-shadow callsite ownership was lost after installation.");
         }
+        if (shadow.outputMergerDetourInstalled &&
+            !shadow.outputMergerDetourOwned) {
+            godrays::logging::critical(
+                "Directional-shadow output-merger detour ownership was lost after installation.");
+        }
     }
 
     void F4SEAPI onF4SEMessage(
@@ -207,6 +218,12 @@ namespace
     {
         if (!message) {
             return;
+        }
+
+        if (message->type == F4SE::MessagingInterface::kGameDataReady ||
+            message->type == F4SE::MessagingInterface::kPostLoadGame ||
+            message->type == F4SE::MessagingInterface::kNewGame) {
+            (void)godrays::render::prepareShadowResourceDiagnostic();
         }
 
         switch (message->type) {
@@ -347,7 +364,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo depth-reconstruction plus directional-shadow qualification mode; matching live depth remains false-colored per eye at final atlas submission.");
+            "FO4VR Godrays loaded in stereo depth-reconstruction plus scoped directional-shadow binding qualification mode; matching live depth remains false-colored per eye at final atlas submission.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

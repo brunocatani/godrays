@@ -39,6 +39,7 @@ function(godrays_verify_fo4vr_loader source_path)
       "installStereoSubmissionHooks()"
       "installDepthResourceDiagnostic()"
       "installShadowResourceDiagnostic()"
+      "prepareShadowResourceDiagnostic()"
       "RegisterListener(onF4SEMessage)"
       "listenerRegistered ||"
       "ownsD3D11CreationImport()"

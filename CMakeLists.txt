@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.5.0)
+set(VERSION 0.6.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -167,6 +167,7 @@ add_subdirectory(
   EXCLUDE_FROM_ALL)
 
 find_package(spdlog CONFIG REQUIRED)
+find_package(minhook CONFIG REQUIRED)
 
 add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/PCH.h"
@@ -213,6 +214,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} PRIVATE
   CommonLibF4::CommonLibF4
   d3dcompiler.lib
+  minhook::minhook
   spdlog::spdlog)
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${SOURCE_DIR}/PCH.h")
 
@@ -268,6 +270,19 @@ if(BUILD_GODRAYS_TESTS)
     FO4VRGodraysStereoDiagnosticShaderCompileTests PRIVATE "${SOURCE_DIR}")
   target_link_libraries(
     FO4VRGodraysStereoDiagnosticShaderCompileTests PRIVATE d3dcompiler.lib)
+
+  add_executable(FO4VRGodraysOutputMergerDetourSmokeTests
+    "${ROOT_DIR}/tests/OutputMergerDetourSmokeTests.cpp")
+  target_compile_features(
+    FO4VRGodraysOutputMergerDetourSmokeTests PRIVATE cxx_std_23)
+  target_compile_definitions(
+    FO4VRGodraysOutputMergerDetourSmokeTests PRIVATE
+      WIN32_LEAN_AND_MEAN
+      NOMINMAX)
+  target_link_libraries(
+    FO4VRGodraysOutputMergerDetourSmokeTests PRIVATE
+      d3d11.lib
+      minhook::minhook)
 
   add_test(NAME FO4VRGodrays.LoaderSourceContract
     COMMAND "${CMAKE_COMMAND}"
@@ -349,4 +364,6 @@ if(BUILD_GODRAYS_TESTS)
       -P "${ROOT_DIR}/tests/VerifyStereoDiagnosticValidator.cmake")
   add_test(NAME FO4VRGodrays.StereoDiagnosticShadersCompile
     COMMAND FO4VRGodraysStereoDiagnosticShaderCompileTests)
+  add_test(NAME FO4VRGodrays.OutputMergerDetourSmoke
+    COMMAND FO4VRGodraysOutputMergerDetourSmokeTests)
 endif()
