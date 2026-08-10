@@ -528,7 +528,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
         if (!godrays::render::installDFLightShadowDiagnostic()) {
             godrays::logging::critical(
-                "Verified DFLight shadow-constant diagnostic ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
+                "Verified DFLight shadow-constant/t5 diagnostic ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
             return godrays::render::ownsD3D11CreationImport() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
                 godrays::render::ownsDepthResourceDiagnosticHook() ||
@@ -550,7 +550,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo depth reconstruction, native directional-shadow resource/cascade diagnostics, exact DFLight final shadow-constant and PS t5 shadow-array identity capture, and native weather/cell Godrays-data diagnostic mode; matching live depth remains false-colored per eye at final atlas submission.");
+            "FO4VR Godrays loaded in stereo depth reconstruction, native directional-shadow resource/cascade diagnostics, exact DFLight final shadow constants and PS t5 callsite capture, and native weather/cell Godrays-data diagnostic mode; matching live depth remains false-colored per eye at final atlas submission.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

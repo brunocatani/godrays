@@ -41,24 +41,44 @@ expect_dflight_rejection(
   "dFLightVtableRva")
 
 string(REPLACE
-  "geometrySetupSlot = 9"
-  "geometrySetupSlot = 8"
-  wrong_geometry_slot_source
+  "pixelShadowBindCallsiteRva = 0x029208F6"
+  "pixelShadowBindCallsiteRva = 0x029208F7"
+  wrong_binding_callsite_source
   "${valid_source}")
 expect_dflight_rejection(
-  "wrong_dflight_geometry_slot"
-  "${wrong_geometry_slot_source}"
-  "geometrySetupSlot")
+  "wrong_dflight_binding_callsite"
+  "${wrong_binding_callsite_source}"
+  "pixelShadowBindCallsiteRva")
 
 string(REPLACE
-  "geometrySetupRva = 0x0291DCA0"
-  "geometrySetupRva = 0x0291DCA1"
-  wrong_geometry_rva_source
+  "resourceBindingObjectRva = 0x038AC010"
+  "resourceBindingObjectRva = 0x038AC018"
+  wrong_binding_object_source
   "${valid_source}")
 expect_dflight_rejection(
-  "wrong_dflight_geometry_rva"
-  "${wrong_geometry_rva_source}"
-  "geometrySetupRva")
+  "wrong_dflight_binding_object"
+  "${wrong_binding_object_source}"
+  "resourceBindingObjectRva")
+
+string(REPLACE
+  "resourceIdRemapOffset = 0x15FC"
+  "resourceIdRemapOffset = 0x1600"
+  wrong_remap_offset_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_remap_offset"
+  "${wrong_remap_offset_source}"
+  "resourceIdRemapOffset")
+
+string(REPLACE
+  "0xE8, 0x75, 0x9B, 0x49, 0xFF"
+  "0xE8, 0x74, 0x9B, 0x49, 0xFF"
+  wrong_binding_call_bytes_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_binding_call_bytes"
+  "${wrong_binding_call_bytes_source}"
+  "0xE8, 0x75")
 
 string(REPLACE
   "pixelShaderResourceCacheOffset = 0x3E0"
@@ -71,18 +91,8 @@ expect_dflight_rejection(
   "pixelShaderResourceCacheOffset")
 
 string(REPLACE
-  "lastGeometryDescriptor.store("
-  "if ((descriptor & directionalDescriptorMask) == 0) { return; }\n            lastGeometryDescriptor.store("
-  reused_slot3_filter_source
-  "${valid_source}")
-expect_dflight_rejection(
-  "reused_dflight_slot3_filter"
-  "${reused_slot3_filter_source}"
-  "must not reuse slot-3 descriptor masks")
-
-string(REPLACE
-  "shadowOwnerEntriesOffset = 0x198"
-  "shadowOwnerEntriesOffset = 0x198;\n        constexpr std::size_t shadowOwnerCascadeCountOffset = 0x190"
+  "resourceIdRemapOffset = 0x15FC"
+  "resourceIdRemapOffset = 0x15FC;\n        constexpr std::size_t shadowOwnerCascadeCountOffset = 0x190"
   unsupported_owner_count_source
   "${valid_source}")
 expect_dflight_rejection(
@@ -121,14 +131,34 @@ expect_dflight_rejection(
   "originalTechniqueSetup")
 
 string(REPLACE
-  "originalGeometrySetup("
-  "removedNativeGeometrySetup("
-  missing_geometry_original_source
+  "originalPixelResourceStage("
+  "removedNativePixelResourceStage("
+  missing_binding_original_source
   "${valid_source}")
 expect_dflight_rejection(
-  "missing_dflight_geometry_native_call"
-  "${missing_geometry_original_source}"
-  "originalGeometrySetup")
+  "missing_dflight_binding_native_call"
+  "${missing_binding_original_source}"
+  "originalPixelResourceStage")
+
+string(REPLACE
+  "runtime::callTargets("
+  "removedCallTargetGate("
+  missing_call_target_gate_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_call_target_gate"
+  "${missing_call_target_gate_source}"
+  "runtime::callTargets")
+
+string(REPLACE
+  "ownsTechniqueHook() && ownsPixelShadowBindCall()"
+  "ownsTechniqueHook()"
+  missing_binding_ownership_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_binding_ownership"
+  "${missing_binding_ownership_source}"
+  "ownsPixelShadowBindCall()")
 
 string(REPLACE
   "QueueUserWorkItem("

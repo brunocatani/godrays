@@ -9,22 +9,16 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "dFLightVtableRva = 0x030BF3C8"
       "techniqueSetupSlot = 3"
       "techniqueSetupRva = 0x02922810"
-      "geometrySetupSlot = 9"
-      "geometrySetupRva = 0x0291DCA0"
       "passDescriptorOffset = 0x48"
-      "passShadowOwnerHandleOffset = 0x38"
-      "passCascadeIndexOffset = 0x4D"
       "directionalDescriptorMask = 0x00000003"
       "ambientDescriptorMask = 0x00020000"
       "characterDescriptorMask = 0x04000000"
-      "ownerSelectionRva = 0x029205CF"
       "shadowBindingPairRva = 0x029208D3"
+      "pixelShadowBindCallsiteRva = 0x029208F6"
       "resourceResolverRva = 0x01DBA470"
       "pixelShaderDirectWrapperRva = 0x01D90BE2"
-      "shadowOwnerEntriesOffset = 0x198"
-      "cascadeEntryStride = 0x110"
-      "cascadeEntryResourceIdOffset = 0x60"
-      "resourceIdRemapRva = 0x038AD60C"
+      "resourceBindingObjectRva = 0x038AC010"
+      "resourceIdRemapOffset = 0x15FC"
       "resourceTableRva = 0x0623B960"
       "resourceTableStride = 0x98"
       "activeRendererContextRva = 0x06235AC8"
@@ -39,9 +33,9 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "splitDistanceMetadataOffset = 0x60"
       "matrixMetadataOffset = 0x61"
       "projectionMetadataOffset = 0x63"
+      "originalPixelShadowBindCall"
+      "0xE8, 0x75, 0x9B, 0x49, 0xFF"
       "techniqueSetupIdentity"
-      "geometrySetupIdentity"
-      "ownerSelectionIdentity"
       "shadowBindingPairIdentity"
       "resourceResolverIdentity"
       "pixelShaderDirectWrapperIdentity"
@@ -51,10 +45,20 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "VirtualProtect("
       "InterlockedCompareExchangePointer("
       "std::memcmp("
+      "runtime::ExecutableCallPatch pixelShadowBindPatch"
+      "runtime::matchesProcessBytes("
+      "runtime::callTargets("
+      "pixelShadowBindPatch.configure("
+      "pixelShadowBindPatch.markPotentiallyInstalled()"
+      "F4SE::GetTrampoline().write_call<5>("
+      "pixelShadowBindPatch.captureInstalledBytes()"
+      "pixelShadowBindPatch.rollback()"
       "originalTechniqueSetup("
-      "originalGeometrySetup("
+      "originalPixelResourceStage("
       "captureDirectionalConstants(pass, compiledProgram)"
-      "captureBindingCandidate(pass)"
+      "buildBindingCapture("
+      "publishBindingObservation(payload, failure)"
+      "ownsTechniqueHook() && ownsPixelShadowBindCall()"
       "captureWriter.test_and_set"
       "captureSequence.fetch_add"
       "bindingCaptureWriter.test_and_set"
@@ -62,7 +66,6 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "maximumBindingCaptureAttempts = 16"
       "BindingCaptureFailure"
       "capturedBindingFailureStage.store("
-      "publishBindingObservation(payload, failure)"
       "queueFirstBindingCaptureReport()"
       "std::array<std::atomic_uint32_t, matrixFloatCount>"
       "QueueUserWorkItem("
@@ -89,6 +92,15 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "REL::Relocation"
       "MH_CreateHook"
       "shadowOwnerCascadeCountOffset"
+      "geometrySetupSlot"
+      "geometrySetupRva"
+      "hookGeometrySetup"
+      "originalGeometrySetup"
+      "passShadowOwnerHandleOffset"
+      "passCascadeIndexOffset"
+      "shadowOwnerEntriesOffset"
+      "captureBindingCandidate"
+      "resourceIdRemapRva"
       "spdlog::")
     string(FIND "${diagnostic_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
@@ -107,21 +119,21 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   endif()
 
   string(REGEX MATCHALL
-    "originalGeometrySetup\\(" geometry_original_invocations
+    "originalPixelResourceStage\\(" binding_original_invocations
     "${diagnostic_source}")
-  list(LENGTH geometry_original_invocations
-    geometry_original_invocation_count)
-  if(NOT geometry_original_invocation_count EQUAL 1)
+  list(LENGTH binding_original_invocations
+    binding_original_invocation_count)
+  if(NOT binding_original_invocation_count EQUAL 1)
     message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: the native slot-9 function must be invoked exactly once by the hook")
+      "DFLight shadow diagnostic contract regression: the native t5 staging function must be invoked exactly once by the hook")
   endif()
 
   string(FIND "${diagnostic_source}"
-    "void __fastcall hookTechniqueSetup(" hook_at)
+    "void __fastcall hookTechniqueSetup(" hook_at REVERSE)
   string(FIND "${diagnostic_source}"
-    "originalTechniqueSetup(" original_at)
+    "originalTechniqueSetup(" original_at REVERSE)
   string(FIND "${diagnostic_source}"
-    "captureDirectionalConstants(pass, compiledProgram)" capture_at)
+    "captureDirectionalConstants(pass, compiledProgram)" capture_at REVERSE)
   if(hook_at EQUAL -1 OR original_at EQUAL -1 OR capture_at EQUAL -1 OR
       original_at LESS hook_at OR capture_at LESS original_at)
     message(FATAL_ERROR
@@ -129,44 +141,44 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   endif()
 
   string(FIND "${diagnostic_source}"
-    "void __fastcall hookGeometrySetup(" geometry_hook_at)
+    "void __fastcall hookPixelShadowBind(" binding_hook_at REVERSE)
   string(FIND "${diagnostic_source}"
-    "originalGeometrySetup(" geometry_original_at)
+    "originalPixelResourceStage(" binding_original_at REVERSE)
   string(FIND "${diagnostic_source}"
-    "captureBindingCandidate(pass)" binding_capture_at)
-  if(geometry_hook_at EQUAL -1 OR geometry_original_at EQUAL -1 OR
-      binding_capture_at EQUAL -1 OR
-      geometry_original_at LESS geometry_hook_at OR
-      binding_capture_at LESS geometry_original_at)
+    "buildBindingCapture(" binding_capture_at REVERSE)
+  string(FIND "${diagnostic_source}"
+    "publishBindingObservation(payload, failure)" binding_publish_at REVERSE)
+  if(binding_hook_at EQUAL -1 OR binding_original_at EQUAL -1 OR
+      binding_capture_at EQUAL -1 OR binding_publish_at EQUAL -1 OR
+      binding_original_at LESS binding_hook_at OR
+      binding_capture_at LESS binding_original_at OR
+      binding_publish_at LESS binding_capture_at)
     message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: t5 observation must occur only after the native slot-9 function returns")
+      "DFLight shadow diagnostic contract regression: t5 observation must occur only after the exact native staging call returns")
   endif()
 
   string(FIND "${diagnostic_source}"
-    "void captureBindingCandidate(" binding_candidate_at)
-  if(binding_candidate_at EQUAL -1)
+    "BindingCaptureFailure buildBindingCapture(" binding_builder_at)
+  string(FIND "${diagnostic_source}"
+    "void publishBindingObservation(" binding_builder_end)
+  if(binding_builder_at EQUAL -1 OR binding_builder_end EQUAL -1 OR
+      binding_builder_end LESS binding_builder_at)
     message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: slot-9 candidate boundary could not be isolated")
+      "DFLight shadow diagnostic contract regression: exact t5 binding boundary could not be isolated")
   endif()
+  math(EXPR binding_builder_length
+    "${binding_builder_end} - ${binding_builder_at}")
   string(SUBSTRING "${diagnostic_source}"
-    "${binding_candidate_at}" -1 binding_candidate_tail)
-  string(FIND "${binding_candidate_tail}"
-    "void __fastcall hookTechniqueSetup(" binding_candidate_end)
-  if(binding_candidate_end EQUAL -1)
-    message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: slot-9 candidate boundary could not be isolated")
-  endif()
-  string(SUBSTRING "${binding_candidate_tail}"
-    0 "${binding_candidate_end}" binding_candidate_source)
-  foreach(forbidden_candidate_filter IN ITEMS
+    "${binding_builder_at}" "${binding_builder_length}" binding_builder_source)
+  foreach(forbidden_binding_filter IN ITEMS
       "directionalDescriptorMask"
       "ambientDescriptorMask"
       "characterDescriptorMask")
-    string(FIND "${binding_candidate_source}"
-      "${forbidden_candidate_filter}" candidate_filter_at)
-    if(NOT candidate_filter_at EQUAL -1)
+    string(FIND "${binding_builder_source}"
+      "${forbidden_binding_filter}" binding_filter_at)
+    if(NOT binding_filter_at EQUAL -1)
       message(FATAL_ERROR
-        "DFLight shadow diagnostic contract regression: slot-9 candidate capture must not reuse slot-3 descriptor masks")
+        "DFLight shadow diagnostic contract regression: exact t5 capture must not reuse slot-3 descriptor masks")
     endif()
   endforeach()
 
@@ -174,30 +186,29 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   string(FIND "${hook_tail}" "void readPublishedCapture(" hook_end)
   if(hook_end EQUAL -1)
     message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: hook boundary could not be isolated")
+      "DFLight shadow diagnostic contract regression: renderer hook boundary could not be isolated")
   endif()
   string(SUBSTRING "${hook_tail}" 0 "${hook_end}" hook_source)
   string(FIND "${hook_source}" "logging::" renderer_log_at)
   if(NOT renderer_log_at EQUAL -1)
     message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: blocking logging entered the renderer hook boundary")
+      "DFLight shadow diagnostic contract regression: blocking logging entered a renderer hook boundary")
   endif()
-
 
   string(SUBSTRING "${diagnostic_source}"
-    "${geometry_hook_at}" -1 geometry_hook_tail)
-  string(FIND "${geometry_hook_tail}"
-    "void readPublishedCapture(" geometry_hook_end)
-  if(geometry_hook_end EQUAL -1)
+    "${binding_hook_at}" -1 binding_hook_tail)
+  string(FIND "${binding_hook_tail}"
+    "void readPublishedCapture(" binding_hook_end)
+  if(binding_hook_end EQUAL -1)
     message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: slot-9 hook boundary could not be isolated")
+      "DFLight shadow diagnostic contract regression: exact t5 hook boundary could not be isolated")
   endif()
-  string(SUBSTRING "${geometry_hook_tail}"
-    0 "${geometry_hook_end}" geometry_hook_source)
-  string(FIND "${geometry_hook_source}" "logging::" geometry_log_at)
-  if(NOT geometry_log_at EQUAL -1)
+  string(SUBSTRING "${binding_hook_tail}"
+    0 "${binding_hook_end}" binding_hook_source)
+  string(FIND "${binding_hook_source}" "logging::" binding_log_at)
+  if(NOT binding_log_at EQUAL -1)
     message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: blocking logging entered the slot-9 renderer hook boundary")
+      "DFLight shadow diagnostic contract regression: blocking logging entered the exact t5 renderer hook boundary")
   endif()
 endfunction()
 

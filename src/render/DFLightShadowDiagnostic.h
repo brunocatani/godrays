@@ -23,9 +23,9 @@ namespace godrays::render
         bool installed{};
         bool vtableOwned{};
         bool techniqueVtableOwned{};
-        bool geometryVtableOwned{};
+        bool bindingCallOwned{};
         bool identityVerified{};
-        bool geometryIdentityVerified{};
+        bool bindingIdentityVerified{};
         bool protectionRestored{};
         bool captureStable{};
         std::uint64_t invocations{};
@@ -56,7 +56,7 @@ namespace godrays::render
         std::array<bool, dFLightEyeCount * dFLightCascadeCount>
             matrixNonZero{};
         bool bindingCaptureStable{};
-        std::uint64_t geometryInvocations{};
+        std::uint64_t bindingCallInvocations{};
         std::uint64_t bindingCaptureAttempts{};
         std::uint64_t successfulBindingCaptures{};
         std::uint64_t rejectedBindingCaptures{};
@@ -64,12 +64,8 @@ namespace godrays::render
         bool firstBindingReportCompleted{};
         std::uint64_t firstBindingReportQueueFailures{};
         std::uint32_t bindingFailureStage{};
-        std::uint32_t lastGeometryDescriptor{};
-        std::uintptr_t pass{};
-        std::uintptr_t shadowOwnerHandle{};
-        std::uintptr_t shadowOwner{};
-        std::uintptr_t entries{};
-        std::uint32_t cascadeIndex{};
+        std::uintptr_t bindingObject{};
+        std::uint32_t bindingSlot{};
         std::int32_t resourceId{ -1 };
         std::int32_t remappedResourceIndex{ -1 };
         std::uintptr_t resolvedShaderResourceView{};
