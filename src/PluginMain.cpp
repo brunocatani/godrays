@@ -3,6 +3,7 @@
 #include "Version.h"
 #include "render/D3D11Bootstrap.h"
 #include "render/DepthResourceDiagnostic.h"
+#include "render/GodraysDataDiagnostic.h"
 #include "render/ShadowResourceDiagnostic.h"
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticCompositor.h"
@@ -51,6 +52,8 @@ namespace
             godrays::render::shadowResourceDiagnosticSnapshot();
         const auto camera =
             godrays::render::captureStereoCameraSnapshot();
+        const auto godraysData =
+            godrays::render::captureGodraysDataSnapshot();
         godrays::logging::info(
             "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
             trigger ? trigger : "unknown",
@@ -129,6 +132,59 @@ namespace
             camera.origin[1][0],
             camera.origin[1][1],
             camera.origin[1][2]);
+        godrays::logging::info(
+            "Godrays-data snapshot [{}]: status={}, initialized={}, valid={}, cacheFresh={}, source={}, cellOverride={}, defaults={}, sky=0x{:X}, mode={}, flags=0x{:X}, hour={}, weatherBlend={}, boundaries=[{},{},{},{}], slots=[{},{}], timeWeights=[{},{}], TES=0x{:X}, cell=0x{:X}, weather=[0x{:X},0x{:X}], cellGDRY=0x{:X}, weatherGDRY=[0x{:X},0x{:X},0x{:X},0x{:X}], contributionWeights=[{},{},{},{}], resolved={}, defaultContributions={}.",
+            trigger ? trigger : "unknown",
+            godrays::render::godraysDataStatusName(godraysData.status),
+            godraysData.initialized,
+            godraysData.valid,
+            godraysData.boundaryCachesFresh,
+            godraysData.usedCellPath ? "cell" : "weather",
+            godraysData.cellOverridePresent,
+            godraysData.usedDefaultParameters,
+            godraysData.sky,
+            godraysData.skyMode,
+            godraysData.skyFlags,
+            godraysData.gameHour,
+            godraysData.weatherBlend,
+            godraysData.timeBoundaries[0],
+            godraysData.timeBoundaries[1],
+            godraysData.timeBoundaries[2],
+            godraysData.timeBoundaries[3],
+            godraysData.firstTimeSlot,
+            godraysData.secondTimeSlot,
+            godraysData.firstTimeWeight,
+            godraysData.secondTimeWeight,
+            godraysData.tes,
+            godraysData.cell,
+            godraysData.currentWeather,
+            godraysData.outgoingWeather,
+            godraysData.cellGodrays,
+            godraysData.weatherGodrays[0],
+            godraysData.weatherGodrays[1],
+            godraysData.weatherGodrays[2],
+            godraysData.weatherGodrays[3],
+            godraysData.contributionWeights[0],
+            godraysData.contributionWeights[1],
+            godraysData.contributionWeights[2],
+            godraysData.contributionWeights[3],
+            godraysData.resolvedContributions,
+            godraysData.defaultContributions);
+        godrays::logging::info(
+            "Godrays medium [{}]: scattering=[{},{},{}], emission=[{},{},{}], extinction=[{},{},{}], phase=[forward={},back={}], intensity={}.",
+            trigger ? trigger : "unknown",
+            godraysData.medium[0],
+            godraysData.medium[1],
+            godraysData.medium[2],
+            godraysData.medium[3],
+            godraysData.medium[4],
+            godraysData.medium[5],
+            godraysData.medium[6],
+            godraysData.medium[7],
+            godraysData.medium[8],
+            godraysData.medium[9],
+            godraysData.medium[10],
+            godraysData.intensity);
         godrays::logging::info(
             "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, deferredCovered={}, OMImplementations={}, windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, executorMask=0x{:X}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, group=0x{:X}, commandContext=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
             trigger ? trigger : "unknown",
@@ -366,6 +422,12 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
         F4SE::Init(a_f4se, false);
 
+        if (!godrays::render::initializeGodraysDataDiagnostic()) {
+            godrays::logging::critical(
+                "Verified FO4VR Godrays-data identity could not be acquired; refusing to read weather or cell rendering parameters.");
+            return false;
+        }
+
         if (!godrays::render::initializeStereoCameraReader()) {
             godrays::logging::critical(
                 "Verified FO4VR stereo-camera identity could not be acquired; refusing to install renderer hooks.");
@@ -414,7 +476,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo depth-reconstruction plus bounded immediate/deferred depth-resource census mode; matching live depth remains false-colored per eye at final atlas submission.");
+            "FO4VR Godrays loaded in stereo depth-reconstruction, bounded immediate/deferred depth-resource census, and native weather/cell Godrays-data diagnostic mode; matching live depth remains false-colored per eye at final atlas submission.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

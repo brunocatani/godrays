@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.9.0)
+set(VERSION 0.10.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -56,6 +56,7 @@ set(LOADER_SOURCE "${SOURCE_DIR}/PluginMain.cpp")
 set(D3D11_BOOTSTRAP_SOURCE "${SOURCE_DIR}/render/D3D11Bootstrap.cpp")
 set(D3D11_STATE_GUARD_SOURCE "${SOURCE_DIR}/render/D3D11StateGuard.cpp")
 set(DEPTH_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/DepthResourceDiagnostic.cpp")
+set(GODRAYS_DATA_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/GodraysDataDiagnostic.cpp")
 set(SHADOW_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/ShadowResourceDiagnostic.cpp")
 set(STEREO_CAMERA_SOURCE "${SOURCE_DIR}/render/StereoCamera.cpp")
 set(STEREO_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/StereoDiagnosticCompositor.cpp")
@@ -64,6 +65,7 @@ set(EXECUTABLE_CALL_PATCH_SOURCE "${SOURCE_DIR}/runtime/ExecutableCallPatch.cpp"
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 include("${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake")
 include("${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake")
+include("${ROOT_DIR}/cmake/VerifyGodraysDataDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoCamera.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
@@ -72,6 +74,9 @@ godrays_verify_fo4vr_loader("${LOADER_SOURCE}")
 godrays_verify_d3d11_bootstrap("${D3D11_BOOTSTRAP_SOURCE}")
 godrays_verify_depth_resource_diagnostic(
   "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
+  "${EXECUTABLE_CALL_PATCH_SOURCE}")
+godrays_verify_godrays_data_diagnostic(
+  "${GODRAYS_DATA_DIAGNOSTIC_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
 godrays_verify_shadow_resource_diagnostic(
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
@@ -90,6 +95,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${D3D11_BOOTSTRAP_SOURCE}"
   "${D3D11_STATE_GUARD_SOURCE}"
   "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
+  "${GODRAYS_DATA_DIAGNOSTIC_SOURCE}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${STEREO_CAMERA_SOURCE}"
   "${STEREO_DIAGNOSTIC_SOURCE}"
@@ -98,6 +104,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
   "${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake"
   "${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake"
+  "${ROOT_DIR}/cmake/VerifyGodraysDataDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoCamera.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
@@ -135,6 +142,13 @@ add_custom_target(VerifyDepthResourceDiagnostic ALL
     "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake"
   COMMENT "Verifying exact FO4VR depth-resource diagnostic contract"
+  VERBATIM)
+add_custom_target(VerifyGodraysDataDiagnostic ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DGODRAYS_DATA_DIAGNOSTIC_SOURCE=${GODRAYS_DATA_DIAGNOSTIC_SOURCE}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyGodraysDataDiagnostic.cmake"
+  COMMENT "Verifying exact FO4VR Godrays-data diagnostic contract"
   VERBATIM)
 add_custom_target(VerifyStereoCamera ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -179,6 +193,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/render/D3D11StateGuard.h"
   "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${SOURCE_DIR}/render/DepthResourceDiagnostic.h"
+  "${GODRAYS_DATA_DIAGNOSTIC_SOURCE}"
+  "${SOURCE_DIR}/render/GodraysDataDiagnostic.h"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${SOURCE_DIR}/render/ShadowResourceDiagnostic.h"
   "${STEREO_CAMERA_SOURCE}"
@@ -196,6 +212,7 @@ add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader
   VerifyD3D11Bootstrap
   VerifyDepthResourceDiagnostic
+  VerifyGodraysDataDiagnostic
   VerifyShadowResourceDiagnostic
   VerifyStereoCamera
   VerifyStereoDiagnostic
@@ -302,6 +319,11 @@ if(BUILD_GODRAYS_TESTS)
       "-DDEPTH_RESOURCE_DIAGNOSTIC_SOURCE=${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
       "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake")
+  add_test(NAME FO4VRGodrays.GodraysDataDiagnosticSourceContract
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGODRAYS_DATA_DIAGNOSTIC_SOURCE=${GODRAYS_DATA_DIAGNOSTIC_SOURCE}"
+      "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
+      -P "${ROOT_DIR}/cmake/VerifyGodraysDataDiagnostic.cmake")
   add_test(NAME FO4VRGodrays.ShadowResourceDiagnosticSourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
@@ -341,6 +363,13 @@ if(BUILD_GODRAYS_TESTS)
       "-DPATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifyDepthResourceDiagnosticValidator.cmake")
+  add_test(NAME FO4VRGodrays.GodraysDataDiagnosticValidatorRegression
+    COMMAND "${CMAKE_COMMAND}"
+      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyGodraysDataDiagnostic.cmake"
+      "-DSOURCE_UNDER_TEST=${GODRAYS_DATA_DIAGNOSTIC_SOURCE}"
+      "-DPATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
+      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
+      -P "${ROOT_DIR}/tests/VerifyGodraysDataDiagnosticValidator.cmake")
   add_test(NAME FO4VRGodrays.ShadowResourceDiagnosticValidatorRegression
     COMMAND "${CMAKE_COMMAND}"
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake"
