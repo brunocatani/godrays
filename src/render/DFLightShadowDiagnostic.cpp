@@ -23,8 +23,8 @@ namespace godrays::render
         // Independently verified against raw Fallout4VR.exe 1.2.72
         // disassembly and the unpacked executable. BSDFLightShader vtable
         // slot 3 stages the final per-eye directional-shadow constants. The
-        // exact slot-9 call at 0x1429208F6 submits the selected resource ID
-        // to pixel-stage t5 before the state flush.
+        // exact common-path call at 0x14291FBED submits the selected resource
+        // ID to pixel-stage t5 before the state flush.
         constexpr std::uintptr_t dFLightVtableRva = 0x030BF3C8;
         constexpr std::size_t techniqueSetupSlot = 3;
         constexpr std::uintptr_t techniqueSetupRva = 0x02922810;
@@ -33,15 +33,21 @@ namespace godrays::render
         constexpr std::uint32_t ambientDescriptorMask = 0x00020000;
         constexpr std::uint32_t characterDescriptorMask = 0x04000000;
 
-        // Raw geometry setup at 0x1429205CF selects the current 0x110-byte
-        // cascade entry, reads its native resource ID at +0x60, and sends that
-        // ID to raw helper 0x141DBA470 for PS slots 4 and 5. The helper remaps
-        // the ID and writes the resolved ID3D11ShaderResourceView into the
-        // active renderer state cache at +0x3E0 + slot*8. Raw immediate helper
-        // 0x141D90BA0 consumes that same cache through the D3D11
-        // PSSetShaderResources vtable slot +0x40.
-        constexpr std::uintptr_t shadowBindingPairRva = 0x029208D3;
-        constexpr std::uintptr_t pixelShadowBindCallsiteRva = 0x029208F6;
+        // Raw setup at 0x14291EF52 selects the current 0x110-byte cascade
+        // entry, reads its native resource ID at +0x60, and preserves it at
+        // [RSP+0x48]. After every matrix-generation branch reconverges, the
+        // common path at 0x14291FB7D sends that ID to raw helper 0x141DBA470
+        // for PS slots 4 and 5. The helper remaps the ID and writes the
+        // resolved ID3D11ShaderResourceView into the active renderer state
+        // cache at +0x3E0 + slot*8. Raw immediate helper 0x141D90BA0 consumes
+        // that same cache through the D3D11 PSSetShaderResources vtable slot
+        // +0x40. The later equivalent pair at 0x1429208E2/0x1429208F6 is
+        // feature-gated and did not execute during the v0.14.0 active pass.
+        constexpr std::uintptr_t shadowResourceOwnerLoadRva = 0x0291EF52;
+        constexpr std::uintptr_t shadowResourceSelectionRva = 0x0291EF7C;
+        constexpr std::uintptr_t shadowVertexBindingRva = 0x0291FB7D;
+        constexpr std::uintptr_t shadowPixelBindingRva = 0x0291FBE2;
+        constexpr std::uintptr_t pixelShadowBindCallsiteRva = 0x0291FBED;
         constexpr std::uintptr_t resourceResolverRva = 0x01DBA470;
         constexpr std::uintptr_t pixelShaderDirectWrapperRva = 0x01D90BE2;
         constexpr std::uintptr_t resourceBindingObjectRva = 0x038AC010;
@@ -57,7 +63,7 @@ namespace godrays::render
         constexpr std::uint32_t expectedShadowHeight = 8192;
         constexpr std::uint32_t expectedShadowArraySize = 4;
         constexpr std::array<std::uint8_t, 5> originalPixelShadowBindCall{
-            0xE8, 0x75, 0x9B, 0x49, 0xFF
+            0xE8, 0x7E, 0xA8, 0x49, 0xFF
         };
 
         // Raw slot-3 disassembly establishes these compiled-program and
@@ -102,12 +108,39 @@ namespace godrays::render
             std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 },
         };
 
-        constexpr std::array<std::byte, 40> shadowBindingPairIdentity{
-            std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0x85 }, std::byte{ 0x78 }, std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0xBA },
-            std::byte{ 0x04 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0xCD }, std::byte{ 0xE8 },
-            std::byte{ 0x89 }, std::byte{ 0x9B }, std::byte{ 0x49 }, std::byte{ 0xFF }, std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0x85 }, std::byte{ 0x78 },
-            std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0xBA }, std::byte{ 0x05 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 },
-            std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0xCD }, std::byte{ 0xE8 }, std::byte{ 0x75 }, std::byte{ 0x9B }, std::byte{ 0x49 }, std::byte{ 0xFF },
+        constexpr std::array<std::byte, 7> shadowResourceOwnerLoadIdentity{
+            std::byte{ 0x48 }, std::byte{ 0x8B }, std::byte{ 0x87 },
+            std::byte{ 0x98 }, std::byte{ 0x01 }, std::byte{ 0x00 },
+            std::byte{ 0x00 },
+        };
+
+        constexpr std::array<std::byte, 66> shadowResourceSelectionIdentity{
+            std::byte{ 0x4C }, std::byte{ 0x8B }, std::byte{ 0xAD }, std::byte{ 0x78 }, std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x45 },
+            std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0xF4 }, std::byte{ 0x0F }, std::byte{ 0xC6 }, std::byte{ 0xC8 }, std::byte{ 0x44 }, std::byte{ 0x0F },
+            std::byte{ 0xC6 }, std::byte{ 0xD0 }, std::byte{ 0xEE }, std::byte{ 0x41 }, std::byte{ 0x0F }, std::byte{ 0xB6 }, std::byte{ 0x4D }, std::byte{ 0x4D },
+            std::byte{ 0x48 }, std::byte{ 0x69 }, std::byte{ 0xC9 }, std::byte{ 0x10 }, std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x80 },
+            std::byte{ 0xBD }, std::byte{ 0x88 }, std::byte{ 0x02 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x44 }, std::byte{ 0x0F },
+            std::byte{ 0xC6 }, std::byte{ 0xF1 }, std::byte{ 0x88 }, std::byte{ 0x44 }, std::byte{ 0x0F }, std::byte{ 0xC6 }, std::byte{ 0xE1 }, std::byte{ 0xDD },
+            std::byte{ 0x44 }, std::byte{ 0x0F }, std::byte{ 0xC6 }, std::byte{ 0xFA }, std::byte{ 0x88 }, std::byte{ 0x44 }, std::byte{ 0x0F }, std::byte{ 0xC6 },
+            std::byte{ 0xDA }, std::byte{ 0xDD }, std::byte{ 0x8B }, std::byte{ 0x44 }, std::byte{ 0x01 }, std::byte{ 0x60 }, std::byte{ 0x89 }, std::byte{ 0x44 },
+            std::byte{ 0x24 }, std::byte{ 0x48 },
+        };
+
+        constexpr std::array<std::byte, 37> shadowVertexBindingIdentity{
+            std::byte{ 0x8B }, std::byte{ 0x5C }, std::byte{ 0x24 }, std::byte{ 0x48 }, std::byte{ 0xF3 }, std::byte{ 0x45 }, std::byte{ 0x0F }, std::byte{ 0x59 },
+            std::byte{ 0xC0 }, std::byte{ 0x4C }, std::byte{ 0x8D }, std::byte{ 0x2D }, std::byte{ 0x83 }, std::byte{ 0xC4 }, std::byte{ 0xF8 }, std::byte{ 0x00 },
+            std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0xC3 }, std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0xCD }, std::byte{ 0xF3 }, std::byte{ 0x44 },
+            std::byte{ 0x0F }, std::byte{ 0x11 }, std::byte{ 0x02 }, std::byte{ 0xBA }, std::byte{ 0x04 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 },
+            std::byte{ 0xE8 }, std::byte{ 0xCE }, std::byte{ 0xA8 }, std::byte{ 0x49 }, std::byte{ 0xFF },
+        };
+
+        constexpr std::array<std::byte, 16> shadowPixelBindingIdentity{
+            std::byte{ 0x44 }, std::byte{ 0x8B }, std::byte{ 0xC3 },
+            std::byte{ 0xBA }, std::byte{ 0x05 }, std::byte{ 0x00 },
+            std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x49 },
+            std::byte{ 0x8B }, std::byte{ 0xCD }, std::byte{ 0xE8 },
+            std::byte{ 0x7E }, std::byte{ 0xA8 }, std::byte{ 0x49 },
+            std::byte{ 0xFF },
         };
 
         constexpr std::array<std::byte, 40> resourceResolverIdentity{
@@ -1310,7 +1343,15 @@ namespace godrays::render
                 executableImageSize ||
             techniqueSetupRva + techniqueSetupIdentity.size() >
                 executableImageSize ||
-            shadowBindingPairRva + shadowBindingPairIdentity.size() >
+            shadowResourceOwnerLoadRva +
+                    shadowResourceOwnerLoadIdentity.size() >
+                executableImageSize ||
+            shadowResourceSelectionRva +
+                    shadowResourceSelectionIdentity.size() >
+                executableImageSize ||
+            shadowVertexBindingRva + shadowVertexBindingIdentity.size() >
+                executableImageSize ||
+            shadowPixelBindingRva + shadowPixelBindingIdentity.size() >
                 executableImageSize ||
             pixelShadowBindCallsiteRva + originalPixelShadowBindCall.size() >
                 executableImageSize ||
@@ -1354,8 +1395,17 @@ namespace godrays::render
                 techniqueSetupRva,
                 techniqueSetupIdentity) ||
             !exactExecutableIdentity(
-                shadowBindingPairRva,
-                shadowBindingPairIdentity) ||
+                shadowResourceOwnerLoadRva,
+                shadowResourceOwnerLoadIdentity) ||
+            !exactExecutableIdentity(
+                shadowResourceSelectionRva,
+                shadowResourceSelectionIdentity) ||
+            !exactExecutableIdentity(
+                shadowVertexBindingRva,
+                shadowVertexBindingIdentity) ||
+            !exactExecutableIdentity(
+                shadowPixelBindingRva,
+                shadowPixelBindingIdentity) ||
             !exactExecutableIdentity(
                 resourceResolverRva,
                 resourceResolverIdentity) ||

@@ -41,8 +41,8 @@ expect_dflight_rejection(
   "dFLightVtableRva")
 
 string(REPLACE
-  "pixelShadowBindCallsiteRva = 0x029208F6"
-  "pixelShadowBindCallsiteRva = 0x029208F7"
+  "pixelShadowBindCallsiteRva = 0x0291FBED"
+  "pixelShadowBindCallsiteRva = 0x0291FBEE"
   wrong_binding_callsite_source
   "${valid_source}")
 expect_dflight_rejection(
@@ -71,14 +71,14 @@ expect_dflight_rejection(
   "resourceIdRemapOffset")
 
 string(REPLACE
-  "0xE8, 0x75, 0x9B, 0x49, 0xFF"
-  "0xE8, 0x74, 0x9B, 0x49, 0xFF"
+  "0xE8, 0x7E, 0xA8, 0x49, 0xFF"
+  "0xE8, 0x7D, 0xA8, 0x49, 0xFF"
   wrong_binding_call_bytes_source
   "${valid_source}")
 expect_dflight_rejection(
   "wrong_dflight_binding_call_bytes"
   "${wrong_binding_call_bytes_source}"
-  "0xE8, 0x75")
+  "0xE8, 0x7E")
 
 string(REPLACE
   "pixelShaderResourceCacheOffset = 0x3E0"
