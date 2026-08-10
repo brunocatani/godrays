@@ -61,6 +61,7 @@ namespace godrays::render
             if (originalSubmit) {
                 originalSubmit(texture);
             }
+            advanceDepthResourceFrame();
         }
     }
 

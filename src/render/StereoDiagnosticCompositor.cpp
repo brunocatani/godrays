@@ -4,6 +4,8 @@
 
 #include "render/D3D11Bootstrap.h"
 #include "render/D3D11StateGuard.h"
+#include "render/DepthResourceDiagnostic.h"
+#include "render/StereoCamera.h"
 #include "render/StereoDiagnosticShaders.h"
 #include "support/Logger.h"
 
@@ -17,6 +19,16 @@ namespace godrays::render
 {
     namespace
     {
+        struct DepthDiagnosticConstants
+        {
+            float inverseComposite[2][16]{};
+            float origin[2][4]{};
+            float parameters[4]{};
+        };
+
+        static_assert(sizeof(DepthDiagnosticConstants) == 176);
+        static_assert(sizeof(DepthDiagnosticConstants) % 16 == 0);
+
         struct Runtime
         {
             std::mutex mutex;
@@ -27,6 +39,8 @@ namespace godrays::render
             Microsoft::WRL::ComPtr<ID3D11BlendState> blendState;
             Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depthState;
             Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterState;
+            Microsoft::WRL::ComPtr<ID3D11SamplerState> depthSampler;
+            Microsoft::WRL::ComPtr<ID3D11Buffer> diagnosticConstants;
             Microsoft::WRL::ComPtr<ID3D11Texture2D> targetTexture;
             Microsoft::WRL::ComPtr<ID3D11RenderTargetView> targetView;
             bool initialized{};
@@ -191,10 +205,37 @@ namespace godrays::render
                     state.rasterState.GetAddressOf());
             }
 
+            D3D11_SAMPLER_DESC sampler{};
+            sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+            sampler.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+            sampler.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+            sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            sampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
+            sampler.MinLOD = 0.0f;
+            sampler.MaxLOD = D3D11_FLOAT32_MAX;
+            if (SUCCEEDED(result)) {
+                result = state.device->CreateSamplerState(
+                    &sampler,
+                    state.depthSampler.GetAddressOf());
+            }
+
+            D3D11_BUFFER_DESC constants{};
+            constants.ByteWidth = sizeof(DepthDiagnosticConstants);
+            constants.Usage = D3D11_USAGE_DYNAMIC;
+            constants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            constants.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            if (SUCCEEDED(result)) {
+                result = state.device->CreateBuffer(
+                    &constants,
+                    nullptr,
+                    state.diagnosticConstants.GetAddressOf());
+            }
+
             state.lastResult = result;
             state.initialized = SUCCEEDED(result) &&
                 state.vertexShader && state.pixelShader &&
-                state.blendState && state.depthState && state.rasterState;
+                state.blendState && state.depthState && state.rasterState &&
+                state.depthSampler && state.diagnosticConstants;
             state.initializationFailed = !state.initialized;
             if (!state.initialized) {
                 logging::critical(
@@ -204,7 +245,45 @@ namespace godrays::render
             }
 
             logging::info(
-                "Stereo diagnostic shaders and fixed-function state initialized on the captured FO4VR device.");
+                "Stereo depth-reconstruction shaders and fixed-function state initialized on the captured FO4VR device.");
+            return true;
+        }
+
+        [[nodiscard]] bool uploadDiagnosticConstants(
+            Runtime& state,
+            const StereoCameraSnapshot& camera,
+            const SceneDepthFrame& depth) noexcept
+        {
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            const auto result = state.context->Map(
+                state.diagnosticConstants.Get(),
+                0,
+                D3D11_MAP_WRITE_DISCARD,
+                0,
+                &mapped);
+            state.lastResult = result;
+            if (FAILED(result) || !mapped.pData) {
+                return false;
+            }
+
+            auto* constants = static_cast<DepthDiagnosticConstants*>(
+                mapped.pData);
+            *constants = {};
+            for (std::size_t eye = 0; eye < 2; ++eye) {
+                std::copy(
+                    camera.inverseComposite[eye].begin(),
+                    camera.inverseComposite[eye].end(),
+                    constants->inverseComposite[eye]);
+                std::copy(
+                    camera.origin[eye].begin(),
+                    camera.origin[eye].end(),
+                    constants->origin[eye]);
+            }
+            constants->parameters[0] = static_cast<float>(depth.comparison);
+            constants->parameters[1] = static_cast<float>(depth.width);
+            constants->parameters[2] = static_cast<float>(depth.height);
+            constants->parameters[3] = 1.0f;
+            state.context->Unmap(state.diagnosticConstants.Get(), 0);
             return true;
         }
 
@@ -307,6 +386,31 @@ namespace godrays::render
                 return;
             }
 
+            const auto depth = acquireDepthForSubmittedTarget(
+                texture,
+                description);
+            if (!depth) {
+                state.lastResult = E_PENDING;
+                reportDrawFailure(
+                    state,
+                    "matching current-frame atlas depth is unavailable");
+                return;
+            }
+            const auto camera = captureStereoCameraSnapshot();
+            if (!camera.valid) {
+                state.lastResult = E_PENDING;
+                reportDrawFailure(
+                    state,
+                    "validated current stereo camera is unavailable");
+                return;
+            }
+            if (!uploadDiagnosticConstants(state, camera, depth)) {
+                reportDrawFailure(
+                    state,
+                    "stereo reconstruction constant upload failed");
+                return;
+            }
+
             D3D11StateGuard guard(state.context.Get());
             auto* target = state.targetView.Get();
             state.context->OMSetRenderTargets(1, &target, nullptr);
@@ -321,6 +425,21 @@ namespace godrays::render
                 state.pixelShader.Get(),
                 nullptr,
                 0);
+            auto* depthResource = depth.view.Get();
+            state.context->PSSetShaderResources(
+                0,
+                1,
+                &depthResource);
+            auto* depthSampler = state.depthSampler.Get();
+            state.context->PSSetSamplers(
+                0,
+                1,
+                &depthSampler);
+            auto* constants = state.diagnosticConstants.Get();
+            state.context->PSSetConstantBuffers(
+                0,
+                1,
+                &constants);
             state.context->GSSetShader(nullptr, nullptr, 0);
             state.context->HSSetShader(nullptr, nullptr, 0);
             state.context->DSSetShader(nullptr, nullptr, 0);
@@ -344,7 +463,24 @@ namespace godrays::render
             state.context->RSSetViewports(1, &viewport);
             state.context->SetPredication(nullptr, FALSE);
             state.context->Draw(3, 0);
-            successfulDraws.fetch_add(1, std::memory_order_relaxed);
+            ID3D11ShaderResourceView* nullResource{};
+            state.context->PSSetShaderResources(
+                0,
+                1,
+                &nullResource);
+            const auto draw = successfulDraws.fetch_add(
+                1,
+                std::memory_order_relaxed) + 1;
+            if (draw == 1) {
+                logging::info(
+                    "Issued first stereo depth-reconstruction draw: epoch={}, depth={}x{}, comparison={}, determinant=[{},{}].",
+                    depth.frameEpoch,
+                    depth.width,
+                    depth.height,
+                    depth.comparison,
+                    camera.determinant[0],
+                    camera.determinant[1]);
+            }
         } catch (const std::exception& error) {
             failedDraws.fetch_add(1, std::memory_order_relaxed);
             logging::error(

@@ -3,6 +3,7 @@
 #include "Version.h"
 #include "render/D3D11Bootstrap.h"
 #include "render/DepthResourceDiagnostic.h"
+#include "render/StereoCamera.h"
 #include "render/StereoDiagnosticCompositor.h"
 #include "render/StereoSubmission.h"
 #include "support/Logger.h"
@@ -45,6 +46,8 @@ namespace
             godrays::render::stereoDiagnosticSnapshot();
         const auto depth =
             godrays::render::depthResourceDiagnosticSnapshot();
+        const auto camera =
+            godrays::render::captureStereoCameraSnapshot();
         godrays::logging::info(
             "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
             trigger ? trigger : "unknown",
@@ -111,6 +114,18 @@ namespace
             depth.shaderResourceFormat,
             depth.shaderResourceViewCreated,
             static_cast<std::uint32_t>(depth.shaderResourceResult));
+        godrays::logging::info(
+            "Stereo camera snapshot [{}]: valid={}, determinant=[{},{}], origin0=[{},{},{}], origin1=[{},{},{}].",
+            trigger ? trigger : "unknown",
+            camera.valid,
+            camera.determinant[0],
+            camera.determinant[1],
+            camera.origin[0][0],
+            camera.origin[0][1],
+            camera.origin[0][2],
+            camera.origin[1][0],
+            camera.origin[1][1],
+            camera.origin[1][2]);
 
         if (bootstrap.importInstalled && !bootstrap.importOwned) {
             godrays::logging::critical(
@@ -224,6 +239,12 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
         F4SE::Init(a_f4se, false);
 
+        if (!godrays::render::initializeStereoCameraReader()) {
+            godrays::logging::critical(
+                "Verified FO4VR stereo-camera identity could not be acquired; refusing to install renderer hooks.");
+            return false;
+        }
+
         if (!godrays::render::installEarlyD3D11Bootstrap()) {
             godrays::logging::critical(
                 "Verified D3D11 creation-import ownership could not be acquired; refusing a diagnostic-only partial load.");
@@ -257,7 +278,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo/depth qualification mode; atlas markers remain active and matching depth resources will be inspected once.");
+            "FO4VR Godrays loaded in stereo depth-reconstruction diagnostic mode; matching live depth will be false-colored per eye at final atlas submission.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

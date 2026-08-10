@@ -20,6 +20,8 @@ namespace godrays::render
     private:
         static constexpr std::size_t maximumClassInstances = 256;
         static constexpr UINT pixelResourceSlots = 3;
+        static constexpr UINT pixelSamplerSlots = 1;
+        static constexpr UINT pixelConstantBufferSlots = 1;
 
         ID3D11DeviceContext* context_{};
         std::array<
@@ -55,6 +57,10 @@ namespace godrays::render
 
         std::array<ID3D11ShaderResourceView*, pixelResourceSlots>
             pixelResources_{};
+        std::array<ID3D11SamplerState*, pixelSamplerSlots>
+            pixelSamplers_{};
+        std::array<ID3D11Buffer*, pixelConstantBufferSlots>
+            pixelConstantBuffers_{};
 
         Microsoft::WRL::ComPtr<ID3D11BlendState> blendState_;
         FLOAT blendFactor_[4]{};

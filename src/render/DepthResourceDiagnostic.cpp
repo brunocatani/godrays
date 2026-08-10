@@ -38,8 +38,30 @@ namespace godrays::render
         using CommitGraphicsState = void (*)(std::uint8_t, std::uint8_t);
         using Microsoft::WRL::ComPtr;
 
+        struct LiveDepthCapture
+        {
+            ComPtr<IUnknown> colorIdentity;
+            ComPtr<IUnknown> depthIdentity;
+            ComPtr<ID3D11ShaderResourceView> shaderResourceView;
+            D3D11_TEXTURE2D_DESC depthDescription{};
+            D3D11_DEPTH_STENCIL_VIEW_DESC viewDescription{};
+            D3D11_COMPARISON_FUNC comparison =
+                D3D11_COMPARISON_LESS_EQUAL;
+            std::uint64_t frameEpoch{};
+            std::uint32_t width{};
+            std::uint32_t height{};
+        };
+
+        struct CachedDepthView
+        {
+            ComPtr<IUnknown> depthIdentity;
+            ComPtr<ID3D11ShaderResourceView> shaderResourceView;
+            DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+        };
+
         std::mutex lifecycleMutex;
         std::mutex targetsMutex;
+        std::mutex captureMutex;
         std::mutex qualificationMutex;
         std::atomic<bool> installed{};
         std::atomic<bool> captureRequested{};
@@ -48,11 +70,15 @@ namespace godrays::render
         std::atomic<std::uint64_t> hookInvocations{};
         std::atomic<std::uint64_t> captureAttempts{};
         std::atomic<std::uint64_t> matchingCaptures{};
+        std::atomic<std::uint64_t> frameEpoch{ 1 };
+        std::atomic<std::uint64_t> capturedEpoch{};
         std::uintptr_t commitTarget{};
         std::uintptr_t captureCallsite{};
         CommitGraphicsState originalCommit{};
         runtime::ExecutableCallPatch callPatch;
         std::array<ComPtr<IUnknown>, 3> submittedTargets{};
+        LiveDepthCapture liveCapture;
+        std::array<CachedDepthView, 3> cachedDepthViews{};
         DepthResourceDiagnosticSnapshot qualification{
             .shaderResourceResult = E_PENDING
         };
@@ -210,10 +236,15 @@ namespace godrays::render
             if (!captureRequested.load(std::memory_order_acquire)) {
                 return;
             }
+            const auto epoch = frameEpoch.load(std::memory_order_acquire);
+            if (capturedEpoch.load(std::memory_order_acquire) == epoch) {
+                return;
+            }
             const auto attempt = captureAttempts.fetch_add(
                 1,
                 std::memory_order_relaxed) + 1;
-            if (attempt > maximumCaptureAttempts) {
+            if (!qualified.load(std::memory_order_acquire) &&
+                attempt > maximumCaptureAttempts) {
                 if (captureRequested.exchange(
                         false,
                         std::memory_order_acq_rel)) {
@@ -264,6 +295,10 @@ namespace godrays::render
                 !depthTexture) {
                 return;
             }
+            const auto depthIdentity = identity(depthTexture.Get());
+            if (!depthIdentity) {
+                return;
+            }
 
             D3D11_TEXTURE2D_DESC colorDescription{};
             D3D11_TEXTURE2D_DESC depthDescription{};
@@ -301,18 +336,79 @@ namespace godrays::render
                 depthDescription.Format,
                 viewDescription.Format);
             ComPtr<ID3D11ShaderResourceView> shaderResourceView;
-            const auto srvResult = createDepthShaderResourceView(
-                device,
-                depthTexture.Get(),
-                depthDescription,
-                viewDescription,
-                srvFormat,
-                shaderResourceView);
+            HRESULT srvResult = S_OK;
+            {
+                std::scoped_lock lock(captureMutex);
+                for (const auto& cached : cachedDepthViews) {
+                    if (cached.depthIdentity.Get() ==
+                            depthIdentity.Get() &&
+                        cached.shaderResourceView &&
+                        cached.format == srvFormat) {
+                        shaderResourceView = cached.shaderResourceView;
+                        break;
+                    }
+                }
+            }
+            if (!shaderResourceView) {
+                srvResult = createDepthShaderResourceView(
+                    device,
+                    depthTexture.Get(),
+                    depthDescription,
+                    viewDescription,
+                    srvFormat,
+                    shaderResourceView);
+            }
+            if (FAILED(srvResult) || !shaderResourceView) {
+                return;
+            }
+
+            {
+                std::scoped_lock lock(captureMutex);
+                if (!captureRequested.load(std::memory_order_acquire) ||
+                    frameEpoch.load(std::memory_order_acquire) != epoch) {
+                    return;
+                }
+                CachedDepthView cached{
+                    .depthIdentity = depthIdentity,
+                    .shaderResourceView = shaderResourceView,
+                    .format = srvFormat
+                };
+                std::size_t existing = cachedDepthViews.size();
+                for (std::size_t index = 0;
+                     index < cachedDepthViews.size();
+                     ++index) {
+                    if (cachedDepthViews[index].depthIdentity.Get() ==
+                        depthIdentity.Get()) {
+                        existing = index;
+                        break;
+                    }
+                }
+                const auto last = (std::min)(
+                    existing,
+                    cachedDepthViews.size() - 1);
+                for (std::size_t index = last; index > 0; --index) {
+                    cachedDepthViews[index] =
+                        std::move(cachedDepthViews[index - 1]);
+                }
+                cachedDepthViews[0] = std::move(cached);
+                liveCapture = {
+                    .colorIdentity = colorIdentity,
+                    .depthIdentity = depthIdentity,
+                    .shaderResourceView = shaderResourceView,
+                    .depthDescription = depthDescription,
+                    .viewDescription = viewDescription,
+                    .comparison = depthStateDescription.DepthFunc,
+                    .frameEpoch = epoch,
+                    .width = depthWidth,
+                    .height = depthHeight
+                };
+            }
+            capturedEpoch.store(epoch, std::memory_order_release);
 
             DepthResourceDiagnosticSnapshot observed{
                 .installed = installed.load(std::memory_order_acquire),
                 .callOwned = callPatch.ownsCode(),
-                .captureRequested = false,
+                .captureRequested = true,
                 .qualified = true,
                 .timedOut = false,
                 .shaderResourceBound =
@@ -350,38 +446,34 @@ namespace godrays::render
                     srvFormat),
                 .shaderResourceResult = srvResult
             };
-            {
-                std::scoped_lock lock(qualificationMutex);
-                qualification = observed;
-            }
             matchingCaptures.fetch_add(1, std::memory_order_relaxed);
-            qualified.store(true, std::memory_order_release);
-            captureRequested.store(false, std::memory_order_release);
-            {
-                std::scoped_lock lock(targetsMutex);
-                submittedTargets = {};
+            if (!qualified.exchange(true, std::memory_order_acq_rel)) {
+                {
+                    std::scoped_lock lock(qualificationMutex);
+                    qualification = observed;
+                }
+                logging::info(
+                    "Qualified submitted-atlas depth: color={}x{} format={} bind=0x{:X}; depth={}x{} format={} bind=0x{:X} samples={}; DSV format={} dimension={} flags=0x{:X}; depthEnable={} writeMask={} comparison={}; SRV format={} created={} result=0x{:08X}; attempts={}.",
+                    observed.colorWidth,
+                    observed.colorHeight,
+                    observed.colorFormat,
+                    observed.colorBindFlags,
+                    observed.depthWidth,
+                    observed.depthHeight,
+                    observed.depthFormat,
+                    observed.depthBindFlags,
+                    observed.depthSampleCount,
+                    observed.depthViewFormat,
+                    observed.depthViewDimension,
+                    observed.depthViewFlags,
+                    depthStateDescription.DepthEnable != FALSE,
+                    static_cast<std::uint32_t>(depthStateDescription.DepthWriteMask),
+                    observed.depthComparison,
+                    observed.shaderResourceFormat,
+                    observed.shaderResourceViewCreated,
+                    static_cast<std::uint32_t>(srvResult),
+                    observed.captureAttempts);
             }
-            logging::info(
-                "Qualified submitted-atlas depth: color={}x{} format={} bind=0x{:X}; depth={}x{} format={} bind=0x{:X} samples={}; DSV format={} dimension={} flags=0x{:X}; depthEnable={} writeMask={} comparison={}; SRV format={} created={} result=0x{:08X}; attempts={}.",
-                observed.colorWidth,
-                observed.colorHeight,
-                observed.colorFormat,
-                observed.colorBindFlags,
-                observed.depthWidth,
-                observed.depthHeight,
-                observed.depthFormat,
-                observed.depthBindFlags,
-                observed.depthSampleCount,
-                observed.depthViewFormat,
-                observed.depthViewDimension,
-                observed.depthViewFlags,
-                depthStateDescription.DepthEnable != FALSE,
-                static_cast<std::uint32_t>(depthStateDescription.DepthWriteMask),
-                observed.depthComparison,
-                observed.shaderResourceFormat,
-                observed.shaderResourceViewCreated,
-                static_cast<std::uint32_t>(srvResult),
-                observed.captureAttempts);
         }
 
         void hookCommitGraphicsState(
@@ -510,6 +602,53 @@ namespace godrays::render
             submittedTargets[index] = submittedTargets[index - 1];
         }
         submittedTargets[0] = std::move(value);
+    }
+
+    SceneDepthFrame acquireDepthForSubmittedTarget(
+        ID3D11Texture2D* texture,
+        const D3D11_TEXTURE2D_DESC& description) noexcept
+    {
+        SceneDepthFrame result;
+        if (!captureRequested.load(std::memory_order_acquire) || !texture) {
+            return result;
+        }
+        const auto colorIdentity = identity(texture);
+        if (!colorIdentity) {
+            return result;
+        }
+
+        const auto epoch = frameEpoch.load(std::memory_order_acquire);
+        std::scoped_lock lock(captureMutex);
+        if (liveCapture.frameEpoch != epoch ||
+            liveCapture.colorIdentity.Get() != colorIdentity.Get() ||
+            !liveCapture.shaderResourceView ||
+            liveCapture.width != description.Width ||
+            liveCapture.height != description.Height ||
+            liveCapture.depthDescription.SampleDesc.Count !=
+                description.SampleDesc.Count ||
+            liveCapture.depthDescription.SampleDesc.Quality !=
+                description.SampleDesc.Quality) {
+            return result;
+        }
+
+        result.view = liveCapture.shaderResourceView;
+        result.frameEpoch = liveCapture.frameEpoch;
+        result.comparison = static_cast<std::uint32_t>(
+            liveCapture.comparison);
+        result.width = liveCapture.width;
+        result.height = liveCapture.height;
+        return result;
+    }
+
+    void advanceDepthResourceFrame() noexcept
+    {
+        if (!captureRequested.load(std::memory_order_acquire)) {
+            return;
+        }
+        std::scoped_lock lock(captureMutex);
+        frameEpoch.fetch_add(1, std::memory_order_acq_rel);
+        capturedEpoch.store(0, std::memory_order_release);
+        liveCapture = {};
     }
 
     DepthResourceDiagnosticSnapshot depthResourceDiagnosticSnapshot() noexcept

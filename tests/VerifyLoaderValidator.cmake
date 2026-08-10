@@ -19,6 +19,7 @@ bool F4SEPlugin_Query(const Query* a_f4se) {
 set(load_contract [=[
 }
 bool F4SEPlugin_Load() {
+  initializeStereoCameraReader();
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
@@ -64,6 +65,7 @@ bool F4SEPlugin_Query(const Query* a_f4se) {
 bool F4SEPlugin_Load() {
   a_f4se->IsEditor();
   REL::Module::IsVR();
+  initializeStereoCameraReader();
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
@@ -99,6 +101,7 @@ bool F4SEPlugin_Query(const Query* a_f4se) {
 }
 bool F4SEPlugin_Load() {
   RegisterListener(onF4SEMessage);
+  initializeStereoCameraReader();
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();

@@ -42,7 +42,12 @@ function(godrays_verify_depth_resource_diagnostic source_path patch_path)
       "CreateShaderResourceView"
       "maximumCaptureAttempts = 50000"
       "captureRequested.exchange("
-      "captureRequested.store(false"
+      "capturedEpoch.load("
+      "cachedDepthView"
+      "liveCapture"
+      "acquireDepthForSubmittedTarget("
+      "advanceDepthResourceFrame()"
+      "frameEpoch.fetch_add("
       "ReadProcessMemory"
       "VirtualProtect"
       "FlushInstructionCache")

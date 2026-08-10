@@ -67,6 +67,14 @@ namespace godrays::render
             0,
             pixelResourceSlots,
             pixelResources_.data());
+        context_->PSGetSamplers(
+            0,
+            pixelSamplerSlots,
+            pixelSamplers_.data());
+        context_->PSGetConstantBuffers(
+            0,
+            pixelConstantBufferSlots,
+            pixelConstantBuffers_.data());
 
         context_->OMGetBlendState(
             blendState_.GetAddressOf(),
@@ -119,6 +127,14 @@ namespace godrays::render
             0,
             pixelResourceSlots,
             pixelResources_.data());
+        context_->PSSetSamplers(
+            0,
+            pixelSamplerSlots,
+            pixelSamplers_.data());
+        context_->PSSetConstantBuffers(
+            0,
+            pixelConstantBufferSlots,
+            pixelConstantBuffers_.data());
         context_->OMSetBlendState(
             blendState_.Get(),
             blendFactor_,
@@ -144,6 +160,18 @@ namespace godrays::render
             if (resource) {
                 resource->Release();
                 resource = nullptr;
+            }
+        }
+        for (auto*& sampler : pixelSamplers_) {
+            if (sampler) {
+                sampler->Release();
+                sampler = nullptr;
+            }
+        }
+        for (auto*& constantBuffer : pixelConstantBuffers_) {
+            if (constantBuffer) {
+                constantBuffer->Release();
+                constantBuffer = nullptr;
             }
         }
         releaseClassInstances(vertexClasses_, vertexClassCount_);

@@ -2,7 +2,8 @@
 
 #include <cstdint>
 
-struct ID3D11Texture2D;
+#include <d3d11.h>
+#include <wrl/client.h>
 
 namespace godrays::render
 {
@@ -37,9 +38,27 @@ namespace godrays::render
         std::int32_t shaderResourceResult{};
     };
 
+    struct SceneDepthFrame
+    {
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+        std::uint64_t frameEpoch{};
+        std::uint32_t comparison{};
+        std::uint32_t width{};
+        std::uint32_t height{};
+
+        [[nodiscard]] explicit operator bool() const noexcept
+        {
+            return view && frameEpoch != 0 && width != 0 && height != 0;
+        }
+    };
+
     [[nodiscard]] bool installDepthResourceDiagnostic() noexcept;
     [[nodiscard]] bool ownsDepthResourceDiagnosticHook() noexcept;
     void noteSubmittedDepthTarget(ID3D11Texture2D* texture) noexcept;
+    [[nodiscard]] SceneDepthFrame acquireDepthForSubmittedTarget(
+        ID3D11Texture2D* texture,
+        const D3D11_TEXTURE2D_DESC& description) noexcept;
+    void advanceDepthResourceFrame() noexcept;
     [[nodiscard]] DepthResourceDiagnosticSnapshot
         depthResourceDiagnosticSnapshot() noexcept;
 }

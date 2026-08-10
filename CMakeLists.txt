@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.3.0)
+set(VERSION 0.4.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -56,18 +56,23 @@ set(LOADER_SOURCE "${SOURCE_DIR}/PluginMain.cpp")
 set(D3D11_BOOTSTRAP_SOURCE "${SOURCE_DIR}/render/D3D11Bootstrap.cpp")
 set(D3D11_STATE_GUARD_SOURCE "${SOURCE_DIR}/render/D3D11StateGuard.cpp")
 set(DEPTH_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/DepthResourceDiagnostic.cpp")
+set(STEREO_CAMERA_SOURCE "${SOURCE_DIR}/render/StereoCamera.cpp")
 set(STEREO_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/StereoDiagnosticCompositor.cpp")
 set(STEREO_SUBMISSION_SOURCE "${SOURCE_DIR}/render/StereoSubmission.cpp")
 set(EXECUTABLE_CALL_PATCH_SOURCE "${SOURCE_DIR}/runtime/ExecutableCallPatch.cpp")
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 include("${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake")
 include("${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake")
+include("${ROOT_DIR}/cmake/VerifyStereoCamera.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoSubmission.cmake")
 godrays_verify_fo4vr_loader("${LOADER_SOURCE}")
 godrays_verify_d3d11_bootstrap("${D3D11_BOOTSTRAP_SOURCE}")
 godrays_verify_depth_resource_diagnostic(
   "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
+  "${EXECUTABLE_CALL_PATCH_SOURCE}")
+godrays_verify_stereo_camera(
+  "${STEREO_CAMERA_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
 godrays_verify_stereo_diagnostic(
   "${D3D11_STATE_GUARD_SOURCE}"
@@ -80,12 +85,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${D3D11_BOOTSTRAP_SOURCE}"
   "${D3D11_STATE_GUARD_SOURCE}"
   "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
+  "${STEREO_CAMERA_SOURCE}"
   "${STEREO_DIAGNOSTIC_SOURCE}"
   "${STEREO_SUBMISSION_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
   "${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake"
   "${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake"
+  "${ROOT_DIR}/cmake/VerifyStereoCamera.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoSubmission.cmake")
 
@@ -122,6 +129,13 @@ add_custom_target(VerifyDepthResourceDiagnostic ALL
     -P "${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake"
   COMMENT "Verifying exact FO4VR depth-resource diagnostic contract"
   VERBATIM)
+add_custom_target(VerifyStereoCamera ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSTEREO_CAMERA_SOURCE=${STEREO_CAMERA_SOURCE}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyStereoCamera.cmake"
+  COMMENT "Verifying exact FO4VR stereo-camera contract"
+  VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 set(CMAKE_CXX_STANDARD 23)
@@ -150,6 +164,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/render/D3D11StateGuard.h"
   "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${SOURCE_DIR}/render/DepthResourceDiagnostic.h"
+  "${STEREO_CAMERA_SOURCE}"
+  "${SOURCE_DIR}/render/StereoCamera.h"
   "${SOURCE_DIR}/render/StereoDiagnosticCompositor.cpp"
   "${SOURCE_DIR}/render/StereoDiagnosticCompositor.h"
   "${SOURCE_DIR}/render/StereoDiagnosticShaders.h"
@@ -163,6 +179,7 @@ add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader
   VerifyD3D11Bootstrap
   VerifyDepthResourceDiagnostic
+  VerifyStereoCamera
   VerifyStereoDiagnostic
   VerifyStereoSubmission)
 
@@ -253,6 +270,11 @@ if(BUILD_GODRAYS_TESTS)
       "-DDEPTH_RESOURCE_DIAGNOSTIC_SOURCE=${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
       "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake")
+  add_test(NAME FO4VRGodrays.StereoCameraSourceContract
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSTEREO_CAMERA_SOURCE=${STEREO_CAMERA_SOURCE}"
+      "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
+      -P "${ROOT_DIR}/cmake/VerifyStereoCamera.cmake")
   add_test(NAME FO4VRGodrays.StereoDiagnosticSourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DD3D11_STATE_GUARD_SOURCE=${D3D11_STATE_GUARD_SOURCE}"
@@ -282,6 +304,13 @@ if(BUILD_GODRAYS_TESTS)
       "-DPATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifyDepthResourceDiagnosticValidator.cmake")
+  add_test(NAME FO4VRGodrays.StereoCameraValidatorRegression
+    COMMAND "${CMAKE_COMMAND}"
+      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyStereoCamera.cmake"
+      "-DSOURCE_UNDER_TEST=${STEREO_CAMERA_SOURCE}"
+      "-DPATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
+      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
+      -P "${ROOT_DIR}/tests/VerifyStereoCameraValidator.cmake")
   add_test(NAME FO4VRGodrays.StereoDiagnosticValidatorRegression
     COMMAND "${CMAKE_COMMAND}"
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
