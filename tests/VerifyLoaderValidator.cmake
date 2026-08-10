@@ -24,11 +24,16 @@ bool F4SEPlugin_Load() {
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
   installDepthResourceDiagnostic();
+  installShadowResourceDiagnostic();
+  installDFLightShadowDiagnostic();
+  prepareShadowResourceDiagnostic();
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
   ownsStereoSubmissionHooks();
   ownsDepthResourceDiagnosticHook();
+  ownsShadowResourceDiagnosticHooks();
+  ownsDFLightShadowDiagnosticHook();
 }
 ]=])
 
@@ -70,11 +75,16 @@ bool F4SEPlugin_Load() {
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
   installDepthResourceDiagnostic();
+  installShadowResourceDiagnostic();
+  installDFLightShadowDiagnostic();
+  prepareShadowResourceDiagnostic();
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
   ownsStereoSubmissionHooks();
   ownsDepthResourceDiagnosticHook();
+  ownsShadowResourceDiagnosticHooks();
+  ownsDFLightShadowDiagnosticHook();
 }
 ]=])
 execute_process(
@@ -106,10 +116,15 @@ bool F4SEPlugin_Load() {
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
   installDepthResourceDiagnostic();
+  installShadowResourceDiagnostic();
+  installDFLightShadowDiagnostic();
+  prepareShadowResourceDiagnostic();
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
   ownsStereoSubmissionHooks();
   ownsDepthResourceDiagnosticHook();
+  ownsShadowResourceDiagnosticHooks();
+  ownsDFLightShadowDiagnosticHook();
 }
 ]=])
 execute_process(

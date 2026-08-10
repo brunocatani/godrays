@@ -39,13 +39,15 @@ function(godrays_verify_fo4vr_loader source_path)
       "installStereoSubmissionHooks()"
       "installDepthResourceDiagnostic()"
       "installShadowResourceDiagnostic()"
+      "installDFLightShadowDiagnostic()"
       "prepareShadowResourceDiagnostic()"
       "RegisterListener(onF4SEMessage)"
       "listenerRegistered ||"
       "ownsD3D11CreationImport()"
       "ownsStereoSubmissionHooks()"
       "ownsDepthResourceDiagnosticHook()"
-      "ownsShadowResourceDiagnosticHooks()")
+      "ownsShadowResourceDiagnosticHooks()"
+      "ownsDFLightShadowDiagnosticHook()")
     string(FIND "${loader_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -67,20 +69,23 @@ function(godrays_verify_fo4vr_loader source_path)
   string(FIND "${load_source}"
     "installShadowResourceDiagnostic()" shadow_at)
   string(FIND "${load_source}"
+    "installDFLightShadowDiagnostic()" dflight_at)
+  string(FIND "${load_source}"
     "RegisterListener(onF4SEMessage)" listener_at)
   if(camera_at EQUAL -1 OR bootstrap_at EQUAL -1 OR
       trampoline_at EQUAL -1 OR
       submission_at EQUAL -1 OR depth_at EQUAL -1 OR
-      shadow_at EQUAL -1 OR
+      shadow_at EQUAL -1 OR dflight_at EQUAL -1 OR
       listener_at EQUAL -1 OR
       bootstrap_at LESS camera_at OR
       trampoline_at LESS bootstrap_at OR
       submission_at LESS trampoline_at OR
       depth_at LESS submission_at OR
       shadow_at LESS depth_at OR
-      listener_at LESS shadow_at)
+      dflight_at LESS shadow_at OR
+      listener_at LESS dflight_at)
     message(FATAL_ERROR
-      "FO4VR Load contract regression: stereo camera identity, D3D bootstrap, trampoline allocation, stereo hook installation, depth hook installation, shadow hook installation, and listener registration are no longer in their required lifetime-safe order.")
+      "FO4VR Load contract regression: stereo camera identity, D3D bootstrap, trampoline allocation, stereo hook installation, depth hook installation, shadow hook installation, DFLight hook installation, and listener registration are no longer in their required lifetime-safe order.")
   endif()
 
   if(query_source MATCHES
