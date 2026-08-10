@@ -3,6 +3,7 @@
 #include "Version.h"
 #include "render/D3D11Bootstrap.h"
 #include "render/DepthResourceDiagnostic.h"
+#include "render/ShadowResourceDiagnostic.h"
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticCompositor.h"
 #include "render/StereoSubmission.h"
@@ -46,6 +47,8 @@ namespace
             godrays::render::stereoDiagnosticSnapshot();
         const auto depth =
             godrays::render::depthResourceDiagnosticSnapshot();
+        const auto shadow =
+            godrays::render::shadowResourceDiagnosticSnapshot();
         const auto camera =
             godrays::render::captureStereoCameraSnapshot();
         godrays::logging::info(
@@ -126,6 +129,55 @@ namespace
             camera.origin[1][0],
             camera.origin[1][1],
             camera.origin[1][2]);
+        godrays::logging::info(
+            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], requested={}, qualified={}, timedOut={}, invocations={}, attempts={}, captures={}, unique={}, target=0x{:X}, calls=[0x{:X},0x{:X},0x{:X}], lastSource={}, groupReadable={}, group=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
+            trigger ? trigger : "unknown",
+            shadow.installed,
+            shadow.callOwned[0],
+            shadow.callOwned[1],
+            shadow.callOwned[2],
+            shadow.captureRequested,
+            shadow.qualified,
+            shadow.timedOut,
+            shadow.hookInvocations,
+            shadow.captureAttempts,
+            shadow.successfulCaptures,
+            shadow.uniqueResources,
+            shadow.renderTarget,
+            shadow.callsites[0],
+            shadow.callsites[1],
+            shadow.callsites[2],
+            shadow.lastSourceIndex,
+            shadow.groupReadable,
+            shadow.lastGroup,
+            shadow.lastEntries,
+            shadow.lastCascadeMask,
+            shadow.lastCascadeCount);
+        for (std::uint32_t index = 0;
+             index < shadow.uniqueResources;
+             ++index) {
+            const auto& resource = shadow.resources[index];
+            godrays::logging::info(
+                "Directional-shadow snapshot resource {}: id=0x{:X}, observations={}, sources=0x{:X}, {}x{}, format={}, bind=0x{:X}, samples={}, array={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, created={}, result=0x{:08X}.",
+                index,
+                resource.identity,
+                resource.observations,
+                resource.sourceMask,
+                resource.width,
+                resource.height,
+                resource.textureFormat,
+                resource.bindFlags,
+                resource.sampleCount,
+                resource.textureArraySize,
+                resource.viewFormat,
+                resource.viewDimension,
+                resource.firstArraySlice,
+                resource.viewArraySize,
+                resource.shaderResourceFormat,
+                resource.shaderResourceViewCreated,
+                static_cast<std::uint32_t>(
+                    resource.shaderResourceResult));
+        }
 
         if (bootstrap.importInstalled && !bootstrap.importOwned) {
             godrays::logging::critical(
@@ -139,6 +191,14 @@ namespace
         if (depth.installed && !depth.callOwned) {
             godrays::logging::critical(
                 "Depth-resource callsite ownership was lost after installation.");
+        }
+        if (shadow.installed &&
+            !std::all_of(
+                shadow.callOwned.begin(),
+                shadow.callOwned.end(),
+                [](bool owned) { return owned; })) {
+            godrays::logging::critical(
+                "Directional-shadow callsite ownership was lost after installation.");
         }
     }
 
@@ -265,6 +325,14 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 godrays::render::ownsStereoSubmissionHooks() ||
                 godrays::render::ownsDepthResourceDiagnosticHook();
         }
+        if (!godrays::render::installShadowResourceDiagnostic()) {
+            godrays::logging::critical(
+                "Verified directional-shadow resource diagnostic ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
+            return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsStereoSubmissionHooks() ||
+                godrays::render::ownsDepthResourceDiagnosticHook() ||
+                godrays::render::ownsShadowResourceDiagnosticHooks();
+        }
 
         const auto* messaging = F4SE::GetMessagingInterface();
         listenerRegistered = messaging &&
@@ -274,11 +342,12 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 "F4SE messaging registration failed after renderer-hook ownership transfer; retaining residency while any process-lifetime hook remains installed.");
             return godrays::render::ownsD3D11CreationImport() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
-                godrays::render::ownsDepthResourceDiagnosticHook();
+                godrays::render::ownsDepthResourceDiagnosticHook() ||
+                godrays::render::ownsShadowResourceDiagnosticHooks();
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo depth-reconstruction diagnostic mode; matching live depth will be false-colored per eye at final atlas submission.");
+            "FO4VR Godrays loaded in stereo depth-reconstruction plus directional-shadow qualification mode; matching live depth remains false-colored per eye at final atlas submission.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());
@@ -291,5 +360,6 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
     return listenerRegistered ||
         godrays::render::ownsD3D11CreationImport() ||
         godrays::render::ownsStereoSubmissionHooks() ||
-        godrays::render::ownsDepthResourceDiagnosticHook();
+        godrays::render::ownsDepthResourceDiagnosticHook() ||
+        godrays::render::ownsShadowResourceDiagnosticHooks();
 }
