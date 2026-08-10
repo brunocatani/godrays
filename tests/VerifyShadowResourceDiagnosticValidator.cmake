@@ -73,3 +73,33 @@ if(detour_validator_result EQUAL 0 OR
   message(FATAL_ERROR
     "Shadow-resource validator did not specifically reject removal of the MinHook ownership gate")
 endif()
+
+string(REPLACE
+  "device->CreateDeferredContext("
+  "removedDeferredContextCoverage("
+  invalid_deferred_source
+  "${valid_source}")
+if(invalid_deferred_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing deferred-context coverage fixture")
+endif()
+
+set(unsafe_deferred_fixture
+  "${VALIDATOR_WORK_DIR}/missing_deferred_context_coverage.cpp")
+file(WRITE "${unsafe_deferred_fixture}" "${invalid_deferred_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_deferred_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE deferred_validator_result
+  OUTPUT_VARIABLE deferred_validator_output
+  ERROR_VARIABLE deferred_validator_error)
+string(FIND "${deferred_validator_error}"
+  "CreateDeferredContext("
+  expected_deferred_rejection_at)
+if(deferred_validator_result EQUAL 0 OR
+    expected_deferred_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of deferred-context coverage")
+endif()

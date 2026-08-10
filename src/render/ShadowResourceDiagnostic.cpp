@@ -28,8 +28,11 @@ namespace godrays::render
                 0x2847921
             };
         constexpr std::size_t callsitePrefixSize = 16;
-        constexpr std::uint64_t maximumCaptureAttempts = 4096;
+        constexpr std::uint64_t maximumCaptureAttempts = 16384;
         constexpr std::size_t outputMergerSetRenderTargetsVtableIndex = 33;
+        constexpr std::uintptr_t threadedRendererPredicateRva = 0x1D4B6C0;
+        constexpr std::uintptr_t immediateExecutionPredicateRva = 0x27E0D50;
+        constexpr std::uintptr_t secondaryCommandModeRva = 0x27E0DC0;
 
         constexpr std::uintptr_t cascadeCountOffset = 0x190;
         constexpr std::uintptr_t cascadeEntriesOffset = 0x198;
@@ -46,6 +49,23 @@ namespace godrays::render
                 0x48, 0x89, 0x5C, 0x24, 0x10,
                 0x48, 0x89, 0x74, 0x24, 0x18,
                 0x55, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57
+            };
+        constexpr std::array<std::uint8_t, 8>
+            threadedRendererPredicateIdentity{
+                0x0F, 0xB6, 0x05, 0x41, 0xF1, 0xB3, 0x01, 0xC3
+            };
+        constexpr std::array<std::uint8_t, 33>
+            immediateExecutionPredicateIdentity{
+                0x80, 0x3D, 0x79, 0x7D, 0x09, 0x04, 0x00,
+                0x74, 0x15,
+                0x80, 0x3D, 0xD0, 0xCA, 0x13, 0x01, 0x00,
+                0x74, 0x0C,
+                0x80, 0x3D, 0x68, 0x7D, 0x09, 0x04, 0x00,
+                0x75, 0x03, 0xB0, 0x01, 0xC3, 0x32, 0xC0, 0xC3
+            };
+        constexpr std::array<std::uint8_t, 8>
+            secondaryCommandModeIdentity{
+                0x0F, 0xB6, 0x05, 0x81, 0xCA, 0x13, 0x01, 0xC3
             };
         constexpr std::array<
             std::array<std::uint8_t, 5>,
@@ -90,12 +110,23 @@ namespace godrays::render
             UINT,
             ID3D11RenderTargetView* const*,
             ID3D11DepthStencilView*);
+        using RendererBytePredicate = std::uint8_t (*)();
         using Microsoft::WRL::ComPtr;
 
         struct DetourPatchIdentity
         {
             const void* patchAddress{};
             const void* destination{};
+        };
+
+        struct OutputMergerDetour
+        {
+            void* target{};
+            OutputMergerSetRenderTargets original{};
+            DetourPatchIdentity patch{};
+            std::uint32_t contextTypeMask{};
+            bool created{};
+            bool activated{};
         };
 
         struct GroupObservation
@@ -133,9 +164,16 @@ namespace godrays::render
         std::atomic<std::uint64_t> hookInvocations{};
         std::atomic<std::uint64_t> captureAttempts{};
         std::atomic<std::uint64_t> successfulCaptures{};
+        std::atomic<std::uint64_t> scopedCaptures{};
+        std::array<
+            std::atomic<std::uint64_t>,
+            directionalShadowSchedulingPathCount>
+            schedulingPathCounts{};
+        std::atomic<std::uint32_t> schedulingPathMask{};
         std::atomic<bool> outputMergerInstallAttempted{};
         std::atomic<bool> outputMergerDetourInstalled{};
         std::atomic<bool> outputMergerStrictPassThrough{};
+        std::atomic<bool> outputMergerDispatchFailureLogged{};
         std::uintptr_t directionalShadowRenderTarget{};
         std::array<std::uintptr_t, directionalShadowCallsiteCount>
             renderCallsites{};
@@ -149,12 +187,17 @@ namespace godrays::render
         std::size_t retainedResourceCount{};
         GroupObservation lastGroupObservation{};
         std::uint32_t lastSourceIndex{};
-        void* outputMergerTarget{};
-        OutputMergerSetRenderTargets originalOutputMergerSetRenderTargets{};
-        DetourPatchIdentity outputMergerPatch{};
+        std::array<OutputMergerDetour, outputMergerDetourCapacity>
+            outputMergerDetours{};
+        std::size_t outputMergerDetourCount{};
+        bool deferredContextCovered{};
+        RendererBytePredicate threadedRendererPredicate{};
+        RendererBytePredicate immediateExecutionPredicate{};
+        RendererBytePredicate secondaryCommandMode{};
+        bool lastThreadedRenderer{};
+        bool lastImmediateExecutionEligible{};
+        std::uint8_t lastSecondaryCommandMode{};
         bool minHookInitialized{};
-        bool outputMergerCreated{};
-        bool outputMergerActivated{};
         thread_local const ActiveDirectionalShadowScope*
             activeDirectionalShadowScope{};
 
@@ -465,14 +508,27 @@ namespace godrays::render
             return true;
         }
 
-        [[nodiscard]] bool outputMergerDetourPatchOwned() noexcept
+        [[nodiscard]] bool outputMergerDetourPatchesOwned() noexcept
         {
-            DetourPatchIdentity current{};
-            return outputMergerPatch.patchAddress &&
-                outputMergerPatch.destination && outputMergerTarget &&
-                captureMinHookPatchIdentity(outputMergerTarget, current) &&
-                current.patchAddress == outputMergerPatch.patchAddress &&
-                current.destination == outputMergerPatch.destination;
+            if (outputMergerDetourCount == 0) {
+                return false;
+            }
+            for (std::size_t index = 0;
+                 index < outputMergerDetourCount;
+                 ++index) {
+                const auto& detour = outputMergerDetours[index];
+                DetourPatchIdentity current{};
+                if (!detour.target || !detour.patch.patchAddress ||
+                    !detour.patch.destination ||
+                    !captureMinHookPatchIdentity(
+                        detour.target,
+                        current) ||
+                    current.patchAddress != detour.patch.patchAddress ||
+                    current.destination != detour.patch.destination) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         [[nodiscard]] const char* minHookStatusName(
@@ -482,38 +538,54 @@ namespace godrays::render
             return name ? name : "MH_UNKNOWN_STATUS";
         }
 
+        void clearOutputMergerDetourState() noexcept
+        {
+            outputMergerDetours = {};
+            outputMergerDetourCount = 0;
+            deferredContextCovered = false;
+        }
+
         [[nodiscard]] bool rollbackOutputMergerDetour() noexcept
         {
             outputMergerStrictPassThrough.store(
                 true,
                 std::memory_order_release);
-            if (outputMergerCreated && outputMergerTarget) {
-                const auto disableStatus =
-                    MH_DisableHook(outputMergerTarget);
+            bool restored = true;
+            bool activeResidentHook{};
+            for (std::size_t remaining = outputMergerDetourCount;
+                 remaining > 0;
+                 --remaining) {
+                auto& detour = outputMergerDetours[remaining - 1];
+                if (!detour.created || !detour.target) {
+                    continue;
+                }
+                const auto disableStatus = MH_DisableHook(detour.target);
                 if (disableStatus != MH_OK &&
                     disableStatus != MH_ERROR_DISABLED) {
-                    outputMergerDetourInstalled.store(
-                        outputMergerActivated,
-                        std::memory_order_release);
-                    return false;
+                    restored = false;
+                    activeResidentHook =
+                        activeResidentHook || detour.activated;
+                    continue;
                 }
-                const auto removeStatus =
-                    MH_RemoveHook(outputMergerTarget);
+                detour.activated = false;
+                const auto removeStatus = MH_RemoveHook(detour.target);
                 if (removeStatus != MH_OK) {
-                    return false;
+                    restored = false;
+                } else {
+                    detour.created = false;
                 }
             }
+            outputMergerDetourInstalled.store(
+                activeResidentHook,
+                std::memory_order_release);
+            if (!restored) {
+                return false;
+            }
+
             const auto uninitializeStatus = !minHookInitialized ||
                 MH_Uninitialize() == MH_OK;
-            minHookInitialized = false;
-            outputMergerCreated = false;
-            outputMergerActivated = false;
-            outputMergerTarget = nullptr;
-            originalOutputMergerSetRenderTargets = nullptr;
-            outputMergerPatch = {};
-            outputMergerDetourInstalled.store(
-                false,
-                std::memory_order_release);
+            minHookInitialized = !uninitializeStatus;
+            clearOutputMergerDetourState();
             return uninitializeStatus;
         }
 
@@ -523,12 +595,51 @@ namespace godrays::render
             ID3D11RenderTargetView* const* renderTargetViews,
             ID3D11DepthStencilView* depthStencilView) noexcept;
 
+        [[nodiscard]] bool readOutputMergerTarget(
+            ID3D11DeviceContext* context,
+            void*& target) noexcept
+        {
+            target = nullptr;
+            void** contextVtable{};
+            return context &&
+                readProcessValue(
+                    reinterpret_cast<std::uintptr_t>(context),
+                    contextVtable) &&
+                contextVtable &&
+                readProcessValue(
+                    reinterpret_cast<std::uintptr_t>(contextVtable) +
+                        outputMergerSetRenderTargetsVtableIndex *
+                            sizeof(void*),
+                    target) &&
+                target;
+        }
+
+        [[nodiscard]] OutputMergerSetRenderTargets
+            originalOutputMergerFor(
+                ID3D11DeviceContext* context) noexcept
+        {
+            if (!context) {
+                return nullptr;
+            }
+            auto** vtable = *reinterpret_cast<void***>(context);
+            auto* target =
+                vtable[outputMergerSetRenderTargetsVtableIndex];
+            for (std::size_t index = 0;
+                 index < outputMergerDetourCount;
+                 ++index) {
+                if (outputMergerDetours[index].target == target) {
+                    return outputMergerDetours[index].original;
+                }
+            }
+            return nullptr;
+        }
+
         [[nodiscard]] bool installOutputMergerDetourIfReady() noexcept
         {
             std::scoped_lock lock(lifecycleMutex);
             if (outputMergerDetourInstalled.load(
                     std::memory_order_acquire)) {
-                return outputMergerDetourPatchOwned();
+                return outputMergerDetourPatchesOwned();
             }
             if (outputMergerInstallAttempted.load(
                     std::memory_order_acquire) ||
@@ -536,84 +647,150 @@ namespace godrays::render
                 return false;
             }
 
-            auto* context = capturedD3D11Context();
-            if (!context) {
+            auto* immediateContext = capturedD3D11Context();
+            auto* device = capturedD3D11Device();
+            if (!immediateContext || !device) {
                 return false;
             }
             outputMergerInstallAttempted.store(
                 true,
                 std::memory_order_release);
 
-            void** contextVtable{};
-            if (!readProcessValue(
-                    reinterpret_cast<std::uintptr_t>(context),
-                    contextVtable) ||
-                !contextVtable ||
-                !readProcessValue(
-                    reinterpret_cast<std::uintptr_t>(contextVtable) +
-                        outputMergerSetRenderTargetsVtableIndex *
-                            sizeof(void*),
-                    outputMergerTarget)) {
+            ComPtr<ID3D11DeviceContext> deferredContext;
+            const auto deferredResult = device->CreateDeferredContext(
+                0,
+                deferredContext.GetAddressOf());
+            if (FAILED(deferredResult) || !deferredContext) {
                 logging::critical(
-                    "D3D11 output-merger vtable identity could not be read; scoped shadow capture remains disabled.");
+                    "D3D11 deferred-context creation failed during output-merger coverage discovery: result=0x{:08X}; depth census remains disabled.",
+                    static_cast<std::uint32_t>(deferredResult));
+                clearOutputMergerDetourState();
                 return false;
             }
 
             const auto d3d11 = GetModuleHandleW(L"d3d11.dll");
-            if (!isExecutableAddress(outputMergerTarget) ||
-                !addressBelongsToModule(outputMergerTarget, d3d11)) {
-                logging::critical(
-                    "D3D11 output-merger method identity gate rejected target={}; scoped shadow capture remains disabled.",
-                    outputMergerTarget);
-                outputMergerTarget = nullptr;
-                return false;
+            const std::array<ID3D11DeviceContext*, 2> contexts{
+                immediateContext,
+                deferredContext.Get()
+            };
+            constexpr std::array<std::uint32_t, 2> contextTypeMasks{
+                1u << D3D11_DEVICE_CONTEXT_IMMEDIATE,
+                1u << D3D11_DEVICE_CONTEXT_DEFERRED
+            };
+            for (std::size_t contextIndex = 0;
+                 contextIndex < contexts.size();
+                 ++contextIndex) {
+                void* target{};
+                if (!readOutputMergerTarget(contexts[contextIndex], target) ||
+                    !isExecutableAddress(target) ||
+                    !addressBelongsToModule(target, d3d11)) {
+                    logging::critical(
+                        "D3D11 output-merger method identity gate rejected contextType={} target={}; depth census remains disabled.",
+                        contextIndex,
+                        target);
+                    clearOutputMergerDetourState();
+                    return false;
+                }
+
+                bool merged{};
+                for (std::size_t index = 0;
+                     index < outputMergerDetourCount;
+                     ++index) {
+                    if (outputMergerDetours[index].target == target) {
+                        outputMergerDetours[index].contextTypeMask |=
+                            contextTypeMasks[contextIndex];
+                        merged = true;
+                        break;
+                    }
+                }
+                if (!merged) {
+                    if (outputMergerDetourCount >=
+                        outputMergerDetours.size()) {
+                        logging::critical(
+                            "D3D11 output-merger implementation count exceeded fixed capacity {}.",
+                            outputMergerDetours.size());
+                        clearOutputMergerDetourState();
+                        return false;
+                    }
+                    auto& detour = outputMergerDetours[
+                        outputMergerDetourCount++];
+                    detour.target = target;
+                    detour.contextTypeMask =
+                        contextTypeMasks[contextIndex];
+                }
             }
+            deferredContextCovered = true;
 
             auto status = MH_Initialize();
             if (status != MH_OK) {
                 logging::critical(
-                    "MinHook initialization for scoped output-merger capture failed: {} ({}).",
+                    "MinHook initialization for bounded output-merger census failed: {} ({}).",
                     minHookStatusName(status),
                     static_cast<int>(status));
+                clearOutputMergerDetourState();
                 return false;
             }
             minHookInitialized = true;
 
-            void* trampoline{};
-            status = MH_CreateHook(
-                outputMergerTarget,
-                reinterpret_cast<void*>(
-                    &hookOutputMergerSetRenderTargets),
-                &trampoline);
-            if (status != MH_OK || !isExecutableAddress(trampoline)) {
-                logging::critical(
-                    "D3D11 output-merger detour creation/prologue validation failed: {} ({}), trampoline={}.",
-                    minHookStatusName(status),
-                    static_cast<int>(status),
-                    trampoline);
-                const auto restored = rollbackOutputMergerDetour();
-                if (!restored) {
+            for (std::size_t index = 0;
+                 index < outputMergerDetourCount;
+                 ++index) {
+                auto& detour = outputMergerDetours[index];
+                void* trampoline{};
+                status = MH_CreateHook(
+                    detour.target,
+                    reinterpret_cast<void*>(
+                        &hookOutputMergerSetRenderTargets),
+                    &trampoline);
+                if (status != MH_OK || !isExecutableAddress(trampoline)) {
                     logging::critical(
-                        "Output-merger detour creation failure could not be fully rolled back; any resident hook is strict pass-through.");
+                        "D3D11 output-merger detour {} creation/prologue validation failed: {} ({}), trampoline={}.",
+                        index,
+                        minHookStatusName(status),
+                        static_cast<int>(status),
+                        trampoline);
+                    const auto restored = rollbackOutputMergerDetour();
+                    if (!restored) {
+                        logging::critical(
+                            "Output-merger detour creation failure could not be fully rolled back; any resident hook is strict pass-through.");
+                    }
+                    return false;
                 }
-                return false;
+                detour.created = true;
+                detour.original =
+                    reinterpret_cast<OutputMergerSetRenderTargets>(
+                        trampoline);
             }
-            outputMergerCreated = true;
-            originalOutputMergerSetRenderTargets =
-                reinterpret_cast<OutputMergerSetRenderTargets>(trampoline);
 
-            status = MH_QueueEnableHook(outputMergerTarget);
+            for (std::size_t index = 0;
+                 index < outputMergerDetourCount && status == MH_OK;
+                 ++index) {
+                status = MH_QueueEnableHook(
+                    outputMergerDetours[index].target);
+            }
             if (status == MH_OK) {
                 status = MH_ApplyQueued();
             }
-            outputMergerActivated = status == MH_OK;
+            const auto outputMergerActivated = status == MH_OK;
+            if (outputMergerActivated) {
+                for (std::size_t index = 0;
+                     index < outputMergerDetourCount;
+                     ++index) {
+                    outputMergerDetours[index].activated = true;
+                }
+            }
             outputMergerDetourInstalled.store(
                 outputMergerActivated,
                 std::memory_order_release);
-            if (!outputMergerActivated ||
-                !captureMinHookPatchIdentity(
-                    outputMergerTarget,
-                    outputMergerPatch)) {
+            bool identitiesCaptured = outputMergerActivated;
+            for (std::size_t index = 0;
+                 index < outputMergerDetourCount && identitiesCaptured;
+                 ++index) {
+                identitiesCaptured = captureMinHookPatchIdentity(
+                    outputMergerDetours[index].target,
+                    outputMergerDetours[index].patch);
+            }
+            if (!outputMergerActivated || !identitiesCaptured) {
                 logging::critical(
                     "D3D11 output-merger detour activation/ownership validation failed: {} ({}).",
                     minHookStatusName(status),
@@ -630,11 +807,15 @@ namespace godrays::render
                 false,
                 std::memory_order_release);
             logging::info(
-                "Installed validated D3D11 scoped output-merger detour: vtableIndex={}, target={}, patch={}, destination={}; complete native COM vtables remain untouched.",
+                "Installed validated D3D11 output-merger census across immediate/deferred contexts: vtableIndex={}, implementations={}, targets=[{},{}], patches=[{},{}], destinations=[{},{}]; complete native COM vtables remain untouched.",
                 outputMergerSetRenderTargetsVtableIndex,
-                outputMergerTarget,
-                outputMergerPatch.patchAddress,
-                outputMergerPatch.destination);
+                outputMergerDetourCount,
+                outputMergerDetours[0].target,
+                outputMergerDetours[1].target,
+                outputMergerDetours[0].patch.patchAddress,
+                outputMergerDetours[1].patch.patchAddress,
+                outputMergerDetours[0].patch.destination,
+                outputMergerDetours[1].patch.destination);
             return true;
         }
 
@@ -663,25 +844,32 @@ namespace godrays::render
                     uniqueResources = retainedResourceCount;
                 }
                 logging::info(
-                    "Directional-shadow scoped output-merger census completed its bounded {}-bind window: depthBinds={}, unique={}, shaderReadableObserved={}.",
+                    "Output-merger depth census completed its bounded {}-bind window: validDepthBinds={}, scopedDepthBinds={}, unique={}, shaderReadableObserved={}.",
                     maximumCaptureAttempts,
                     successfulCaptures.load(std::memory_order_relaxed),
+                    scopedCaptures.load(std::memory_order_relaxed),
                     uniqueResources,
                     qualified.load(std::memory_order_acquire));
             }
         }
 
-        void captureScopedDepthBinding(
+        void captureDepthBinding(
             ID3D11DeviceContext* context,
             UINT renderTargetCount,
             ID3D11DepthStencilView* depthView) noexcept
         {
             const auto* scope = activeDirectionalShadowScope;
-            if (!scope || !scope->group ||
-                outputMergerStrictPassThrough.load(
+            if (outputMergerStrictPassThrough.load(
                     std::memory_order_acquire) ||
                 !captureRequested.load(std::memory_order_acquire) ||
-                !context) {
+                !context || !depthView) {
+                return;
+            }
+
+            ComPtr<ID3D11Device> bindingDevice;
+            context->GetDevice(bindingDevice.GetAddressOf());
+            auto* device = capturedD3D11Device();
+            if (!device || bindingDevice.Get() != device) {
                 return;
             }
 
@@ -693,14 +881,17 @@ namespace godrays::render
                 return;
             }
 
-            const auto& group = *scope->group;
-            const auto sourceIndex = scope->sourceIndex;
-            ComPtr<ID3D11Device> bindingDevice;
-            context->GetDevice(bindingDevice.GetAddressOf());
-            auto* device = capturedD3D11Device();
-            if (!device || bindingDevice.Get() != device || !depthView) {
-                return;
-            }
+            const auto* group = scope ? scope->group : nullptr;
+            const auto sourceIndex = scope ? scope->sourceIndex : 0u;
+            const auto sourceBit = scope &&
+                    sourceIndex < directionalShadowCallsiteCount ?
+                1u << sourceIndex : 0u;
+            const auto captureClassMask = scope ? 0x1u : 0x2u;
+            const auto contextType = context->GetType();
+            const auto contextTypeMask =
+                contextType == D3D11_DEVICE_CONTEXT_IMMEDIATE ||
+                    contextType == D3D11_DEVICE_CONTEXT_DEFERRED ?
+                1u << contextType : 0u;
 
             ComPtr<ID3D11Resource> depthResource;
             depthView->GetResource(depthResource.GetAddressOf());
@@ -715,7 +906,44 @@ namespace godrays::render
             }
 
             successfulCaptures.fetch_add(1, std::memory_order_relaxed);
-            const auto sourceBit = 1u << sourceIndex;
+            if (scope) {
+                scopedCaptures.fetch_add(1, std::memory_order_relaxed);
+            }
+            const auto mergeObservation =
+                [&](RetainedResource& retained,
+                    std::size_t resourceIndex) noexcept {
+                    const auto firstScopedCorrelation = scope &&
+                        (retained.observation.captureClassMask & 0x1u) == 0;
+                    retained.observation.captureClassMask |=
+                        captureClassMask;
+                    retained.observation.contextTypeMask |=
+                        contextTypeMask;
+                    retained.observation.sourceMask |= sourceBit;
+                    if (group) {
+                        retained.observation.cascadeMask |=
+                            group->cascadeMask;
+                    }
+                    retained.observation.renderTargetCount =
+                        (std::max)(
+                            retained.observation.renderTargetCount,
+                            renderTargetCount);
+                    ++retained.observation.observations;
+                    if (firstScopedCorrelation) {
+                        logging::info(
+                            "Correlated retained DSV resource #{} with directional-shadow callsite {}: id=0x{:X}, {}x{}, contextTypes=0x{:X}, cascadeMask=0x{:X}, group=0x{:X}, entries=0x{:X}, cascades={}, groupReadable={}.",
+                            resourceIndex,
+                            sourceIndex,
+                            retained.observation.identity,
+                            retained.observation.width,
+                            retained.observation.height,
+                            retained.observation.contextTypeMask,
+                            retained.observation.cascadeMask,
+                            group ? group->group : 0u,
+                            group ? group->entries : 0u,
+                            group ? group->cascadeCount : 0u,
+                            group && group->readable);
+                    }
+                };
             {
                 std::scoped_lock lock(captureMutex);
                 for (std::size_t index = 0;
@@ -723,14 +951,7 @@ namespace godrays::render
                      ++index) {
                     auto& retained = retainedResources[index];
                     if (retained.identity.Get() == depthIdentity.Get()) {
-                        retained.observation.sourceMask |= sourceBit;
-                        retained.observation.cascadeMask |=
-                            group.cascadeMask;
-                        retained.observation.renderTargetCount =
-                            (std::max)(
-                                retained.observation.renderTargetCount,
-                                renderTargetCount);
-                        ++retained.observation.observations;
+                        mergeObservation(retained, index);
                         return;
                     }
                 }
@@ -740,7 +961,7 @@ namespace godrays::render
                         true,
                         std::memory_order_release);
                     logging::info(
-                        "Directional-shadow resource census filled its fixed {}-resource capacity and is now disabled.",
+                        "Output-merger depth census filled its fixed {}-resource capacity and is now disabled.",
                         retainedResources.size());
                     return;
                 }
@@ -793,8 +1014,10 @@ namespace godrays::render
                         D3D11_BIND_SHADER_RESOURCE) != 0,
                 .shaderResourceViewCreated =
                     SUCCEEDED(srvResult) && shaderResourceView,
+                .captureClassMask = captureClassMask,
+                .contextTypeMask = contextTypeMask,
                 .sourceMask = sourceBit,
-                .cascadeMask = group.cascadeMask,
+                .cascadeMask = group ? group->cascadeMask : 0u,
                 .renderTargetCount = renderTargetCount,
                 .identity = reinterpret_cast<std::uintptr_t>(
                     depthIdentity.Get()),
@@ -826,14 +1049,7 @@ namespace godrays::render
                      ++index) {
                     auto& retained = retainedResources[index];
                     if (retained.identity.Get() == depthIdentity.Get()) {
-                        retained.observation.sourceMask |= sourceBit;
-                        retained.observation.cascadeMask |=
-                            group.cascadeMask;
-                        retained.observation.renderTargetCount =
-                            (std::max)(
-                                retained.observation.renderTargetCount,
-                                renderTargetCount);
-                        ++retained.observation.observations;
+                        mergeObservation(retained, index);
                         return;
                     }
                 }
@@ -852,10 +1068,11 @@ namespace godrays::render
             }
 
             logging::info(
-                "Directional-shadow scoped OM bind {} observed DSV resource #{}: id=0x{:X}, sources=0x{:X}, cascadeMask=0x{:X}, renderTargets={}, {}x{}, textureFormat={}, bind=0x{:X}, samples={}, textureArray={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, created={}, result=0x{:08X}; group=0x{:X}, entries=0x{:X}, cascadeCount={}, groupReadable={}.",
-                sourceIndex,
+                "Bounded output-merger census observed DSV resource #{}: id=0x{:X}, captureClasses=0x{:X}, contextTypes=0x{:X}, sources=0x{:X}, cascadeMask=0x{:X}, renderTargets={}, {}x{}, textureFormat={}, bind=0x{:X}, samples={}, textureArray={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, created={}, result=0x{:08X}; group=0x{:X}, entries=0x{:X}, cascadeCount={}, groupReadable={}.",
                 resourceIndex,
                 observation.identity,
+                observation.captureClassMask,
+                observation.contextTypeMask,
                 observation.sourceMask,
                 observation.cascadeMask,
                 observation.renderTargetCount,
@@ -872,15 +1089,15 @@ namespace godrays::render
                 observation.shaderResourceFormat,
                 observation.shaderResourceViewCreated,
                 static_cast<std::uint32_t>(observation.shaderResourceResult),
-                group.group,
-                group.entries,
-                group.cascadeCount,
-                group.readable);
-            if (group.readable) {
+                group ? group->group : 0u,
+                group ? group->entries : 0u,
+                group ? group->cascadeCount : 0u,
+                group && group->readable);
+            if (group && group->readable) {
                 for (std::uint32_t index = 0;
-                     index < group.cascadeCount;
+                     index < group->cascadeCount;
                      ++index) {
-                    const auto& cascade = group.cascades[index];
+                    const auto& cascade = group->cascades[index];
                     logging::info(
                         "Directional-shadow cascade {}: readable={}, camera=0x{:X}, texelScale={}, rawFields[E8,EC,F0,F4]=[{},{},{},{}].",
                         index,
@@ -896,7 +1113,7 @@ namespace godrays::render
             if (observation.shaderResourceViewCreated &&
                 !qualified.exchange(true, std::memory_order_acq_rel)) {
                 logging::info(
-                    "Captured a shader-readable DSV from inside the guarded directional-shadow output-merger scope; semantic shadow-atlas qualification now depends on the complete scoped resource census.");
+                    "Captured a shader-readable DSV in the bounded output-merger census; semantic shadow-atlas qualification still depends on dimensions, scheduling correlation, and cascade evidence.");
             }
         }
 
@@ -908,28 +1125,33 @@ namespace godrays::render
         {
             if (!outputMergerStrictPassThrough.load(
                     std::memory_order_acquire) &&
-                captureRequested.load(std::memory_order_acquire) &&
-                activeDirectionalShadowScope) {
+                captureRequested.load(std::memory_order_acquire)) {
                 try {
-                    captureScopedDepthBinding(
+                    captureDepthBinding(
                         context,
                         renderTargetCount,
                         depthStencilView);
                 } catch (const std::exception& error) {
                     logging::error(
-                        "Scoped directional-shadow output-merger capture contained a C++ exception: {}",
+                        "Bounded output-merger depth census contained a C++ exception: {}",
                         error.what());
                 } catch (...) {
                     logging::error(
-                        "Scoped directional-shadow output-merger capture contained an unknown C++ exception.");
+                        "Bounded output-merger depth census contained an unknown C++ exception.");
                 }
             }
-            if (originalOutputMergerSetRenderTargets) {
-                originalOutputMergerSetRenderTargets(
+            const auto original = originalOutputMergerFor(context);
+            if (original) {
+                original(
                     context,
                     renderTargetCount,
                     renderTargetViews,
                     depthStencilView);
+            } else if (!outputMergerDispatchFailureLogged.exchange(
+                           true,
+                           std::memory_order_acq_rel)) {
+                logging::critical(
+                    "Output-merger detour could not resolve the original implementation for a live context; the call could not be forwarded safely.");
             }
         }
 
@@ -963,6 +1185,47 @@ namespace godrays::render
             ActiveDirectionalShadowScope current_{};
         };
 
+        void observeDirectionalShadowScheduling(
+            std::uint32_t sourceIndex) noexcept
+        {
+            if (!threadedRendererPredicate ||
+                !immediateExecutionPredicate ||
+                !secondaryCommandMode) {
+                return;
+            }
+            const auto threadedRenderer =
+                threadedRendererPredicate() != 0;
+            const auto immediateExecutionEligible =
+                immediateExecutionPredicate() != 0;
+            const auto secondaryMode = secondaryCommandMode();
+            const std::uint32_t path = immediateExecutionEligible ?
+                (secondaryMode != 0 ? 1u : 0u) :
+                (threadedRenderer ? 2u : 3u);
+            schedulingPathCounts[path].fetch_add(
+                1,
+                std::memory_order_relaxed);
+            {
+                std::scoped_lock lock(captureMutex);
+                lastThreadedRenderer = threadedRenderer;
+                lastImmediateExecutionEligible =
+                    immediateExecutionEligible;
+                lastSecondaryCommandMode = secondaryMode;
+            }
+            const auto pathBit = 1u << path;
+            const auto previous = schedulingPathMask.fetch_or(
+                pathBit,
+                std::memory_order_acq_rel);
+            if ((previous & pathBit) == 0) {
+                logging::info(
+                    "Directional-shadow scheduling path {} first observed at callsite {}: threadedRenderer={}, immediateExecutionEligible={}, secondaryMode={}; paths [stackDirect, alternateDirect, queued, incomingDirect].",
+                    path,
+                    sourceIndex,
+                    threadedRenderer,
+                    immediateExecutionEligible,
+                    secondaryMode);
+            }
+        }
+
         void invokeDirectionalShadowHook(
             std::uint32_t sourceIndex,
             std::uintptr_t group,
@@ -971,6 +1234,7 @@ namespace godrays::render
             std::uintptr_t renderMode) noexcept
         {
             hookInvocations.fetch_add(1, std::memory_order_relaxed);
+            observeDirectionalShadowScheduling(sourceIndex);
             GroupObservation groupObservation;
             if (captureRequested.load(std::memory_order_acquire)) {
                 try {
@@ -1094,6 +1358,34 @@ namespace godrays::render
                     "FO4VR directional-shadow render identity gate failed; no callsite was patched.");
                 return false;
             }
+            const auto threadedPredicateAddress =
+                moduleBase + threadedRendererPredicateRva;
+            const auto immediatePredicateAddress =
+                moduleBase + immediateExecutionPredicateRva;
+            const auto secondaryModeAddress =
+                moduleBase + secondaryCommandModeRva;
+            if (!runtime::matchesProcessBytes(
+                    threadedPredicateAddress,
+                    threadedRendererPredicateIdentity) ||
+                !runtime::matchesProcessBytes(
+                    immediatePredicateAddress,
+                    immediateExecutionPredicateIdentity) ||
+                !runtime::matchesProcessBytes(
+                    secondaryModeAddress,
+                    secondaryCommandModeIdentity)) {
+                logging::critical(
+                    "FO4VR directional-shadow scheduling predicate identity gate failed; no callsite was patched.");
+                return false;
+            }
+            threadedRendererPredicate =
+                reinterpret_cast<RendererBytePredicate>(
+                    threadedPredicateAddress);
+            immediateExecutionPredicate =
+                reinterpret_cast<RendererBytePredicate>(
+                    immediatePredicateAddress);
+            secondaryCommandMode =
+                reinterpret_cast<RendererBytePredicate>(
+                    secondaryModeAddress);
 
             for (std::size_t index = 0;
                  index < renderCallsites.size();
@@ -1146,7 +1438,7 @@ namespace godrays::render
             captureRequested.store(true, std::memory_order_release);
             installed.store(true, std::memory_order_release);
             logging::info(
-                "Installed guarded FO4VR directional-shadow resource diagnostic: target=0x{:X}, calls=[0x{:X},0x{:X},0x{:X}], scopedBindBudget={}.",
+                "Installed guarded FO4VR directional-shadow resource diagnostic: target=0x{:X}, calls=[0x{:X},0x{:X},0x{:X}], globalDepthBindBudget={}.",
                 directionalShadowRenderTarget,
                 renderCallsites[0],
                 renderCallsites[1],
@@ -1197,7 +1489,7 @@ namespace godrays::render
         const auto outputMergerOwned =
             !outputMergerDetourInstalled.load(
                 std::memory_order_acquire) ||
-            outputMergerDetourPatchOwned();
+            outputMergerDetourPatchesOwned();
         return callsitesOwned && outputMergerOwned;
     }
 
@@ -1215,6 +1507,11 @@ namespace godrays::render
             result.lastCascadeCount =
                 lastGroupObservation.cascadeCount;
             result.cascades = lastGroupObservation.cascades;
+            result.lastThreadedRenderer = lastThreadedRenderer;
+            result.lastImmediateExecutionEligible =
+                lastImmediateExecutionEligible;
+            result.lastSecondaryCommandMode =
+                lastSecondaryCommandMode;
             result.uniqueResources = static_cast<std::uint32_t>(
                 retainedResourceCount);
             for (std::size_t index = 0;
@@ -1240,12 +1537,21 @@ namespace godrays::render
             outputMergerDetourInstalled.load(std::memory_order_acquire);
         result.outputMergerDetourOwned =
             !result.outputMergerDetourInstalled ||
-            outputMergerDetourPatchOwned();
+            outputMergerDetourPatchesOwned();
+        result.deferredContextCovered = deferredContextCovered;
+        result.outputMergerDetourCount = static_cast<std::uint32_t>(
+            outputMergerDetourCount);
         result.renderTarget = directionalShadowRenderTarget;
-        result.outputMergerTarget = reinterpret_cast<std::uintptr_t>(
-            outputMergerTarget);
-        result.outputMergerPatch = reinterpret_cast<std::uintptr_t>(
-            outputMergerPatch.patchAddress);
+        for (std::size_t index = 0;
+             index < outputMergerDetourCount;
+             ++index) {
+            result.outputMergerTargets[index] =
+                reinterpret_cast<std::uintptr_t>(
+                    outputMergerDetours[index].target);
+            result.outputMergerPatches[index] =
+                reinterpret_cast<std::uintptr_t>(
+                    outputMergerDetours[index].patch.patchAddress);
+        }
         result.callsites = renderCallsites;
         result.hookInvocations = hookInvocations.load(
             std::memory_order_relaxed);
@@ -1253,6 +1559,17 @@ namespace godrays::render
             std::memory_order_relaxed);
         result.successfulCaptures = successfulCaptures.load(
             std::memory_order_relaxed);
+        result.scopedCaptures = scopedCaptures.load(
+            std::memory_order_relaxed);
+        result.schedulingPathMask = schedulingPathMask.load(
+            std::memory_order_relaxed);
+        for (std::size_t index = 0;
+             index < schedulingPathCounts.size();
+             ++index) {
+            result.schedulingPathCounts[index] =
+                schedulingPathCounts[index].load(
+                    std::memory_order_relaxed);
+        }
         return result;
     }
 }

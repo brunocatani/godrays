@@ -130,7 +130,7 @@ namespace
             camera.origin[1][1],
             camera.origin[1][2]);
         godrays::logging::info(
-            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, scopedBinds={}, depthBinds={}, unique={}, target=0x{:X}, OMTarget=0x{:X}, OMPatch=0x{:X}, calls=[0x{:X},0x{:X},0x{:X}], lastSource={}, groupReadable={}, group=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
+            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, deferredCovered={}, OMImplementations={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, group=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
             trigger ? trigger : "unknown",
             shadow.installed,
             shadow.callOwned[0],
@@ -138,19 +138,32 @@ namespace
             shadow.callOwned[2],
             shadow.outputMergerDetourInstalled,
             shadow.outputMergerDetourOwned,
+            shadow.deferredContextCovered,
+            shadow.outputMergerDetourCount,
             shadow.captureRequested,
             shadow.qualified,
             shadow.timedOut,
             shadow.hookInvocations,
             shadow.captureAttempts,
             shadow.successfulCaptures,
+            shadow.scopedCaptures,
             shadow.uniqueResources,
             shadow.renderTarget,
-            shadow.outputMergerTarget,
-            shadow.outputMergerPatch,
+            shadow.outputMergerTargets[0],
+            shadow.outputMergerTargets[1],
+            shadow.outputMergerPatches[0],
+            shadow.outputMergerPatches[1],
             shadow.callsites[0],
             shadow.callsites[1],
             shadow.callsites[2],
+            shadow.schedulingPathMask,
+            shadow.schedulingPathCounts[0],
+            shadow.schedulingPathCounts[1],
+            shadow.schedulingPathCounts[2],
+            shadow.schedulingPathCounts[3],
+            shadow.lastThreadedRenderer,
+            shadow.lastImmediateExecutionEligible,
+            shadow.lastSecondaryCommandMode,
             shadow.lastSourceIndex,
             shadow.groupReadable,
             shadow.lastGroup,
@@ -162,10 +175,12 @@ namespace
              ++index) {
             const auto& resource = shadow.resources[index];
             godrays::logging::info(
-                "Directional-shadow snapshot resource {}: id=0x{:X}, observations={}, sources=0x{:X}, cascadeMask=0x{:X}, renderTargets={}, {}x{}, format={}, bind=0x{:X}, samples={}, array={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, created={}, result=0x{:08X}.",
+                "Directional-shadow snapshot resource {}: id=0x{:X}, observations={}, captureClasses=0x{:X}, contextTypes=0x{:X}, sources=0x{:X}, cascadeMask=0x{:X}, renderTargets={}, {}x{}, format={}, bind=0x{:X}, samples={}, array={}, DSV format={}, dimension={}, slices=[{},{}], SRV format={}, created={}, result=0x{:08X}.",
                 index,
                 resource.identity,
                 resource.observations,
+                resource.captureClassMask,
+                resource.contextTypeMask,
                 resource.sourceMask,
                 resource.cascadeMask,
                 resource.renderTargetCount,
@@ -364,7 +379,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo depth-reconstruction plus scoped directional-shadow binding qualification mode; matching live depth remains false-colored per eye at final atlas submission.");
+            "FO4VR Godrays loaded in stereo depth-reconstruction plus bounded immediate/deferred depth-resource census mode; matching live depth remains false-colored per eye at final atlas submission.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

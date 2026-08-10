@@ -7,7 +7,9 @@ namespace godrays::render
 {
     inline constexpr std::size_t directionalShadowCallsiteCount = 3;
     inline constexpr std::size_t maximumDirectionalShadowCascades = 8;
-    inline constexpr std::size_t maximumDirectionalShadowResources = 8;
+    inline constexpr std::size_t maximumDirectionalShadowResources = 32;
+    inline constexpr std::size_t outputMergerDetourCapacity = 2;
+    inline constexpr std::size_t directionalShadowSchedulingPathCount = 4;
 
     struct DirectionalShadowCascadeSnapshot
     {
@@ -25,6 +27,8 @@ namespace godrays::render
         bool observed{};
         bool shaderResourceBound{};
         bool shaderResourceViewCreated{};
+        std::uint32_t captureClassMask{};
+        std::uint32_t contextTypeMask{};
         std::uint32_t sourceMask{};
         std::uint32_t cascadeMask{};
         std::uint32_t renderTargetCount{};
@@ -53,16 +57,29 @@ namespace godrays::render
         bool timedOut{};
         bool outputMergerDetourInstalled{};
         bool outputMergerDetourOwned{};
+        bool deferredContextCovered{};
         bool groupReadable{};
         std::uintptr_t renderTarget{};
-        std::uintptr_t outputMergerTarget{};
-        std::uintptr_t outputMergerPatch{};
+        std::uint32_t outputMergerDetourCount{};
+        std::array<std::uintptr_t, outputMergerDetourCapacity>
+            outputMergerTargets{};
+        std::array<std::uintptr_t, outputMergerDetourCapacity>
+            outputMergerPatches{};
         std::array<std::uintptr_t, directionalShadowCallsiteCount>
             callsites{};
         std::uint64_t hookInvocations{};
         std::uint64_t captureAttempts{};
         std::uint64_t successfulCaptures{};
+        std::uint64_t scopedCaptures{};
         std::uint32_t uniqueResources{};
+        std::uint32_t schedulingPathMask{};
+        std::array<
+            std::uint64_t,
+            directionalShadowSchedulingPathCount>
+            schedulingPathCounts{};
+        bool lastThreadedRenderer{};
+        bool lastImmediateExecutionEligible{};
+        std::uint8_t lastSecondaryCommandMode{};
         std::uint32_t lastSourceIndex{};
         std::uintptr_t lastGroup{};
         std::uintptr_t lastEntries{};
