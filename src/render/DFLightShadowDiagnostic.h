@@ -63,8 +63,10 @@ namespace godrays::render
         bool firstBindingReportQueued{};
         bool firstBindingReportCompleted{};
         std::uint64_t firstBindingReportQueueFailures{};
+        std::uint32_t bindingFailureStage{};
         std::uint32_t lastGeometryDescriptor{};
         std::uintptr_t pass{};
+        std::uintptr_t shadowOwnerHandle{};
         std::uintptr_t shadowOwner{};
         std::uintptr_t entries{};
         std::uint32_t cascadeIndex{};

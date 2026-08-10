@@ -47,7 +47,6 @@ namespace godrays::render
         constexpr std::uintptr_t shadowBindingPairRva = 0x029208D3;
         constexpr std::uintptr_t resourceResolverRva = 0x01DBA470;
         constexpr std::uintptr_t pixelShaderDirectWrapperRva = 0x01D90BE2;
-        constexpr std::size_t shadowOwnerCascadeCountOffset = 0x190;
         constexpr std::size_t shadowOwnerEntriesOffset = 0x198;
         constexpr std::size_t cascadeEntryStride = 0x110;
         constexpr std::size_t cascadeEntryResourceIdOffset = 0x60;
@@ -82,6 +81,7 @@ namespace godrays::render
         constexpr std::uint64_t settledCaptureInterval = 512;
         constexpr std::uint64_t rejectedCaptureInterval = 64;
         constexpr std::uint64_t initialCaptureWindow = 256;
+        constexpr std::uint64_t maximumBindingCaptureAttempts = 16;
         constexpr float nonZeroThreshold = 1.0e-7f;
 
         constexpr std::array<std::byte, 45> techniqueSetupIdentity{
@@ -189,10 +189,92 @@ namespace godrays::render
             std::uint32_t matrixNonZeroMask{};
         };
 
+        enum class BindingCaptureFailure : std::uint32_t
+        {
+            none,
+            passDescriptor,
+            shadowOwnerHandle,
+            shadowOwner,
+            cascadeIndex,
+            entries,
+            cascadeBounds,
+            resourceIdAddress,
+            resourceId,
+            remapAddress,
+            remappedResourceIndex,
+            resourceTableAddress,
+            resolvedShaderResourceView,
+            rendererContext,
+            cachedSlotAddress,
+            cachedShaderResourceView,
+            cacheMismatch,
+            viewVtable,
+            viewMethods,
+            viewResource,
+            textureInterface,
+            textureIdentity,
+            textureContract,
+        };
+
+        [[nodiscard]] const char* bindingCaptureFailureName(
+            BindingCaptureFailure failure) noexcept
+        {
+            switch (failure) {
+            case BindingCaptureFailure::none:
+                return "none";
+            case BindingCaptureFailure::passDescriptor:
+                return "passDescriptor";
+            case BindingCaptureFailure::shadowOwnerHandle:
+                return "shadowOwnerHandle";
+            case BindingCaptureFailure::shadowOwner:
+                return "shadowOwner";
+            case BindingCaptureFailure::cascadeIndex:
+                return "cascadeIndex";
+            case BindingCaptureFailure::entries:
+                return "entries";
+            case BindingCaptureFailure::cascadeBounds:
+                return "cascadeBounds";
+            case BindingCaptureFailure::resourceIdAddress:
+                return "resourceIdAddress";
+            case BindingCaptureFailure::resourceId:
+                return "resourceId";
+            case BindingCaptureFailure::remapAddress:
+                return "remapAddress";
+            case BindingCaptureFailure::remappedResourceIndex:
+                return "remappedResourceIndex";
+            case BindingCaptureFailure::resourceTableAddress:
+                return "resourceTableAddress";
+            case BindingCaptureFailure::resolvedShaderResourceView:
+                return "resolvedShaderResourceView";
+            case BindingCaptureFailure::rendererContext:
+                return "rendererContext";
+            case BindingCaptureFailure::cachedSlotAddress:
+                return "cachedSlotAddress";
+            case BindingCaptureFailure::cachedShaderResourceView:
+                return "cachedShaderResourceView";
+            case BindingCaptureFailure::cacheMismatch:
+                return "cacheMismatch";
+            case BindingCaptureFailure::viewVtable:
+                return "viewVtable";
+            case BindingCaptureFailure::viewMethods:
+                return "viewMethods";
+            case BindingCaptureFailure::viewResource:
+                return "viewResource";
+            case BindingCaptureFailure::textureInterface:
+                return "textureInterface";
+            case BindingCaptureFailure::textureIdentity:
+                return "textureIdentity";
+            case BindingCaptureFailure::textureContract:
+                return "textureContract";
+            }
+            return "unknown";
+        }
+
         struct BindingCapturePayload
         {
             std::uint32_t descriptor{};
             std::uintptr_t pass{};
+            std::uintptr_t shadowOwnerHandle{};
             std::uintptr_t shadowOwner{};
             std::uintptr_t entries{};
             std::uint32_t cascadeIndex{};
@@ -271,8 +353,10 @@ namespace godrays::render
         std::atomic_uint64_t firstBindingReportQueueFailures{};
         std::atomic_flag bindingCaptureWriter = ATOMIC_FLAG_INIT;
         std::atomic_uint64_t bindingCaptureSequence{};
+        std::atomic_uint32_t capturedBindingFailureStage{};
         std::atomic_uint32_t capturedBindingDescriptor{};
         std::atomic_uintptr_t capturedBindingPass{};
+        std::atomic_uintptr_t capturedShadowOwnerHandle{};
         std::atomic_uintptr_t capturedShadowOwner{};
         std::atomic_uintptr_t capturedEntries{};
         std::atomic_uint32_t capturedCascadeIndex{};
@@ -807,60 +891,66 @@ namespace godrays::render
             publishCapture(payload);
         }
 
-        [[nodiscard]] bool buildBindingCapture(
+        [[nodiscard]] BindingCaptureFailure buildBindingCapture(
             void* pass,
             BindingCapturePayload& payload) noexcept
         {
             payload.pass = reinterpret_cast<std::uintptr_t>(pass);
-            std::uintptr_t shadowOwnerHandle{};
             if (!readValue(
                     pass,
                     passDescriptorOffset,
-                    payload.descriptor) ||
-                !readValue(
+                    payload.descriptor)) {
+                return BindingCaptureFailure::passDescriptor;
+            }
+            if (!readValue(
                     pass,
                     passShadowOwnerHandleOffset,
-                    shadowOwnerHandle) ||
-                !readValue(
-                    reinterpret_cast<const void*>(shadowOwnerHandle),
+                    payload.shadowOwnerHandle) ||
+                payload.shadowOwnerHandle == 0) {
+                return BindingCaptureFailure::shadowOwnerHandle;
+            }
+            if (!readValue(
+                    reinterpret_cast<const void*>(
+                        payload.shadowOwnerHandle),
                     0,
-                    payload.shadowOwner)) {
-                return false;
+                    payload.shadowOwner) ||
+                payload.shadowOwner == 0) {
+                return BindingCaptureFailure::shadowOwner;
             }
 
             std::uint8_t cascadeIndex{};
-            std::uint32_t cascadeCount{};
             if (!readValue(
                     pass,
                     passCascadeIndexOffset,
-                    cascadeIndex) ||
-                !readValue(
-                    reinterpret_cast<const void*>(payload.shadowOwner),
-                    shadowOwnerCascadeCountOffset,
-                    cascadeCount) ||
-                !readValue(
+                    cascadeIndex)) {
+                return BindingCaptureFailure::cascadeIndex;
+            }
+            payload.cascadeIndex = cascadeIndex;
+            if (!readValue(
                     reinterpret_cast<const void*>(payload.shadowOwner),
                     shadowOwnerEntriesOffset,
                     payload.entries) ||
-                cascadeCount == 0 ||
-                cascadeCount > maximumCascadeEntries ||
-                cascadeIndex >= cascadeCount) {
-                return false;
+                payload.entries == 0) {
+                return BindingCaptureFailure::entries;
             }
-            payload.cascadeIndex = cascadeIndex;
+            if (payload.cascadeIndex >= maximumCascadeEntries) {
+                return BindingCaptureFailure::cascadeBounds;
+            }
 
             std::size_t resourceIdOffset{};
             if (!checkedIndexedOffset(
                     payload.cascadeIndex,
                     cascadeEntryStride,
                     cascadeEntryResourceIdOffset,
-                    resourceIdOffset) ||
-                !readValue(
+                    resourceIdOffset)) {
+                return BindingCaptureFailure::resourceIdAddress;
+            }
+            if (!readValue(
                     reinterpret_cast<const void*>(payload.entries),
                     resourceIdOffset,
                     payload.resourceId) ||
                 payload.resourceId < 0) {
-                return false;
+                return BindingCaptureFailure::resourceId;
             }
 
             std::size_t remapOffset{};
@@ -868,12 +958,14 @@ namespace godrays::render
                     static_cast<std::size_t>(payload.resourceId),
                     sizeof(std::int32_t),
                     resourceIdRemapRva,
-                    remapOffset) ||
-                !readImageValue(
+                    remapOffset)) {
+                return BindingCaptureFailure::remapAddress;
+            }
+            if (!readImageValue(
                     remapOffset,
                     payload.remappedResourceIndex) ||
                 payload.remappedResourceIndex < 0) {
-                return false;
+                return BindingCaptureFailure::remappedResourceIndex;
             }
 
             std::size_t resourceOffset{};
@@ -882,25 +974,27 @@ namespace godrays::render
                         payload.remappedResourceIndex),
                     resourceTableStride,
                     resourceTableRva,
-                    resourceOffset) ||
-                !readImageValue(
+                    resourceOffset)) {
+                return BindingCaptureFailure::resourceTableAddress;
+            }
+            if (!readImageValue(
                     resourceOffset,
                     payload.resolvedShaderResourceView) ||
                 payload.resolvedShaderResourceView == 0) {
-                return false;
+                return BindingCaptureFailure::resolvedShaderResourceView;
             }
 
             std::uintptr_t rendererContext{};
             if (!readImageValue(
                     activeRendererContextRva,
                     rendererContext)) {
-                return false;
+                return BindingCaptureFailure::rendererContext;
             }
             if (rendererContext == 0 &&
                 !readImageValue(
                     fallbackRendererContextRva,
                     rendererContext)) {
-                return false;
+                return BindingCaptureFailure::rendererContext;
             }
             std::size_t cachedSlotOffset{};
             if (rendererContext == 0 ||
@@ -909,18 +1003,20 @@ namespace godrays::render
                     sizeof(void*),
                     rendererStateOffset +
                         pixelShaderResourceCacheOffset,
-                    cachedSlotOffset) ||
-                !readValue(
+                    cachedSlotOffset)) {
+                return BindingCaptureFailure::cachedSlotAddress;
+            }
+            if (!readValue(
                     reinterpret_cast<const void*>(rendererContext),
                     cachedSlotOffset,
                     payload.cachedShaderResourceView)) {
-                return false;
+                return BindingCaptureFailure::cachedShaderResourceView;
             }
             payload.cacheMatches =
                 payload.cachedShaderResourceView ==
                 payload.resolvedShaderResourceView;
             if (!payload.cacheMatches) {
-                return false;
+                return BindingCaptureFailure::cacheMismatch;
             }
 
             auto* shaderResourceView =
@@ -930,7 +1026,10 @@ namespace godrays::render
             void* getResourceMethod{};
             void* getDescriptionMethod{};
             if (!readValue(shaderResourceView, 0, viewVtable) ||
-                !readValue(
+                !viewVtable) {
+                return BindingCaptureFailure::viewVtable;
+            }
+            if (!readValue(
                     viewVtable,
                     7 * sizeof(void*),
                     getResourceMethod) ||
@@ -940,21 +1039,21 @@ namespace godrays::render
                     getDescriptionMethod) ||
                 !isExecutableRange(getResourceMethod, 1) ||
                 !isExecutableRange(getDescriptionMethod, 1)) {
-                return false;
+                return BindingCaptureFailure::viewMethods;
             }
 
             Microsoft::WRL::ComPtr<ID3D11Resource> resource;
             shaderResourceView->GetResource(resource.GetAddressOf());
             if (!resource) {
-                return false;
+                return BindingCaptureFailure::viewResource;
             }
             Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
             if (FAILED(resource.As(&texture)) || !texture) {
-                return false;
+                return BindingCaptureFailure::textureInterface;
             }
             Microsoft::WRL::ComPtr<IUnknown> identity;
             if (FAILED(texture.As(&identity)) || !identity) {
-                return false;
+                return BindingCaptureFailure::textureIdentity;
             }
 
             D3D11_TEXTURE2D_DESC textureDescription{};
@@ -997,11 +1096,14 @@ namespace godrays::render
                 viewDescription.Texture2DArray.FirstArraySlice == 0 &&
                 viewDescription.Texture2DArray.ArraySize ==
                     expectedShadowArraySize;
-            return payload.textureContractValid;
+            return payload.textureContractValid ?
+                BindingCaptureFailure::none :
+                BindingCaptureFailure::textureContract;
         }
 
-        void publishBindingCapture(
-            const BindingCapturePayload& payload) noexcept
+        void publishBindingObservation(
+            const BindingCapturePayload& payload,
+            BindingCaptureFailure failure) noexcept
         {
             if (bindingCaptureWriter.test_and_set(
                     std::memory_order_acquire)) {
@@ -1011,10 +1113,16 @@ namespace godrays::render
                 return;
             }
             bindingCaptureSequence.fetch_add(1, std::memory_order_acq_rel);
+            capturedBindingFailureStage.store(
+                static_cast<std::uint32_t>(failure),
+                std::memory_order_relaxed);
             capturedBindingDescriptor.store(
                 payload.descriptor,
                 std::memory_order_relaxed);
             capturedBindingPass.store(payload.pass, std::memory_order_relaxed);
+            capturedShadowOwnerHandle.store(
+                payload.shadowOwnerHandle,
+                std::memory_order_relaxed);
             capturedShadowOwner.store(
                 payload.shadowOwner,
                 std::memory_order_relaxed);
@@ -1074,38 +1182,38 @@ namespace godrays::render
                 payload.textureContractValid,
                 std::memory_order_relaxed);
             bindingCaptureSequence.fetch_add(1, std::memory_order_release);
-            successfulBindingCaptures.fetch_add(
-                1,
-                std::memory_order_release);
+            if (failure == BindingCaptureFailure::none) {
+                successfulBindingCaptures.fetch_add(
+                    1,
+                    std::memory_order_release);
+            } else {
+                rejectedBindingCaptures.fetch_add(
+                    1,
+                    std::memory_order_release);
+            }
             bindingCaptureWriter.clear(std::memory_order_release);
             queueFirstBindingCaptureReport();
         }
 
         void captureBindingCandidate(void* pass) noexcept
         {
-            std::uint32_t descriptor{};
-            if (!readValue(pass, passDescriptorOffset, descriptor)) {
-                rejectedBindingCaptures.fetch_add(
-                    1,
-                    std::memory_order_relaxed);
-                return;
-            }
-            lastGeometryDescriptor.store(
-                descriptor,
-                std::memory_order_relaxed);
             if (successfulBindingCaptures.load(std::memory_order_acquire) != 0) {
                 return;
             }
-            bindingCaptureAttempts.fetch_add(1, std::memory_order_relaxed);
-
-            BindingCapturePayload payload;
-            if (!buildBindingCapture(pass, payload)) {
-                rejectedBindingCaptures.fetch_add(
-                    1,
-                    std::memory_order_relaxed);
+            const auto attempt = bindingCaptureAttempts.fetch_add(
+                                     1,
+                                     std::memory_order_relaxed) +
+                1;
+            if (attempt > maximumBindingCaptureAttempts) {
                 return;
             }
-            publishBindingCapture(payload);
+
+            BindingCapturePayload payload;
+            const auto failure = buildBindingCapture(pass, payload);
+            lastGeometryDescriptor.store(
+                payload.descriptor,
+                std::memory_order_relaxed);
+            publishBindingObservation(payload, failure);
         }
 
         void __fastcall hookTechniqueSetup(
@@ -1232,11 +1340,17 @@ namespace godrays::render
                 if ((before & 1u) != 0) {
                     continue;
                 }
+                output.bindingFailureStage =
+                    capturedBindingFailureStage.load(
+                        std::memory_order_relaxed);
                 output.lastGeometryDescriptor =
                     capturedBindingDescriptor.load(
                         std::memory_order_relaxed);
                 output.pass =
                     capturedBindingPass.load(std::memory_order_relaxed);
+                output.shadowOwnerHandle =
+                    capturedShadowOwnerHandle.load(
+                        std::memory_order_relaxed);
                 output.shadowOwner =
                     capturedShadowOwner.load(std::memory_order_relaxed);
                 output.entries =
@@ -1580,7 +1694,7 @@ namespace godrays::render
             snapshot.projection[2],
             snapshot.projection[3]);
         logging::info(
-            "DFLight t5 binding [{}]: stable={}, geometryInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, descriptor=0x{:08X}, pass=0x{:X}, owner=0x{:X}, entries=0x{:X}, cascade={}, resourceId={}, remapped={}, srv=0x{:X}, cachedT5=0x{:X}, cacheMatches={}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
+            "DFLight t5 binding [{}]: stable={}, geometryInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, failure=[{},{}], descriptor=0x{:08X}, pass=0x{:X}, ownerHandle=0x{:X}, owner=0x{:X}, entries=0x{:X}, cascade={}, resourceId={}, remapped={}, srv=0x{:X}, cachedT5=0x{:X}, cacheMatches={}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
             trigger ? trigger : "unknown",
             snapshot.bindingCaptureStable,
             snapshot.geometryInvocations,
@@ -1590,8 +1704,13 @@ namespace godrays::render
             snapshot.firstBindingReportQueued,
             snapshot.firstBindingReportCompleted,
             snapshot.firstBindingReportQueueFailures,
+            snapshot.bindingFailureStage,
+            bindingCaptureFailureName(
+                static_cast<BindingCaptureFailure>(
+                    snapshot.bindingFailureStage)),
             snapshot.lastGeometryDescriptor,
             snapshot.pass,
+            snapshot.shadowOwnerHandle,
             snapshot.shadowOwner,
             snapshot.entries,
             snapshot.cascadeIndex,

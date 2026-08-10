@@ -81,6 +81,26 @@ expect_dflight_rejection(
   "must not reuse slot-3 descriptor masks")
 
 string(REPLACE
+  "shadowOwnerEntriesOffset = 0x198"
+  "shadowOwnerEntriesOffset = 0x198;\n        constexpr std::size_t shadowOwnerCascadeCountOffset = 0x190"
+  unsupported_owner_count_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "unsupported_dflight_owner_count"
+  "${unsupported_owner_count_source}"
+  "shadowOwnerCascadeCountOffset")
+
+string(REPLACE
+  "capturedBindingFailureStage.store("
+  "removedBindingFailureStage.store("
+  missing_binding_stage_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_binding_stage"
+  "${missing_binding_stage_source}"
+  "capturedBindingFailureStage.store")
+
+string(REPLACE
   "matrixMetadataOffset = 0x61"
   "matrixMetadataOffset = 0x62"
   wrong_matrix_metadata_source

@@ -21,7 +21,6 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "shadowBindingPairRva = 0x029208D3"
       "resourceResolverRva = 0x01DBA470"
       "pixelShaderDirectWrapperRva = 0x01D90BE2"
-      "shadowOwnerCascadeCountOffset = 0x190"
       "shadowOwnerEntriesOffset = 0x198"
       "cascadeEntryStride = 0x110"
       "cascadeEntryResourceIdOffset = 0x60"
@@ -60,6 +59,11 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "captureSequence.fetch_add"
       "bindingCaptureWriter.test_and_set"
       "bindingCaptureSequence.fetch_add"
+      "maximumBindingCaptureAttempts = 16"
+      "BindingCaptureFailure"
+      "capturedBindingFailureStage.store("
+      "publishBindingObservation(payload, failure)"
+      "queueFirstBindingCaptureReport()"
       "std::array<std::atomic_uint32_t, matrixFloatCount>"
       "QueueUserWorkItem("
       "reportFirstCapture"
@@ -84,6 +88,7 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "REL::Offset("
       "REL::Relocation"
       "MH_CreateHook"
+      "shadowOwnerCascadeCountOffset"
       "spdlog::")
     string(FIND "${diagnostic_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
