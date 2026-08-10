@@ -72,3 +72,32 @@ if(shadow_validator_result EQUAL 0 OR expected_shadow_rejection_at EQUAL -1)
   message(FATAL_ERROR
     "Stereo diagnostic validator did not specifically reject removal of qualified shadow SRV acquisition")
 endif()
+
+string(REPLACE
+  "acquireDFLightShadowProjection(shadowProjection)"
+  "removedDFLightShadowProjection(shadowProjection)"
+  missing_projection_source
+  "${valid_source}")
+if(missing_projection_source STREQUAL valid_source)
+  message(FATAL_ERROR "Could not construct the missing live shadow projection fixture")
+endif()
+set(missing_projection_fixture
+  "${VALIDATOR_WORK_DIR}/missing_live_shadow_projection.cpp")
+file(WRITE "${missing_projection_fixture}" "${missing_projection_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DD3D11_STATE_GUARD_SOURCE=${GUARD_SOURCE}"
+    "-DSTEREO_DIAGNOSTIC_SOURCE=${missing_projection_fixture}"
+    "-DSTEREO_DIAGNOSTIC_SHADER_SOURCE=${SHADER_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE projection_validator_result
+  OUTPUT_VARIABLE projection_validator_output
+  ERROR_VARIABLE projection_validator_error)
+string(FIND "${projection_validator_error}"
+  "acquireDFLightShadowProjection"
+  expected_projection_rejection_at)
+if(projection_validator_result EQUAL 0 OR
+    expected_projection_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Stereo diagnostic validator did not specifically reject removal of live DFLight projection acquisition")
+endif()

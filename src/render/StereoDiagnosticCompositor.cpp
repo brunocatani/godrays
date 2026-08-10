@@ -26,10 +26,15 @@ namespace godrays::render
             float inverseComposite[2][16]{};
             float origin[2][4]{};
             float parameters[4]{};
+            float shadowRows[dFLightEyeCount * dFLightCascadeCount *
+                dFLightMatrixRowCount][dFLightMatrixColumnCount]{};
+            std::uint32_t shadowState[4]{};
         };
 
-        static_assert(sizeof(DepthDiagnosticConstants) == 176);
+        static_assert(sizeof(DepthDiagnosticConstants) == 576);
         static_assert(sizeof(DepthDiagnosticConstants) % 16 == 0);
+
+        constexpr std::size_t maximumValidatedShadowResources = 8;
 
         struct Runtime
         {
@@ -44,6 +49,9 @@ namespace godrays::render
             Microsoft::WRL::ComPtr<ID3D11SamplerState> depthSampler;
             Microsoft::WRL::ComPtr<ID3D11Buffer> diagnosticConstants;
             Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadowResource;
+            std::array<ID3D11ShaderResourceView*,
+                maximumValidatedShadowResources> validatedShadowResources{};
+            std::size_t validatedShadowResourceCount{};
             Microsoft::WRL::ComPtr<ID3D11Texture2D> targetTexture;
             Microsoft::WRL::ComPtr<ID3D11RenderTargetView> targetView;
             bool initialized{};
@@ -258,7 +266,8 @@ namespace godrays::render
             Runtime& state,
             const StereoCameraSnapshot& camera,
             const SceneDepthFrame& depth,
-            bool shadowResourceReady) noexcept
+            const DFLightShadowProjectionSnapshot& shadowProjection,
+            bool shadowProjectionReady) noexcept
         {
             D3D11_MAPPED_SUBRESOURCE mapped{};
             const auto result = state.context->Map(
@@ -288,7 +297,34 @@ namespace godrays::render
             constants->parameters[0] = static_cast<float>(depth.comparison);
             constants->parameters[1] = static_cast<float>(depth.width);
             constants->parameters[2] = static_cast<float>(depth.height);
-            constants->parameters[3] = shadowResourceReady ? 1.0f : 0.0f;
+            constants->parameters[3] = shadowProjectionReady ? 1.0f : 0.0f;
+            if (shadowProjectionReady) {
+                for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
+                    for (std::size_t cascade = 0;
+                         cascade < dFLightCascadeCount;
+                         ++cascade) {
+                        const auto matrixIndex =
+                            eye * dFLightCascadeCount + cascade;
+                        for (std::size_t row = 0;
+                             row < dFLightMatrixRowCount;
+                             ++row) {
+                            std::copy(
+                                shadowProjection.matrices[eye][cascade][row]
+                                    .begin(),
+                                shadowProjection.matrices[eye][cascade][row]
+                                    .end(),
+                                constants->shadowRows[
+                                    matrixIndex * dFLightMatrixRowCount + row]);
+                        }
+                    }
+                }
+                constants->shadowState[0] = 1;
+                constants->shadowState[1] =
+                    shadowProjection.matrixFiniteMask;
+                constants->shadowState[2] =
+                    shadowProjection.matrixNonZeroMask;
+                constants->shadowState[3] = shadowProjection.descriptor;
+            }
             state.context->Unmap(state.diagnosticConstants.Get(), 0);
             return true;
         }
@@ -296,9 +332,6 @@ namespace godrays::render
         [[nodiscard]] bool ensureQualifiedShadowResource(
             Runtime& state) noexcept
         {
-            if (state.shadowResource) {
-                return true;
-            }
             if (state.shadowResourceRejected) {
                 return false;
             }
@@ -307,6 +340,22 @@ namespace godrays::render
             if (!acquireQualifiedDFLightShadowResource(candidate)) {
                 return false;
             }
+            if (candidate.Get() == state.shadowResource.Get()) {
+                return true;
+            }
+
+            const auto alreadyValidated = std::find(
+                state.validatedShadowResources.begin(),
+                state.validatedShadowResources.begin() +
+                    state.validatedShadowResourceCount,
+                candidate.Get()) !=
+                state.validatedShadowResources.begin() +
+                    state.validatedShadowResourceCount;
+            if (alreadyValidated) {
+                state.shadowResource = std::move(candidate);
+                return true;
+            }
+
             Microsoft::WRL::ComPtr<ID3D11Device> resourceDevice;
             candidate->GetDevice(resourceDevice.GetAddressOf());
             D3D11_SHADER_RESOURCE_VIEW_DESC description{};
@@ -326,11 +375,24 @@ namespace godrays::render
                 return false;
             }
 
+            if (state.validatedShadowResourceCount >=
+                state.validatedShadowResources.size()) {
+                state.shadowResourceRejected = true;
+                state.lastResult = E_BOUNDS;
+                logging::critical(
+                    "Stereo diagnostic exhausted its bounded qualified DFLight shadow SRV set.");
+                return false;
+            }
+
+            state.validatedShadowResources[
+                state.validatedShadowResourceCount++] = candidate.Get();
             state.shadowResource = std::move(candidate);
             logging::info(
-                "Stereo diagnostic retained the qualified DFLight shadow array SRV 0x{:X} for bounded slice sampling.",
+                "Stereo diagnostic accepted qualified DFLight shadow array SRV 0x{:X} ({}/{} bounded resources).",
                 reinterpret_cast<std::uintptr_t>(
-                    state.shadowResource.Get()));
+                    state.shadowResource.Get()),
+                state.validatedShadowResourceCount,
+                state.validatedShadowResources.size());
             return true;
         }
 
@@ -453,11 +515,15 @@ namespace godrays::render
             }
             const auto shadowResourceReady =
                 ensureQualifiedShadowResource(state);
+            DFLightShadowProjectionSnapshot shadowProjection;
+            const auto shadowProjectionReady = shadowResourceReady &&
+                acquireDFLightShadowProjection(shadowProjection);
             if (!uploadDiagnosticConstants(
                     state,
                     camera,
                     depth,
-                    shadowResourceReady)) {
+                    shadowProjection,
+                    shadowProjectionReady)) {
                 reportDrawFailure(
                     state,
                     "stereo reconstruction constant upload failed");
@@ -525,14 +591,14 @@ namespace godrays::render
                 0,
                 static_cast<UINT>(nullResources.size()),
                 nullResources.data());
-            if (shadowResourceReady) {
+            if (shadowProjectionReady) {
                 const auto shadowDraw = shadowSampleDraws.fetch_add(
                                             1,
                                             std::memory_order_relaxed) +
                     1;
                 if (shadowDraw == 1) {
                     logging::info(
-                        "Issued first stereo draw sampling qualified DFLight shadow slices 0/1 in the centered per-eye band.");
+                        "Issued first stereo world-projection draw using live DFLight matrices and qualified slices 0/1.");
                 }
             }
             const auto draw = successfulDraws.fetch_add(

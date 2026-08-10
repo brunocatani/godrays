@@ -141,6 +141,26 @@ expect_dflight_rejection(
   "retainQualifiedShadowResource")
 
 string(REPLACE
+  "acquireDFLightShadowProjection("
+  "removedDFLightShadowProjection("
+  missing_live_projection_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_live_projection"
+  "${missing_live_projection_source}"
+  "acquireDFLightShadowProjection")
+
+string(REPLACE
+  "selectQualifiedShadowResource(shaderResourceView)"
+  "removedQualifiedShadowResourceSelection(shaderResourceView)"
+  missing_live_resource_selection_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_live_resource_selection"
+  "${missing_live_resource_selection_source}"
+  "selectQualifiedShadowResource")
+
+string(REPLACE
   "matrixMetadataOffset = 0x61"
   "matrixMetadataOffset = 0x62"
   wrong_matrix_metadata_source

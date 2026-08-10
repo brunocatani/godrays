@@ -79,10 +79,10 @@ namespace godrays::render
             dFLightCascadeCount * dFLightMatrixRowCount *
             dFLightMatrixColumnCount;
         constexpr std::size_t auxiliaryFloatCount = 4;
-        constexpr std::uint64_t settledCaptureInterval = 512;
-        constexpr std::uint64_t rejectedCaptureInterval = 64;
-        constexpr std::uint64_t initialCaptureWindow = 256;
         constexpr std::uint64_t maximumBindingCaptureAttempts = 16;
+        constexpr std::size_t maximumQualifiedShadowResources = 8;
+        constexpr std::size_t invalidQualifiedShadowResourceIndex =
+            maximumQualifiedShadowResources;
         constexpr float nonZeroThreshold = 1.0e-7f;
 
         constexpr std::array<std::byte, 45> packetSetupIdentity{
@@ -234,6 +234,7 @@ namespace godrays::render
             textureInterface,
             textureIdentity,
             textureContract,
+            qualifiedResourceRetention,
         };
 
         [[nodiscard]] const char* bindingCaptureFailureName(
@@ -276,6 +277,8 @@ namespace godrays::render
                 return "textureIdentity";
             case BindingCaptureFailure::textureContract:
                 return "textureContract";
+            case BindingCaptureFailure::qualifiedResourceRetention:
+                return "qualifiedResourceRetention";
             }
             return "unknown";
         }
@@ -305,6 +308,7 @@ namespace godrays::render
             std::uint32_t firstArraySlice{};
             std::uint32_t viewArraySize{};
             bool textureContractValid{};
+            bool resourceAlreadyQualified{};
         };
 
         struct PointerPatchOutcome
@@ -387,10 +391,12 @@ namespace godrays::render
         std::atomic_uint32_t capturedFirstArraySlice{};
         std::atomic_uint32_t capturedViewArraySize{};
         std::atomic_bool capturedTextureContractValid{};
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
-            qualifiedShadowResourceOwner;
-        std::atomic<ID3D11ShaderResourceView*>
-            qualifiedShadowResourcePublished{};
+        std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>,
+            maximumQualifiedShadowResources> qualifiedShadowResourceOwners;
+        std::atomic_size_t qualifiedShadowResourceCount{};
+        std::atomic_size_t currentQualifiedShadowResourceIndex{
+            invalidQualifiedShadowResourceIndex
+        };
         std::atomic_flag qualifiedShadowResourceWriter = ATOMIC_FLAG_INIT;
 
         void __fastcall hookTechniqueSetup(
@@ -629,25 +635,61 @@ namespace godrays::render
             return pixelShadowPacketPatch.ownsCode();
         }
 
-        void retainQualifiedShadowResource(
+        [[nodiscard]] bool selectQualifiedShadowResource(
             ID3D11ShaderResourceView* resource) noexcept
         {
-            if (!resource || qualifiedShadowResourcePublished.load(
-                                 std::memory_order_acquire)) {
-                return;
+            if (!resource) {
+                return false;
+            }
+
+            const auto count = qualifiedShadowResourceCount.load(
+                std::memory_order_acquire);
+            for (std::size_t index = 0; index < count; ++index) {
+                if (qualifiedShadowResourceOwners[index].Get() == resource) {
+                    currentQualifiedShadowResourceIndex.store(
+                        index,
+                        std::memory_order_release);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool retainQualifiedShadowResource(
+            ID3D11ShaderResourceView* resource) noexcept
+        {
+            if (selectQualifiedShadowResource(resource)) {
+                return true;
             }
             if (qualifiedShadowResourceWriter.test_and_set(
                     std::memory_order_acquire)) {
-                return;
+                return false;
             }
-            if (!qualifiedShadowResourcePublished.load(
-                    std::memory_order_relaxed)) {
-                qualifiedShadowResourceOwner = resource;
-                qualifiedShadowResourcePublished.store(
-                    qualifiedShadowResourceOwner.Get(),
+
+            bool retained = false;
+            auto count = qualifiedShadowResourceCount.load(
+                std::memory_order_relaxed);
+            for (std::size_t index = 0; index < count; ++index) {
+                if (qualifiedShadowResourceOwners[index].Get() == resource) {
+                    currentQualifiedShadowResourceIndex.store(
+                        index,
+                        std::memory_order_release);
+                    retained = true;
+                    break;
+                }
+            }
+            if (!retained && count < maximumQualifiedShadowResources) {
+                qualifiedShadowResourceOwners[count] = resource;
+                qualifiedShadowResourceCount.store(
+                    count + 1,
                     std::memory_order_release);
+                currentQualifiedShadowResourceIndex.store(
+                    count,
+                    std::memory_order_release);
+                retained = true;
             }
             qualifiedShadowResourceWriter.clear(std::memory_order_release);
+            return retained;
         }
 
         [[nodiscard]] PointerPatchOutcome patchPointerCell(
@@ -907,19 +949,7 @@ namespace godrays::render
                 (descriptor & characterDescriptorMask) != 0) {
                 return;
             }
-            const auto directional = directionalInvocations.fetch_add(
-                                         1,
-                                         std::memory_order_relaxed) +
-                1;
-            const auto captures =
-                successfulCaptures.load(std::memory_order_relaxed);
-            const auto shouldCapture = captures != 0 ?
-                directional % settledCaptureInterval == 0 :
-                directional <= initialCaptureWindow ||
-                    directional % rejectedCaptureInterval == 0;
-            if (!shouldCapture) {
-                return;
-            }
+            directionalInvocations.fetch_add(1, std::memory_order_relaxed);
 
             CapturePayload payload;
             if (!buildCapture(pass, compiledProgram, payload)) {
@@ -1020,6 +1050,11 @@ namespace godrays::render
             auto* shaderResourceView =
                 reinterpret_cast<ID3D11ShaderResourceView*>(
                     payload.resolvedShaderResourceView);
+            if (selectQualifiedShadowResource(shaderResourceView)) {
+                payload.textureContractValid = true;
+                payload.resourceAlreadyQualified = true;
+                return BindingCaptureFailure::none;
+            }
             void** viewVtable{};
             void* getResourceMethod{};
             void* getDescriptionMethod{};
@@ -1097,7 +1132,9 @@ namespace godrays::render
             if (!payload.textureContractValid) {
                 return BindingCaptureFailure::textureContract;
             }
-            retainQualifiedShadowResource(shaderResourceView);
+            if (!retainQualifiedShadowResource(shaderResourceView)) {
+                return BindingCaptureFailure::qualifiedResourceRetention;
+            }
             return BindingCaptureFailure::none;
         }
 
@@ -1230,14 +1267,13 @@ namespace godrays::render
                 auxiliary1,
                 auxiliary2);
             bindingCallInvocations.fetch_add(1, std::memory_order_relaxed);
-            if (successfulBindingCaptures.load(std::memory_order_acquire) != 0) {
-                return;
-            }
             const auto attempt = bindingCaptureAttempts.fetch_add(
                                      1,
                                      std::memory_order_relaxed) +
                 1;
-            if (attempt > maximumBindingCaptureAttempts) {
+            if (qualifiedShadowResourceCount.load(
+                    std::memory_order_acquire) == 0 &&
+                attempt > maximumBindingCaptureAttempts) {
                 return;
             }
 
@@ -1250,6 +1286,10 @@ namespace godrays::render
                 auxiliary1,
                 auxiliary2,
                 payload);
+            if (failure == BindingCaptureFailure::none &&
+                payload.resourceAlreadyQualified) {
+                return;
+            }
             publishBindingObservation(payload, failure);
         }
 
@@ -1706,14 +1746,80 @@ namespace godrays::render
     bool acquireQualifiedDFLightShadowResource(
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& output) noexcept
     {
-        auto* resource = qualifiedShadowResourcePublished.load(
+        const auto index = currentQualifiedShadowResourceIndex.load(
             std::memory_order_acquire);
-        if (!resource) {
+        const auto count = qualifiedShadowResourceCount.load(
+            std::memory_order_acquire);
+        if (index >= count || index >= maximumQualifiedShadowResources) {
             output.Reset();
             return false;
         }
-        output = resource;
+        output = qualifiedShadowResourceOwners[index];
         return true;
+    }
+
+    bool acquireDFLightShadowProjection(
+        DFLightShadowProjectionSnapshot& output) noexcept
+    {
+        output = {};
+        if (successfulCaptures.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+
+        for (std::size_t attempt = 0; attempt < 4; ++attempt) {
+            const auto before = captureSequence.load(std::memory_order_acquire);
+            if ((before & 1u) != 0) {
+                continue;
+            }
+
+            output.descriptor =
+                capturedDescriptor.load(std::memory_order_relaxed);
+            output.matrixFiniteMask =
+                capturedMatrixFiniteMask.load(std::memory_order_relaxed);
+            output.matrixNonZeroMask =
+                capturedMatrixNonZeroMask.load(std::memory_order_relaxed);
+            for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
+                for (std::size_t cascade = 0;
+                     cascade < dFLightCascadeCount;
+                     ++cascade) {
+                    const auto matrixIndex =
+                        eye * dFLightCascadeCount + cascade;
+                    for (std::size_t row = 0;
+                         row < dFLightMatrixRowCount;
+                         ++row) {
+                        for (std::size_t column = 0;
+                             column < dFLightMatrixColumnCount;
+                             ++column) {
+                            const auto flatIndex =
+                                ((matrixIndex * dFLightMatrixRowCount + row) *
+                                     dFLightMatrixColumnCount) +
+                                column;
+                            output.matrices[eye][cascade][row][column] =
+                                std::bit_cast<float>(
+                                    capturedMatrixBits[flatIndex].load(
+                                        std::memory_order_relaxed));
+                        }
+                    }
+                }
+            }
+
+            const auto after = captureSequence.load(std::memory_order_acquire);
+            if (before == after && (after & 1u) == 0) {
+                constexpr std::uint32_t requiredMatrices =
+                    (1u << 0) | (1u << 1) |
+                    (1u << dFLightCascadeCount) |
+                    (1u << (dFLightCascadeCount + 1));
+                output.captureId = after >> 1;
+                output.stable =
+                    (output.matrixFiniteMask & requiredMatrices) ==
+                        requiredMatrices &&
+                    (output.matrixNonZeroMask & requiredMatrices) ==
+                        requiredMatrices;
+                return output.stable;
+            }
+        }
+        output = {};
+        return false;
     }
 
     void logDFLightShadowDiagnosticSnapshot(const char* trigger) noexcept

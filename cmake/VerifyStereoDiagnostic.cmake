@@ -51,6 +51,10 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path shader_path
       "captureStereoCameraSnapshot()"
       "acquireQualifiedDFLightShadowResource(candidate)"
       "ensureQualifiedShadowResource(state)"
+      "acquireDFLightShadowProjection(shadowProjection)"
+      "shadowProjectionReady"
+      "maximumValidatedShadowResources = 8"
+      "validatedShadowResources"
       "description.Format != DXGI_FORMAT_R16_UNORM"
       "D3D11_SRV_DIMENSION_TEXTURE2DARRAY"
       "description.Texture2DArray.ArraySize != 4"
@@ -81,14 +85,19 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path shader_path
 
   foreach(required_shader_text IN ITEMS
       "Texture2DArray<float> directionalShadow : register(t1)"
-      "parameters.w > 0.5f"
+      "float4 shadowRows[24]"
+      "uint4 shadowState"
+      "projectShadowPosition("
+      "dot(shadowRows[firstRow + 0u], position)"
+      "insideShadowVolume("
+      "firstMatrixBit = 1u << (eye * 4u)"
+      "parameters.w <= 0.5f"
       "directionalShadow.SampleLevel("
-      "float3(shadowUv, (float)slice)"
-      "centralBandMinimum = float2(0.12f, 0.28f)"
-      "centralBandMaximum = float2(0.88f, 0.72f)"
-      "bandUv.x < 0.5f ? 0u : 1u"
-      "saturate(invertedDepth * 512.0f)"
-      "slice == 0")
+      "float3(shadowCoordinate.xy, (float)cascade)"
+      "firstInside ? 0u : 1u"
+      "shadowCoordinate.xy * 32.0f"
+      "(1.0f - shadowDepth) * 512.0f"
+      "cascade == 0u")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR

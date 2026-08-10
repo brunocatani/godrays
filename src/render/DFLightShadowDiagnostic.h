@@ -22,6 +22,16 @@ namespace godrays::render
     using DFLightEyeMatrices =
         std::array<DFLightCascadeMatrix, dFLightCascadeCount>;
 
+    struct DFLightShadowProjectionSnapshot
+    {
+        bool stable{};
+        std::uint64_t captureId{};
+        std::uint32_t descriptor{};
+        std::uint32_t matrixFiniteMask{};
+        std::uint32_t matrixNonZeroMask{};
+        std::array<DFLightEyeMatrices, dFLightEyeCount> matrices{};
+    };
+
     struct DFLightShadowDiagnosticSnapshot
     {
         bool installed{};
@@ -101,5 +111,7 @@ namespace godrays::render
         dFLightShadowDiagnosticSnapshot() noexcept;
     [[nodiscard]] bool acquireQualifiedDFLightShadowResource(
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& output) noexcept;
+    [[nodiscard]] bool acquireDFLightShadowProjection(
+        DFLightShadowProjectionSnapshot& output) noexcept;
     void logDFLightShadowDiagnosticSnapshot(const char* trigger) noexcept;
 }
