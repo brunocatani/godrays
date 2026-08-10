@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.1.0)
+set(VERSION 0.1.1)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -177,4 +177,9 @@ if(BUILD_GODRAYS_TESTS)
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifyLoaderValidator.cmake")
+  add_test(NAME FO4VRGodrays.D3D11BootstrapValidatorRegression
+    COMMAND "${CMAKE_COMMAND}"
+      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake"
+      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
+      -P "${ROOT_DIR}/tests/VerifyD3D11BootstrapValidator.cmake")
 endif()

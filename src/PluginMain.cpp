@@ -152,23 +152,26 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Query(
 extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
     const F4SE::LoadInterface* a_f4se) noexcept
 {
+    bool listenerRegistered{};
     try {
         if (!a_f4se) {
             return false;
         }
         F4SE::Init(a_f4se, false);
 
-        const auto* messaging = F4SE::GetMessagingInterface();
-        if (!messaging || !messaging->RegisterListener(onF4SEMessage)) {
-            godrays::logging::critical(
-                "F4SE messaging registration failed before D3D ownership was acquired.");
-            return false;
-        }
-
         if (!godrays::render::installEarlyD3D11Bootstrap()) {
             godrays::logging::critical(
                 "Verified D3D11 creation-import ownership could not be acquired; refusing a diagnostic-only partial load.");
             return false;
+        }
+
+        const auto* messaging = F4SE::GetMessagingInterface();
+        listenerRegistered = messaging &&
+            messaging->RegisterListener(onF4SEMessage);
+        if (!listenerRegistered) {
+            godrays::logging::critical(
+                "F4SE messaging registration failed after D3D ownership transfer; retaining residency only while the pass-through hook remains installed.");
+            return godrays::render::ownsD3D11CreationImport();
         }
 
         godrays::logging::info(
@@ -180,8 +183,8 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         reportPluginBoundaryFailure("F4SEPlugin_Load", nullptr);
     }
 
-    // Returning false while our IAT cell still points into this DLL could let
-    // the loader unload live hook code. Keep the process-lifetime pass-through
-    // resident if an unexpected exception happened after ownership transfer.
-    return godrays::render::ownsD3D11CreationImport();
+    // F4SEVR does not expose listener unregistration. Never let the loader
+    // unload either a registered callback or an owned IAT hook.
+    return listenerRegistered ||
+        godrays::render::ownsD3D11CreationImport();
 }

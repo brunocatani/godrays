@@ -90,11 +90,22 @@ namespace godrays::render
 
         [[nodiscard]] void* readPointerCell(PointerCell cell) noexcept
         {
-            return cell ? InterlockedCompareExchangePointer(
-                              cell,
-                              nullptr,
-                              nullptr) :
-                          nullptr;
+            if (!cell) {
+                return nullptr;
+            }
+
+            void* observed{};
+            SIZE_T bytesRead{};
+            if (!ReadProcessMemory(
+                    GetCurrentProcess(),
+                    const_cast<void**>(cell),
+                    &observed,
+                    sizeof(observed),
+                    &bytesRead) ||
+                bytesRead != sizeof(observed)) {
+                return nullptr;
+            }
+            return observed;
         }
 
         [[nodiscard]] bool isExecutableAddress(const void* address) noexcept

@@ -34,6 +34,8 @@ function(godrays_verify_fo4vr_loader source_path)
   foreach(required_text IN ITEMS
       "F4SEPlugin_Load"
       "installEarlyD3D11Bootstrap()"
+      "RegisterListener(onF4SEMessage)"
+      "listenerRegistered ||"
       "ownsD3D11CreationImport()")
     string(FIND "${loader_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -41,6 +43,17 @@ function(godrays_verify_fo4vr_loader source_path)
         "FO4VR Load contract regression: '${required_text}' is absent from ${source_path}")
     endif()
   endforeach()
+
+  string(SUBSTRING "${loader_source}" "${load_start}" -1 load_source)
+  string(FIND "${load_source}"
+    "installEarlyD3D11Bootstrap()" bootstrap_at)
+  string(FIND "${load_source}"
+    "RegisterListener(onF4SEMessage)" listener_at)
+  if(bootstrap_at EQUAL -1 OR listener_at EQUAL -1 OR
+      listener_at LESS bootstrap_at)
+    message(FATAL_ERROR
+      "FO4VR Load contract regression: F4SE listener registration must follow successful D3D bootstrap ownership so a bootstrap fault cannot leave a dangling callback.")
+  endif()
 
   if(query_source MATCHES
       "RuntimeVersion\\(\\)[ \t\r\n]*[=!<>]+[ \t\r\n]*F4SE::RUNTIME_VR")

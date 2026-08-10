@@ -20,6 +20,8 @@ set(load_contract [=[
 }
 bool F4SEPlugin_Load() {
   installEarlyD3D11Bootstrap();
+  RegisterListener(onF4SEMessage);
+  listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
 }
 ]=])
@@ -58,6 +60,8 @@ bool F4SEPlugin_Load() {
   a_f4se->IsEditor();
   REL::Module::IsVR();
   installEarlyD3D11Bootstrap();
+  RegisterListener(onF4SEMessage);
+  listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
 }
 ]=])
@@ -71,4 +75,33 @@ execute_process(
 if(boundary_result EQUAL 0)
   message(FATAL_ERROR
     "Loader validator accepted Query tokens hidden in the Load boundary")
+endif()
+
+set(listener_order_fixture "${VALIDATOR_WORK_DIR}/listener_order.cpp")
+file(WRITE "${listener_order_fixture}" [=[
+bool F4SEPlugin_Query(const Query* a_f4se) {
+  a_f4se->IsEditor();
+  REL::Module::IsVR();
+  const auto requiredRuntime = F4SE::RUNTIME_1_10_138;
+  a_f4se->RuntimeVersion() < requiredRuntime;
+  const auto executableVersion = REL::Module::get().version();
+  executableVersion != F4SE::RUNTIME_VR_1_2_72;
+}
+bool F4SEPlugin_Load() {
+  RegisterListener(onF4SEMessage);
+  installEarlyD3D11Bootstrap();
+  listenerRegistered || ownsD3D11CreationImport();
+  ownsD3D11CreationImport();
+}
+]=])
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DLOADER_SOURCE=${listener_order_fixture}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE listener_order_result
+  OUTPUT_VARIABLE listener_order_output
+  ERROR_VARIABLE listener_order_error)
+if(listener_order_result EQUAL 0)
+  message(FATAL_ERROR
+    "Loader validator accepted listener registration before bootstrap ownership")
 endif()
