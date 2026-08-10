@@ -32,6 +32,9 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "captureWriter.test_and_set"
       "captureSequence.fetch_add"
       "std::array<std::atomic_uint32_t, matrixFloatCount>"
+      "QueueUserWorkItem("
+      "reportFirstCapture"
+      "logDFLightShadowDiagnosticSnapshot("
       "installDFLightShadowDiagnostic()"
       "ownsDFLightShadowDiagnosticHook()"
       "dFLightShadowDiagnosticSnapshot()")
@@ -74,6 +77,19 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       original_at LESS hook_at OR capture_at LESS original_at)
     message(FATAL_ERROR
       "DFLight shadow diagnostic contract regression: observation must occur only after the native slot-3 function returns")
+  endif()
+
+  string(SUBSTRING "${diagnostic_source}" "${hook_at}" -1 hook_tail)
+  string(FIND "${hook_tail}" "void readPublishedCapture(" hook_end)
+  if(hook_end EQUAL -1)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: hook boundary could not be isolated")
+  endif()
+  string(SUBSTRING "${hook_tail}" 0 "${hook_end}" hook_source)
+  string(FIND "${hook_source}" "logging::" renderer_log_at)
+  if(NOT renderer_log_at EQUAL -1)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: blocking logging entered the renderer hook boundary")
   endif()
 endfunction()
 

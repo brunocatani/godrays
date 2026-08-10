@@ -111,6 +111,9 @@ namespace godrays::render
         std::atomic_uint64_t rejectedCaptures{};
         std::atomic_uint64_t contendedCaptures{};
         std::atomic_uint32_t lastDescriptor{};
+        std::atomic_bool firstCaptureReportQueued{};
+        std::atomic_bool firstCaptureReportCompleted{};
+        std::atomic_uint64_t firstCaptureReportQueueFailures{};
         std::atomic_flag captureWriter = ATOMIC_FLAG_INIT;
         std::atomic_uint64_t captureSequence{};
         std::atomic_uint32_t capturedDescriptor{};
@@ -129,6 +132,38 @@ namespace godrays::render
             capturedMatrixBits{};
         std::atomic_uint32_t capturedMatrixFiniteMask{};
         std::atomic_uint32_t capturedMatrixNonZeroMask{};
+
+        DWORD WINAPI reportFirstCapture(void*) noexcept
+        {
+            // This one-shot Windows worker is deliberately outside every
+            // renderer callback. It reads only atomically published values;
+            // no transient engine pointer is dereferenced. Hook ownership
+            // keeps the plugin resident for the process lifetime.
+            firstCaptureReportCompleted.store(true, std::memory_order_release);
+            logDFLightShadowDiagnosticSnapshot("FirstCaptureWorker");
+            return 0;
+        }
+
+        void queueFirstCaptureReport() noexcept
+        {
+            bool expected = false;
+            if (!firstCaptureReportQueued.compare_exchange_strong(
+                    expected,
+                    true,
+                    std::memory_order_acq_rel,
+                    std::memory_order_relaxed)) {
+                return;
+            }
+            if (!QueueUserWorkItem(
+                    reportFirstCapture,
+                    nullptr,
+                    WT_EXECUTEDEFAULT)) {
+                firstCaptureReportQueueFailures.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                firstCaptureReportQueued.store(false, std::memory_order_release);
+            }
+        }
 
         [[nodiscard]] bool isReadableRange(
             const void* address,
@@ -491,6 +526,7 @@ namespace godrays::render
             captureSequence.fetch_add(1, std::memory_order_release);
             successfulCaptures.fetch_add(1, std::memory_order_release);
             captureWriter.clear(std::memory_order_release);
+            queueFirstCaptureReport();
         }
 
         void captureDirectionalConstants(
@@ -731,6 +767,12 @@ namespace godrays::render
             rejectedCaptures.load(std::memory_order_relaxed);
         result.contendedCaptures =
             contendedCaptures.load(std::memory_order_relaxed);
+        result.firstCaptureReportQueued =
+            firstCaptureReportQueued.load(std::memory_order_acquire);
+        result.firstCaptureReportCompleted =
+            firstCaptureReportCompleted.load(std::memory_order_acquire);
+        result.firstCaptureReportQueueFailures =
+            firstCaptureReportQueueFailures.load(std::memory_order_relaxed);
         readPublishedCapture(result);
         result.successfulCaptures =
             successfulCaptures.load(std::memory_order_acquire);
@@ -739,5 +781,78 @@ namespace godrays::render
                 lastDescriptor.load(std::memory_order_relaxed);
         }
         return result;
+    }
+
+    void logDFLightShadowDiagnosticSnapshot(const char* trigger) noexcept
+    {
+        const auto snapshot = dFLightShadowDiagnosticSnapshot();
+        logging::info(
+            "DFLight shadow snapshot [{}]: installed={}, owned={}, identity={}, protectionRestored={}, stable={}, invocations={}, directional={}, captures={}, rejected={}, contended={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, descriptor=0x{:08X}, metadata=0x{:X}, constantGroup=0x{:X}, staging=0x{:X}, locations=[splitBlend={},splitDistances={},matrices={},projection={}], valid=[{},{},{}], splitBlend=[{},{},{},{}], splitDistances=[{},{},{},{}], projection=[{},{},{},{}].",
+            trigger ? trigger : "unknown",
+            snapshot.installed,
+            snapshot.vtableOwned,
+            snapshot.identityVerified,
+            snapshot.protectionRestored,
+            snapshot.captureStable,
+            snapshot.invocations,
+            snapshot.directionalInvocations,
+            snapshot.successfulCaptures,
+            snapshot.rejectedCaptures,
+            snapshot.contendedCaptures,
+            snapshot.firstCaptureReportQueued,
+            snapshot.firstCaptureReportCompleted,
+            snapshot.firstCaptureReportQueueFailures,
+            snapshot.lastDescriptor,
+            snapshot.metadata,
+            snapshot.constantGroup,
+            snapshot.staging,
+            static_cast<std::uint32_t>(snapshot.splitBlendLocation),
+            static_cast<std::uint32_t>(snapshot.splitDistanceLocation),
+            static_cast<std::uint32_t>(snapshot.matrixLocation),
+            static_cast<std::uint32_t>(snapshot.projectionLocation),
+            snapshot.splitBlendValid,
+            snapshot.splitDistancesValid,
+            snapshot.projectionValid,
+            snapshot.splitBlend[0],
+            snapshot.splitBlend[1],
+            snapshot.splitBlend[2],
+            snapshot.splitBlend[3],
+            snapshot.splitDistances[0],
+            snapshot.splitDistances[1],
+            snapshot.splitDistances[2],
+            snapshot.splitDistances[3],
+            snapshot.projection[0],
+            snapshot.projection[1],
+            snapshot.projection[2],
+            snapshot.projection[3]);
+        if (!snapshot.captureStable || snapshot.successfulCaptures == 0) {
+            return;
+        }
+        for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
+            for (std::size_t cascade = 0;
+                 cascade < dFLightCascadeCount;
+                 ++cascade) {
+                const auto& rows = snapshot.matrices[eye][cascade];
+                const auto validity = eye * dFLightCascadeCount + cascade;
+                logging::info(
+                    "DFLight shadow matrix eye {} cascade {}: finite={}, nonZero={}, rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
+                    eye,
+                    cascade,
+                    snapshot.matrixFinite[validity],
+                    snapshot.matrixNonZero[validity],
+                    rows[0][0],
+                    rows[0][1],
+                    rows[0][2],
+                    rows[0][3],
+                    rows[1][0],
+                    rows[1][1],
+                    rows[1][2],
+                    rows[1][3],
+                    rows[2][0],
+                    rows[2][1],
+                    rows[2][2],
+                    rows[2][3]);
+            }
+        }
     }
 }

@@ -349,73 +349,7 @@ namespace
                 secondary.dispatchExecutable,
                 secondary.dispatchOwnedByExecutable);
         }
-        godrays::logging::info(
-            "DFLight shadow snapshot [{}]: installed={}, owned={}, identity={}, protectionRestored={}, stable={}, invocations={}, directional={}, captures={}, rejected={}, contended={}, descriptor=0x{:08X}, metadata=0x{:X}, constantGroup=0x{:X}, staging=0x{:X}, locations=[splitBlend={},splitDistances={},matrices={},projection={}], valid=[{},{},{}], splitBlend=[{},{},{},{}], splitDistances=[{},{},{},{}], projection=[{},{},{},{}].",
-            trigger ? trigger : "unknown",
-            dFLight.installed,
-            dFLight.vtableOwned,
-            dFLight.identityVerified,
-            dFLight.protectionRestored,
-            dFLight.captureStable,
-            dFLight.invocations,
-            dFLight.directionalInvocations,
-            dFLight.successfulCaptures,
-            dFLight.rejectedCaptures,
-            dFLight.contendedCaptures,
-            dFLight.lastDescriptor,
-            dFLight.metadata,
-            dFLight.constantGroup,
-            dFLight.staging,
-            static_cast<std::uint32_t>(dFLight.splitBlendLocation),
-            static_cast<std::uint32_t>(dFLight.splitDistanceLocation),
-            static_cast<std::uint32_t>(dFLight.matrixLocation),
-            static_cast<std::uint32_t>(dFLight.projectionLocation),
-            dFLight.splitBlendValid,
-            dFLight.splitDistancesValid,
-            dFLight.projectionValid,
-            dFLight.splitBlend[0],
-            dFLight.splitBlend[1],
-            dFLight.splitBlend[2],
-            dFLight.splitBlend[3],
-            dFLight.splitDistances[0],
-            dFLight.splitDistances[1],
-            dFLight.splitDistances[2],
-            dFLight.splitDistances[3],
-            dFLight.projection[0],
-            dFLight.projection[1],
-            dFLight.projection[2],
-            dFLight.projection[3]);
-        if (dFLight.captureStable && dFLight.successfulCaptures != 0) {
-            for (std::size_t eye = 0;
-                 eye < godrays::render::dFLightEyeCount;
-                 ++eye) {
-                for (std::size_t cascade = 0;
-                     cascade < godrays::render::dFLightCascadeCount;
-                     ++cascade) {
-                    const auto& rows = dFLight.matrices[eye][cascade];
-                    const auto validity =
-                        eye * godrays::render::dFLightCascadeCount + cascade;
-                    godrays::logging::info(
-                        "DFLight shadow matrix eye {} cascade {}: finite={}, nonZero={}, rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
-                        eye,
-                        cascade,
-                        dFLight.matrixFinite[validity],
-                        dFLight.matrixNonZero[validity],
-                        rows[0][0],
-                        rows[0][1],
-                        rows[0][2],
-                        rows[0][3],
-                        rows[1][0],
-                        rows[1][1],
-                        rows[1][2],
-                        rows[1][3],
-                        rows[2][0],
-                        rows[2][1],
-                        rows[2][2],
-                        rows[2][3]);
-                }
-            }
-        }
+        godrays::render::logDFLightShadowDiagnosticSnapshot(trigger);
 
         if (bootstrap.importInstalled && !bootstrap.importOwned) {
             godrays::logging::critical(

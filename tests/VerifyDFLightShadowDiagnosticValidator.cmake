@@ -59,3 +59,13 @@ expect_dflight_rejection(
   "missing_dflight_native_call"
   "${missing_original_source}"
   "originalTechniqueSetup")
+
+string(REPLACE
+  "QueueUserWorkItem("
+  "removedWorkerQueue("
+  missing_worker_queue_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_worker_queue"
+  "${missing_worker_queue_source}"
+  "QueueUserWorkItem")

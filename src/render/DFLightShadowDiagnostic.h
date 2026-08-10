@@ -30,6 +30,9 @@ namespace godrays::render
         std::uint64_t successfulCaptures{};
         std::uint64_t rejectedCaptures{};
         std::uint64_t contendedCaptures{};
+        bool firstCaptureReportQueued{};
+        bool firstCaptureReportCompleted{};
+        std::uint64_t firstCaptureReportQueueFailures{};
         std::uint32_t lastDescriptor{};
         std::uint8_t splitBlendLocation{ 0xFF };
         std::uint8_t splitDistanceLocation{ 0xFF };
@@ -55,4 +58,5 @@ namespace godrays::render
     [[nodiscard]] bool ownsDFLightShadowDiagnosticHook() noexcept;
     [[nodiscard]] DFLightShadowDiagnosticSnapshot
         dFLightShadowDiagnosticSnapshot() noexcept;
+    void logDFLightShadowDiagnosticSnapshot(const char* trigger) noexcept;
 }
