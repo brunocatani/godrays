@@ -20,9 +20,12 @@ set(load_contract [=[
 }
 bool F4SEPlugin_Load() {
   installEarlyD3D11Bootstrap();
+  F4SE::AllocTrampoline(256);
+  installStereoSubmissionHooks();
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
+  ownsStereoSubmissionHooks();
 }
 ]=])
 
@@ -60,9 +63,12 @@ bool F4SEPlugin_Load() {
   a_f4se->IsEditor();
   REL::Module::IsVR();
   installEarlyD3D11Bootstrap();
+  F4SE::AllocTrampoline(256);
+  installStereoSubmissionHooks();
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
+  ownsStereoSubmissionHooks();
 }
 ]=])
 execute_process(
@@ -90,8 +96,11 @@ bool F4SEPlugin_Query(const Query* a_f4se) {
 bool F4SEPlugin_Load() {
   RegisterListener(onF4SEMessage);
   installEarlyD3D11Bootstrap();
+  F4SE::AllocTrampoline(256);
+  installStereoSubmissionHooks();
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
+  ownsStereoSubmissionHooks();
 }
 ]=])
 execute_process(

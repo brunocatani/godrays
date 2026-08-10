@@ -2,6 +2,8 @@
 
 #include "Version.h"
 #include "render/D3D11Bootstrap.h"
+#include "render/StereoDiagnosticCompositor.h"
+#include "render/StereoSubmission.h"
 #include "support/Logger.h"
 
 extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData F4SEPlugin_Version = []() noexcept {
@@ -33,32 +35,60 @@ namespace
         godrays::logging::critical("{}", message);
     }
 
-    void logD3D11Snapshot(const char* trigger) noexcept
+    void logRendererSnapshot(const char* trigger) noexcept
     {
-        const auto snapshot = godrays::render::d3d11BootstrapSnapshot();
+        const auto bootstrap = godrays::render::d3d11BootstrapSnapshot();
+        const auto submission =
+            godrays::render::stereoSubmissionSnapshot();
+        const auto diagnostic =
+            godrays::render::stereoDiagnosticSnapshot();
         godrays::logging::info(
             "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
             trigger ? trigger : "unknown",
-            snapshot.importInstalled,
-            snapshot.importOwned,
-            snapshot.importProtectionRestored,
-            snapshot.deviceCreationCalls,
-            snapshot.successfulCaptures,
-            snapshot.additionalDevicesIgnored,
-            snapshot.failedDeviceCreations,
-            static_cast<std::uint32_t>(snapshot.lastResult),
-            snapshot.importCell,
-            snapshot.expectedExport,
-            snapshot.device,
-            snapshot.immediateContext,
-            snapshot.swapChain,
-            snapshot.featureLevel,
-            snapshot.renderWidth,
-            snapshot.renderHeight);
+            bootstrap.importInstalled,
+            bootstrap.importOwned,
+            bootstrap.importProtectionRestored,
+            bootstrap.deviceCreationCalls,
+            bootstrap.successfulCaptures,
+            bootstrap.additionalDevicesIgnored,
+            bootstrap.failedDeviceCreations,
+            static_cast<std::uint32_t>(bootstrap.lastResult),
+            bootstrap.importCell,
+            bootstrap.expectedExport,
+            bootstrap.device,
+            bootstrap.immediateContext,
+            bootstrap.swapChain,
+            bootstrap.featureLevel,
+            bootstrap.renderWidth,
+            bootstrap.renderHeight);
+        godrays::logging::info(
+            "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}; diagnostic initialized={}, initFailed={}, attempts={}, draws={}, failures={}, target={}x{}, format={}, result=0x{:08X}.",
+            trigger ? trigger : "unknown",
+            submission.installed,
+            submission.fullCallOwned,
+            submission.specialCallOwned,
+            submission.wrapperInvocations,
+            submission.fullCallsite,
+            submission.specialCallsite,
+            submission.submitTarget,
+            diagnostic.initialized,
+            diagnostic.initializationFailed,
+            diagnostic.renderAttempts,
+            diagnostic.successfulDraws,
+            diagnostic.failedDraws,
+            diagnostic.targetWidth,
+            diagnostic.targetHeight,
+            diagnostic.targetFormat,
+            static_cast<std::uint32_t>(diagnostic.lastResult));
 
-        if (snapshot.importInstalled && !snapshot.importOwned) {
+        if (bootstrap.importInstalled && !bootstrap.importOwned) {
             godrays::logging::critical(
                 "D3D11 creation-import ownership was lost after installation; no renderer mutation is permitted.");
+        }
+        if (submission.installed &&
+            (!submission.fullCallOwned || !submission.specialCallOwned)) {
+            godrays::logging::critical(
+                "Stereo submission ownership was lost after installation; diagnostic image mutation is no longer trustworthy.");
         }
     }
 
@@ -71,16 +101,16 @@ namespace
 
         switch (message->type) {
         case F4SE::MessagingInterface::kPostPostLoad:
-            logD3D11Snapshot("PostPostLoad");
+            logRendererSnapshot("PostPostLoad");
             break;
         case F4SE::MessagingInterface::kGameDataReady:
-            logD3D11Snapshot("GameDataReady");
+            logRendererSnapshot("GameDataReady");
             break;
         case F4SE::MessagingInterface::kPostLoadGame:
-            logD3D11Snapshot("PostLoadGame");
+            logRendererSnapshot("PostLoadGame");
             break;
         case F4SE::MessagingInterface::kNewGame:
-            logD3D11Snapshot("NewGame");
+            logRendererSnapshot("NewGame");
             break;
         default:
             break;
@@ -165,17 +195,26 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
 
+        F4SE::AllocTrampoline(256);
+        if (!godrays::render::installStereoSubmissionHooks()) {
+            godrays::logging::critical(
+                "Verified stereo submission ownership could not be acquired; retaining only process-lifetime hook residency required for safety.");
+            return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsStereoSubmissionHooks();
+        }
+
         const auto* messaging = F4SE::GetMessagingInterface();
         listenerRegistered = messaging &&
             messaging->RegisterListener(onF4SEMessage);
         if (!listenerRegistered) {
             godrays::logging::critical(
-                "F4SE messaging registration failed after D3D ownership transfer; retaining residency only while the pass-through hook remains installed.");
-            return godrays::render::ownsD3D11CreationImport();
+                "F4SE messaging registration failed after renderer-hook ownership transfer; retaining residency while any process-lifetime hook remains installed.");
+            return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsStereoSubmissionHooks();
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in renderer-qualification mode; D3D device capture is active and all image output remains vanilla.");
+            "FO4VR Godrays loaded in stereo-diagnostic mode; each submitted eye atlas will receive a distinct guarded frame/cross marker.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());
@@ -184,7 +223,8 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
     }
 
     // F4SEVR does not expose listener unregistration. Never let the loader
-    // unload either a registered callback or an owned IAT hook.
+    // unload a registered callback, an owned IAT hook, or a patched callsite.
     return listenerRegistered ||
-        godrays::render::ownsD3D11CreationImport();
+        godrays::render::ownsD3D11CreationImport() ||
+        godrays::render::ownsStereoSubmissionHooks();
 }

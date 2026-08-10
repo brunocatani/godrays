@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.1.1)
+set(VERSION 0.2.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -54,15 +54,29 @@ configure_file(
 
 set(LOADER_SOURCE "${SOURCE_DIR}/PluginMain.cpp")
 set(D3D11_BOOTSTRAP_SOURCE "${SOURCE_DIR}/render/D3D11Bootstrap.cpp")
+set(D3D11_STATE_GUARD_SOURCE "${SOURCE_DIR}/render/D3D11StateGuard.cpp")
+set(STEREO_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/StereoDiagnosticCompositor.cpp")
+set(STEREO_SUBMISSION_SOURCE "${SOURCE_DIR}/render/StereoSubmission.cpp")
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 include("${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake")
+include("${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
+include("${ROOT_DIR}/cmake/VerifyStereoSubmission.cmake")
 godrays_verify_fo4vr_loader("${LOADER_SOURCE}")
 godrays_verify_d3d11_bootstrap("${D3D11_BOOTSTRAP_SOURCE}")
+godrays_verify_stereo_diagnostic(
+  "${D3D11_STATE_GUARD_SOURCE}"
+  "${STEREO_DIAGNOSTIC_SOURCE}")
+godrays_verify_stereo_submission("${STEREO_SUBMISSION_SOURCE}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${LOADER_SOURCE}"
   "${D3D11_BOOTSTRAP_SOURCE}"
+  "${D3D11_STATE_GUARD_SOURCE}"
+  "${STEREO_DIAGNOSTIC_SOURCE}"
+  "${STEREO_SUBMISSION_SOURCE}"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
-  "${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake")
+  "${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake"
+  "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
+  "${ROOT_DIR}/cmake/VerifyStereoSubmission.cmake")
 
 add_custom_target(VerifyFo4VrLoader ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -75,6 +89,19 @@ add_custom_target(VerifyD3D11Bootstrap ALL
     "-DD3D11_BOOTSTRAP_SOURCE=${D3D11_BOOTSTRAP_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake"
   COMMENT "Verifying exact D3D11 bootstrap ownership contract"
+  VERBATIM)
+add_custom_target(VerifyStereoSubmission ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSTEREO_SUBMISSION_SOURCE=${STEREO_SUBMISSION_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyStereoSubmission.cmake"
+  COMMENT "Verifying exact FO4VR stereo submission contract"
+  VERBATIM)
+add_custom_target(VerifyStereoDiagnostic ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DD3D11_STATE_GUARD_SOURCE=${D3D11_STATE_GUARD_SOURCE}"
+    "-DSTEREO_DIAGNOSTIC_SOURCE=${STEREO_DIAGNOSTIC_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
+  COMMENT "Verifying stereo diagnostic state-restoration contract"
   VERBATIM)
 
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
@@ -100,11 +127,20 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/exports.def"
   "${D3D11_BOOTSTRAP_SOURCE}"
   "${SOURCE_DIR}/render/D3D11Bootstrap.h"
+  "${SOURCE_DIR}/render/D3D11StateGuard.cpp"
+  "${SOURCE_DIR}/render/D3D11StateGuard.h"
+  "${SOURCE_DIR}/render/StereoDiagnosticCompositor.cpp"
+  "${SOURCE_DIR}/render/StereoDiagnosticCompositor.h"
+  "${SOURCE_DIR}/render/StereoDiagnosticShaders.h"
+  "${STEREO_SUBMISSION_SOURCE}"
+  "${SOURCE_DIR}/render/StereoSubmission.h"
   "${SOURCE_DIR}/support/Logger.h"
   "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
 add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader
-  VerifyD3D11Bootstrap)
+  VerifyD3D11Bootstrap
+  VerifyStereoDiagnostic
+  VerifyStereoSubmission)
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
@@ -118,6 +154,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}/include")
 target_link_libraries(${PROJECT_NAME} PRIVATE
   CommonLibF4::CommonLibF4
+  d3dcompiler.lib
   spdlog::spdlog)
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${SOURCE_DIR}/PCH.h")
 
@@ -164,6 +201,16 @@ endif()
 option(BUILD_GODRAYS_TESTS "Enable FO4VR Godrays source-contract tests." ON)
 if(BUILD_GODRAYS_TESTS)
   enable_testing()
+  add_executable(FO4VRGodraysStereoDiagnosticShaderCompileTests
+    "${ROOT_DIR}/tests/StereoDiagnosticShaderCompileTests.cpp"
+    "${SOURCE_DIR}/render/StereoDiagnosticShaders.h")
+  target_compile_features(
+    FO4VRGodraysStereoDiagnosticShaderCompileTests PRIVATE cxx_std_23)
+  target_include_directories(
+    FO4VRGodraysStereoDiagnosticShaderCompileTests PRIVATE "${SOURCE_DIR}")
+  target_link_libraries(
+    FO4VRGodraysStereoDiagnosticShaderCompileTests PRIVATE d3dcompiler.lib)
+
   add_test(NAME FO4VRGodrays.LoaderSourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DLOADER_SOURCE=${LOADER_SOURCE}"
@@ -172,6 +219,15 @@ if(BUILD_GODRAYS_TESTS)
     COMMAND "${CMAKE_COMMAND}"
       "-DD3D11_BOOTSTRAP_SOURCE=${D3D11_BOOTSTRAP_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake")
+  add_test(NAME FO4VRGodrays.StereoSubmissionSourceContract
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSTEREO_SUBMISSION_SOURCE=${STEREO_SUBMISSION_SOURCE}"
+      -P "${ROOT_DIR}/cmake/VerifyStereoSubmission.cmake")
+  add_test(NAME FO4VRGodrays.StereoDiagnosticSourceContract
+    COMMAND "${CMAKE_COMMAND}"
+      "-DD3D11_STATE_GUARD_SOURCE=${D3D11_STATE_GUARD_SOURCE}"
+      "-DSTEREO_DIAGNOSTIC_SOURCE=${STEREO_DIAGNOSTIC_SOURCE}"
+      -P "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
   add_test(NAME FO4VRGodrays.LoaderValidatorRegression
     COMMAND "${CMAKE_COMMAND}"
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
@@ -182,4 +238,19 @@ if(BUILD_GODRAYS_TESTS)
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifyD3D11BootstrapValidator.cmake")
+  add_test(NAME FO4VRGodrays.StereoSubmissionValidatorRegression
+    COMMAND "${CMAKE_COMMAND}"
+      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyStereoSubmission.cmake"
+      "-DSOURCE_UNDER_TEST=${STEREO_SUBMISSION_SOURCE}"
+      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
+      -P "${ROOT_DIR}/tests/VerifyStereoSubmissionValidator.cmake")
+  add_test(NAME FO4VRGodrays.StereoDiagnosticValidatorRegression
+    COMMAND "${CMAKE_COMMAND}"
+      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
+      "-DGUARD_SOURCE=${D3D11_STATE_GUARD_SOURCE}"
+      "-DDIAGNOSTIC_SOURCE=${STEREO_DIAGNOSTIC_SOURCE}"
+      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
+      -P "${ROOT_DIR}/tests/VerifyStereoDiagnosticValidator.cmake")
+  add_test(NAME FO4VRGodrays.StereoDiagnosticShadersCompile
+    COMMAND FO4VRGodraysStereoDiagnosticShaderCompileTests)
 endif()
