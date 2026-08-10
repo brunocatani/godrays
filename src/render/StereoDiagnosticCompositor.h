@@ -13,6 +13,8 @@ namespace godrays::render
         std::uint64_t renderAttempts{};
         std::uint64_t successfulDraws{};
         std::uint64_t failedDraws{};
+        std::uint64_t shadowSampleDraws{};
+        bool shadowResourceReady{};
         std::uint32_t targetWidth{};
         std::uint32_t targetHeight{};
         std::uint32_t targetFormat{};

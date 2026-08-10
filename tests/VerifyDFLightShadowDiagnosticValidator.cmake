@@ -131,6 +131,16 @@ expect_dflight_rejection(
   "capturedBindingFailureStage.store")
 
 string(REPLACE
+  "retainQualifiedShadowResource(shaderResourceView)"
+  "removedQualifiedShadowResource(shaderResourceView)"
+  missing_qualified_shadow_retention_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_qualified_shadow_retention"
+  "${missing_qualified_shadow_retention_source}"
+  "retainQualifiedShadowResource")
+
+string(REPLACE
   "matrixMetadataOffset = 0x61"
   "matrixMetadataOffset = 0x62"
   wrong_matrix_metadata_source

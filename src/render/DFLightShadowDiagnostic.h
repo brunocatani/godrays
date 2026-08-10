@@ -4,6 +4,10 @@
 #include <cstddef>
 #include <cstdint>
 
+#include <wrl/client.h>
+
+struct ID3D11ShaderResourceView;
+
 namespace godrays::render
 {
     inline constexpr std::size_t dFLightEyeCount = 2;
@@ -95,5 +99,7 @@ namespace godrays::render
     [[nodiscard]] bool ownsDFLightShadowDiagnosticHook() noexcept;
     [[nodiscard]] DFLightShadowDiagnosticSnapshot
         dFLightShadowDiagnosticSnapshot() noexcept;
+    [[nodiscard]] bool acquireQualifiedDFLightShadowResource(
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& output) noexcept;
     void logDFLightShadowDiagnosticSnapshot(const char* trigger) noexcept;
 }

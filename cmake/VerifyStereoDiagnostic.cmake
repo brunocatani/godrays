@@ -1,13 +1,17 @@
-function(godrays_verify_stereo_diagnostic guard_path diagnostic_path)
+function(godrays_verify_stereo_diagnostic guard_path diagnostic_path shader_path)
   if(NOT EXISTS "${guard_path}")
     message(FATAL_ERROR "D3D11 state guard source is missing: ${guard_path}")
   endif()
   if(NOT EXISTS "${diagnostic_path}")
     message(FATAL_ERROR "Stereo diagnostic source is missing: ${diagnostic_path}")
   endif()
+  if(NOT EXISTS "${shader_path}")
+    message(FATAL_ERROR "Stereo diagnostic shader source is missing: ${shader_path}")
+  endif()
 
   file(READ "${guard_path}" guard_source)
   file(READ "${diagnostic_path}" diagnostic_source)
+  file(READ "${shader_path}" shader_source)
 
   foreach(required_pair IN ITEMS
       "OMGetRenderTargets|OMSetRenderTargets"
@@ -45,6 +49,11 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path)
       "D3D11StateGuard guard(state.context.Get())"
       "acquireDepthForSubmittedTarget("
       "captureStereoCameraSnapshot()"
+      "acquireQualifiedDFLightShadowResource(candidate)"
+      "ensureQualifiedShadowResource(state)"
+      "description.Format != DXGI_FORMAT_R16_UNORM"
+      "D3D11_SRV_DIMENSION_TEXTURE2DARRAY"
+      "description.Texture2DArray.ArraySize != 4"
       "uploadDiagnosticConstants("
       "D3D11_BIND_RENDER_TARGET"
       "CreateRenderTargetView"
@@ -55,7 +64,10 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path)
       "PSSetShaderResources("
       "PSSetSamplers("
       "PSSetConstantBuffers("
-      "ID3D11ShaderResourceView* nullResource{}"
+      "std::array<ID3D11ShaderResourceView*, 2> pixelResources"
+      "std::array<ID3D11ShaderResourceView*, 2>"
+      "nullResources{}"
+      "shadowSampleDraws.fetch_add("
       "SetPredication(nullptr, FALSE)"
       "Draw(3, 0)"
       "successfulDraws.fetch_add")
@@ -64,6 +76,20 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Stereo diagnostic contract regression: '${required_text}' is absent from the guarded compositor sources")
+    endif()
+  endforeach()
+
+  foreach(required_shader_text IN ITEMS
+      "Texture2DArray<float> directionalShadow : register(t1)"
+      "parameters.w > 0.5f"
+      "directionalShadow.SampleLevel("
+      "float3(shadowUv, (float)slice)"
+      "insetUv.x < 0.5f ? rawDepth : expandedDepth"
+      "slice == 0")
+    string(FIND "${shader_source}" "${required_shader_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Stereo diagnostic shadow-sampling regression: '${required_shader_text}' is absent from ${shader_path}")
     endif()
   endforeach()
 
@@ -78,8 +104,10 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path)
   endforeach()
 endfunction()
 
-if(DEFINED D3D11_STATE_GUARD_SOURCE AND DEFINED STEREO_DIAGNOSTIC_SOURCE)
+if(DEFINED D3D11_STATE_GUARD_SOURCE AND DEFINED STEREO_DIAGNOSTIC_SOURCE AND
+    DEFINED STEREO_DIAGNOSTIC_SHADER_SOURCE)
   godrays_verify_stereo_diagnostic(
     "${D3D11_STATE_GUARD_SOURCE}"
-    "${STEREO_DIAGNOSTIC_SOURCE}")
+    "${STEREO_DIAGNOSTIC_SOURCE}"
+    "${STEREO_DIAGNOSTIC_SHADER_SOURCE}")
 endif()

@@ -77,7 +77,7 @@ namespace
             bootstrap.renderWidth,
             bootstrap.renderHeight);
         godrays::logging::info(
-            "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}; diagnostic initialized={}, initFailed={}, attempts={}, draws={}, failures={}, target={}x{}, format={}, result=0x{:08X}.",
+            "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}; diagnostic initialized={}, initFailed={}, attempts={}, draws={}, failures={}, shadow=[ready={},draws={}], target={}x{}, format={}, result=0x{:08X}.",
             trigger ? trigger : "unknown",
             submission.installed,
             submission.fullCallOwned,
@@ -91,6 +91,8 @@ namespace
             diagnostic.renderAttempts,
             diagnostic.successfulDraws,
             diagnostic.failedDraws,
+            diagnostic.shadowResourceReady,
+            diagnostic.shadowSampleDraws,
             diagnostic.targetWidth,
             diagnostic.targetHeight,
             diagnostic.targetFormat,

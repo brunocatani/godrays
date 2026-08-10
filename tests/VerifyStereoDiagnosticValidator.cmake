@@ -7,6 +7,9 @@ endif()
 if(NOT DEFINED DIAGNOSTIC_SOURCE OR NOT EXISTS "${DIAGNOSTIC_SOURCE}")
   message(FATAL_ERROR "DIAGNOSTIC_SOURCE must name StereoDiagnosticCompositor.cpp")
 endif()
+if(NOT DEFINED SHADER_SOURCE OR NOT EXISTS "${SHADER_SOURCE}")
+  message(FATAL_ERROR "SHADER_SOURCE must name StereoDiagnosticShaders.h")
+endif()
 if(NOT DEFINED VALIDATOR_WORK_DIR)
   message(FATAL_ERROR "VALIDATOR_WORK_DIR is required")
 endif()
@@ -29,6 +32,7 @@ execute_process(
   COMMAND "${CMAKE_COMMAND}"
     "-DD3D11_STATE_GUARD_SOURCE=${GUARD_SOURCE}"
     "-DSTEREO_DIAGNOSTIC_SOURCE=${unsafe_fixture}"
+    "-DSTEREO_DIAGNOSTIC_SHADER_SOURCE=${SHADER_SOURCE}"
     -P "${VALIDATOR}"
   RESULT_VARIABLE validator_result
   OUTPUT_VARIABLE validator_output
@@ -39,4 +43,32 @@ string(FIND "${validator_error}"
 if(validator_result EQUAL 0 OR expected_rejection_at EQUAL -1)
   message(FATAL_ERROR
     "Stereo diagnostic validator did not specifically reject removal of scoped D3D11 state restoration")
+endif()
+
+string(REPLACE
+  "acquireQualifiedDFLightShadowResource(candidate)"
+  "removedQualifiedDFLightShadowResource(candidate)"
+  missing_shadow_acquire_source
+  "${valid_source}")
+if(missing_shadow_acquire_source STREQUAL valid_source)
+  message(FATAL_ERROR "Could not construct the missing qualified shadow SRV fixture")
+endif()
+set(missing_shadow_fixture
+  "${VALIDATOR_WORK_DIR}/missing_qualified_shadow_resource.cpp")
+file(WRITE "${missing_shadow_fixture}" "${missing_shadow_acquire_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DD3D11_STATE_GUARD_SOURCE=${GUARD_SOURCE}"
+    "-DSTEREO_DIAGNOSTIC_SOURCE=${missing_shadow_fixture}"
+    "-DSTEREO_DIAGNOSTIC_SHADER_SOURCE=${SHADER_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE shadow_validator_result
+  OUTPUT_VARIABLE shadow_validator_output
+  ERROR_VARIABLE shadow_validator_error)
+string(FIND "${shadow_validator_error}"
+  "acquireQualifiedDFLightShadowResource"
+  expected_shadow_rejection_at)
+if(shadow_validator_result EQUAL 0 OR expected_shadow_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Stereo diagnostic validator did not specifically reject removal of qualified shadow SRV acquisition")
 endif()

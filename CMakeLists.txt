@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.15.0)
+set(VERSION 0.16.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -61,6 +61,7 @@ set(SHADOW_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/ShadowResourceDiagno
 set(DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/DFLightShadowDiagnostic.cpp")
 set(STEREO_CAMERA_SOURCE "${SOURCE_DIR}/render/StereoCamera.cpp")
 set(STEREO_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/StereoDiagnosticCompositor.cpp")
+set(STEREO_DIAGNOSTIC_SHADER_SOURCE "${SOURCE_DIR}/render/StereoDiagnosticShaders.h")
 set(STEREO_SUBMISSION_SOURCE "${SOURCE_DIR}/render/StereoSubmission.cpp")
 set(EXECUTABLE_CALL_PATCH_SOURCE "${SOURCE_DIR}/runtime/ExecutableCallPatch.cpp")
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
@@ -90,7 +91,8 @@ godrays_verify_stereo_camera(
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
 godrays_verify_stereo_diagnostic(
   "${D3D11_STATE_GUARD_SOURCE}"
-  "${STEREO_DIAGNOSTIC_SOURCE}")
+  "${STEREO_DIAGNOSTIC_SOURCE}"
+  "${STEREO_DIAGNOSTIC_SHADER_SOURCE}")
 godrays_verify_stereo_submission(
   "${STEREO_SUBMISSION_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
@@ -104,6 +106,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
   "${STEREO_CAMERA_SOURCE}"
   "${STEREO_DIAGNOSTIC_SOURCE}"
+  "${STEREO_DIAGNOSTIC_SHADER_SOURCE}"
   "${STEREO_SUBMISSION_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
@@ -139,6 +142,7 @@ add_custom_target(VerifyStereoDiagnostic ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DD3D11_STATE_GUARD_SOURCE=${D3D11_STATE_GUARD_SOURCE}"
     "-DSTEREO_DIAGNOSTIC_SOURCE=${STEREO_DIAGNOSTIC_SOURCE}"
+    "-DSTEREO_DIAGNOSTIC_SHADER_SOURCE=${STEREO_DIAGNOSTIC_SHADER_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
   COMMENT "Verifying stereo diagnostic state-restoration contract"
   VERBATIM)
@@ -357,6 +361,7 @@ if(BUILD_GODRAYS_TESTS)
     COMMAND "${CMAKE_COMMAND}"
       "-DD3D11_STATE_GUARD_SOURCE=${D3D11_STATE_GUARD_SOURCE}"
       "-DSTEREO_DIAGNOSTIC_SOURCE=${STEREO_DIAGNOSTIC_SOURCE}"
+      "-DSTEREO_DIAGNOSTIC_SHADER_SOURCE=${STEREO_DIAGNOSTIC_SHADER_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
   add_test(NAME FO4VRGodrays.LoaderValidatorRegression
     COMMAND "${CMAKE_COMMAND}"
@@ -414,6 +419,7 @@ if(BUILD_GODRAYS_TESTS)
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
       "-DGUARD_SOURCE=${D3D11_STATE_GUARD_SOURCE}"
       "-DDIAGNOSTIC_SOURCE=${STEREO_DIAGNOSTIC_SOURCE}"
+      "-DSHADER_SOURCE=${STEREO_DIAGNOSTIC_SHADER_SOURCE}"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifyStereoDiagnosticValidator.cmake")
   add_test(NAME FO4VRGodrays.StereoDiagnosticShadersCompile

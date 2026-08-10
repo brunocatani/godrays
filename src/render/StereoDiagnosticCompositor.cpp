@@ -4,6 +4,7 @@
 
 #include "render/D3D11Bootstrap.h"
 #include "render/D3D11StateGuard.h"
+#include "render/DFLightShadowDiagnostic.h"
 #include "render/DepthResourceDiagnostic.h"
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticShaders.h"
@@ -13,6 +14,7 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <cstring>
 
 namespace godrays::render
@@ -41,10 +43,12 @@ namespace godrays::render
             Microsoft::WRL::ComPtr<ID3D11RasterizerState> rasterState;
             Microsoft::WRL::ComPtr<ID3D11SamplerState> depthSampler;
             Microsoft::WRL::ComPtr<ID3D11Buffer> diagnosticConstants;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadowResource;
             Microsoft::WRL::ComPtr<ID3D11Texture2D> targetTexture;
             Microsoft::WRL::ComPtr<ID3D11RenderTargetView> targetView;
             bool initialized{};
             bool initializationFailed{};
+            bool shadowResourceRejected{};
             std::uint32_t targetWidth{};
             std::uint32_t targetHeight{};
             DXGI_FORMAT targetFormat = DXGI_FORMAT_UNKNOWN;
@@ -60,6 +64,7 @@ namespace godrays::render
         std::atomic<std::uint64_t> renderAttempts{};
         std::atomic<std::uint64_t> successfulDraws{};
         std::atomic<std::uint64_t> failedDraws{};
+        std::atomic<std::uint64_t> shadowSampleDraws{};
 
         [[nodiscard]] DXGI_FORMAT renderTargetFormat(
             DXGI_FORMAT format) noexcept
@@ -252,7 +257,8 @@ namespace godrays::render
         [[nodiscard]] bool uploadDiagnosticConstants(
             Runtime& state,
             const StereoCameraSnapshot& camera,
-            const SceneDepthFrame& depth) noexcept
+            const SceneDepthFrame& depth,
+            bool shadowResourceReady) noexcept
         {
             D3D11_MAPPED_SUBRESOURCE mapped{};
             const auto result = state.context->Map(
@@ -282,8 +288,49 @@ namespace godrays::render
             constants->parameters[0] = static_cast<float>(depth.comparison);
             constants->parameters[1] = static_cast<float>(depth.width);
             constants->parameters[2] = static_cast<float>(depth.height);
-            constants->parameters[3] = 1.0f;
+            constants->parameters[3] = shadowResourceReady ? 1.0f : 0.0f;
             state.context->Unmap(state.diagnosticConstants.Get(), 0);
+            return true;
+        }
+
+        [[nodiscard]] bool ensureQualifiedShadowResource(
+            Runtime& state) noexcept
+        {
+            if (state.shadowResource) {
+                return true;
+            }
+            if (state.shadowResourceRejected) {
+                return false;
+            }
+
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> candidate;
+            if (!acquireQualifiedDFLightShadowResource(candidate)) {
+                return false;
+            }
+            Microsoft::WRL::ComPtr<ID3D11Device> resourceDevice;
+            candidate->GetDevice(resourceDevice.GetAddressOf());
+            D3D11_SHADER_RESOURCE_VIEW_DESC description{};
+            candidate->GetDesc(&description);
+            if (resourceDevice.Get() != state.device.Get() ||
+                description.Format != DXGI_FORMAT_R16_UNORM ||
+                description.ViewDimension !=
+                    D3D11_SRV_DIMENSION_TEXTURE2DARRAY ||
+                description.Texture2DArray.MostDetailedMip != 0 ||
+                description.Texture2DArray.MipLevels != 1 ||
+                description.Texture2DArray.FirstArraySlice != 0 ||
+                description.Texture2DArray.ArraySize != 4) {
+                state.shadowResourceRejected = true;
+                state.lastResult = E_INVALIDARG;
+                logging::critical(
+                    "Stereo diagnostic rejected the qualified DFLight shadow SRV at its consumer boundary.");
+                return false;
+            }
+
+            state.shadowResource = std::move(candidate);
+            logging::info(
+                "Stereo diagnostic retained the qualified DFLight shadow array SRV 0x{:X} for bounded slice sampling.",
+                reinterpret_cast<std::uintptr_t>(
+                    state.shadowResource.Get()));
             return true;
         }
 
@@ -404,7 +451,13 @@ namespace godrays::render
                     "validated current stereo camera is unavailable");
                 return;
             }
-            if (!uploadDiagnosticConstants(state, camera, depth)) {
+            const auto shadowResourceReady =
+                ensureQualifiedShadowResource(state);
+            if (!uploadDiagnosticConstants(
+                    state,
+                    camera,
+                    depth,
+                    shadowResourceReady)) {
                 reportDrawFailure(
                     state,
                     "stereo reconstruction constant upload failed");
@@ -425,11 +478,14 @@ namespace godrays::render
                 state.pixelShader.Get(),
                 nullptr,
                 0);
-            auto* depthResource = depth.view.Get();
+            const std::array<ID3D11ShaderResourceView*, 2> pixelResources{
+                depth.view.Get(),
+                state.shadowResource.Get()
+            };
             state.context->PSSetShaderResources(
                 0,
-                1,
-                &depthResource);
+                static_cast<UINT>(pixelResources.size()),
+                pixelResources.data());
             auto* depthSampler = state.depthSampler.Get();
             state.context->PSSetSamplers(
                 0,
@@ -463,11 +519,22 @@ namespace godrays::render
             state.context->RSSetViewports(1, &viewport);
             state.context->SetPredication(nullptr, FALSE);
             state.context->Draw(3, 0);
-            ID3D11ShaderResourceView* nullResource{};
+            constexpr std::array<ID3D11ShaderResourceView*, 2>
+                nullResources{};
             state.context->PSSetShaderResources(
                 0,
-                1,
-                &nullResource);
+                static_cast<UINT>(nullResources.size()),
+                nullResources.data());
+            if (shadowResourceReady) {
+                const auto shadowDraw = shadowSampleDraws.fetch_add(
+                                            1,
+                                            std::memory_order_relaxed) +
+                    1;
+                if (shadowDraw == 1) {
+                    logging::info(
+                        "Issued first stereo draw sampling qualified DFLight shadow slices 0/1 in the bounded per-eye inset.");
+                }
+            }
             const auto draw = successfulDraws.fetch_add(
                 1,
                 std::memory_order_relaxed) + 1;
@@ -503,6 +570,9 @@ namespace godrays::render
             .renderAttempts = renderAttempts.load(std::memory_order_relaxed),
             .successfulDraws = successfulDraws.load(std::memory_order_relaxed),
             .failedDraws = failedDraws.load(std::memory_order_relaxed),
+            .shadowSampleDraws = shadowSampleDraws.load(
+                std::memory_order_relaxed),
+            .shadowResourceReady = static_cast<bool>(state.shadowResource),
             .targetWidth = state.targetWidth,
             .targetHeight = state.targetHeight,
             .targetFormat = static_cast<std::uint32_t>(state.targetFormat),

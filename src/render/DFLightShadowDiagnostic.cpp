@@ -387,6 +387,11 @@ namespace godrays::render
         std::atomic_uint32_t capturedFirstArraySlice{};
         std::atomic_uint32_t capturedViewArraySize{};
         std::atomic_bool capturedTextureContractValid{};
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
+            qualifiedShadowResourceOwner;
+        std::atomic<ID3D11ShaderResourceView*>
+            qualifiedShadowResourcePublished{};
+        std::atomic_flag qualifiedShadowResourceWriter = ATOMIC_FLAG_INIT;
 
         void __fastcall hookTechniqueSetup(
             void* receiver,
@@ -622,6 +627,27 @@ namespace godrays::render
         [[nodiscard]] bool ownsPixelShadowPacketCall() noexcept
         {
             return pixelShadowPacketPatch.ownsCode();
+        }
+
+        void retainQualifiedShadowResource(
+            ID3D11ShaderResourceView* resource) noexcept
+        {
+            if (!resource || qualifiedShadowResourcePublished.load(
+                                 std::memory_order_acquire)) {
+                return;
+            }
+            if (qualifiedShadowResourceWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                return;
+            }
+            if (!qualifiedShadowResourcePublished.load(
+                    std::memory_order_relaxed)) {
+                qualifiedShadowResourceOwner = resource;
+                qualifiedShadowResourcePublished.store(
+                    qualifiedShadowResourceOwner.Get(),
+                    std::memory_order_release);
+            }
+            qualifiedShadowResourceWriter.clear(std::memory_order_release);
         }
 
         [[nodiscard]] PointerPatchOutcome patchPointerCell(
@@ -1068,9 +1094,11 @@ namespace godrays::render
                 viewDescription.Texture2DArray.FirstArraySlice == 0 &&
                 viewDescription.Texture2DArray.ArraySize ==
                     expectedShadowArraySize;
-            return payload.textureContractValid ?
-                BindingCaptureFailure::none :
-                BindingCaptureFailure::textureContract;
+            if (!payload.textureContractValid) {
+                return BindingCaptureFailure::textureContract;
+            }
+            retainQualifiedShadowResource(shaderResourceView);
+            return BindingCaptureFailure::none;
         }
 
         void publishBindingObservation(
@@ -1673,6 +1701,19 @@ namespace godrays::render
             }
         }
         return result;
+    }
+
+    bool acquireQualifiedDFLightShadowResource(
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& output) noexcept
+    {
+        auto* resource = qualifiedShadowResourcePublished.load(
+            std::memory_order_acquire);
+        if (!resource) {
+            output.Reset();
+            return false;
+        }
+        output = resource;
+        return true;
     }
 
     void logDFLightShadowDiagnosticSnapshot(const char* trigger) noexcept
