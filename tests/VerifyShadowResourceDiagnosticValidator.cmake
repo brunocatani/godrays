@@ -163,3 +163,97 @@ if(executor_validator_result EQUAL 0 OR
   message(FATAL_ERROR
     "Shadow-resource validator did not specifically reject the wrong executor-dispatch offset")
 endif()
+
+string(REPLACE
+  "cascadeSplitDistanceOffset = 0x240"
+  "cascadeSplitDistanceOffset = 0x244"
+  invalid_split_source
+  "${valid_source}")
+if(invalid_split_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong cascade-split offset fixture")
+endif()
+
+set(unsafe_split_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_cascade_split_offset.cpp")
+file(WRITE "${unsafe_split_fixture}" "${invalid_split_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_split_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE split_validator_result
+  OUTPUT_VARIABLE split_validator_output
+  ERROR_VARIABLE split_validator_error)
+string(FIND "${split_validator_error}"
+  "cascadeSplitDistanceOffset"
+  expected_split_rejection_at)
+if(split_validator_result EQUAL 0 OR
+    expected_split_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong cascade-split offset")
+endif()
+
+string(REPLACE
+  "cascadeCameraTransformOffset = 0x30"
+  "cascadeCameraTransformOffset = 0x38"
+  invalid_camera_transform_source
+  "${valid_source}")
+if(invalid_camera_transform_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong cascade-camera transform offset fixture")
+endif()
+
+set(unsafe_camera_transform_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_cascade_camera_transform_offset.cpp")
+file(WRITE
+  "${unsafe_camera_transform_fixture}"
+  "${invalid_camera_transform_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_camera_transform_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE camera_transform_validator_result
+  OUTPUT_VARIABLE camera_transform_validator_output
+  ERROR_VARIABLE camera_transform_validator_error)
+string(FIND "${camera_transform_validator_error}"
+  "cascadeCameraTransformOffset"
+  expected_camera_transform_rejection_at)
+if(camera_transform_validator_result EQUAL 0 OR
+    expected_camera_transform_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong cascade-camera transform offset")
+endif()
+
+string(REPLACE
+  "cascadeBoundsWriteIdentity"
+  "removedCascadeBoundsWriteIdentity"
+  invalid_bounds_identity_source
+  "${valid_source}")
+if(invalid_bounds_identity_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing cascade-bounds identity fixture")
+endif()
+
+set(unsafe_bounds_identity_fixture
+  "${VALIDATOR_WORK_DIR}/missing_cascade_bounds_identity.cpp")
+file(WRITE
+  "${unsafe_bounds_identity_fixture}"
+  "${invalid_bounds_identity_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_bounds_identity_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE bounds_identity_validator_result
+  OUTPUT_VARIABLE bounds_identity_validator_output
+  ERROR_VARIABLE bounds_identity_validator_error)
+string(FIND "${bounds_identity_validator_error}"
+  "cascadeBoundsWriteIdentity"
+  expected_bounds_identity_rejection_at)
+if(bounds_identity_validator_result EQUAL 0 OR
+    expected_bounds_identity_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the cascade-bounds identity")
+endif()

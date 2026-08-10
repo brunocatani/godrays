@@ -23,13 +23,26 @@ namespace godrays::render
 
     struct DirectionalShadowCascadeSnapshot
     {
+        bool active{};
         bool readable{};
+        bool splitFinite{};
+        bool lightSpaceBoundsFinite{};
+        bool lightSpaceBoundsOrdered{};
+        bool transformFinite{};
+        bool positionFinite{};
+        bool cropFinite{};
+        bool transformedVectorsFinite{};
         std::uintptr_t camera{};
+        float splitDistance{};
+        std::array<float, 6> lightSpaceBounds{};
+        std::array<float, 12> lightTransform{};
+        std::array<float, 3> lightPosition{};
+        std::array<float, 4> cropLimits{};
+        std::array<float, 4> transformedVector0{};
+        std::array<float, 4> transformedVector1{};
         float texelScale{};
-        std::int32_t rawFieldE8{};
-        std::int32_t rawFieldEC{};
-        std::int32_t rawFieldF0{};
-        std::int32_t rawFieldF4{};
+        std::int32_t quantizationDivisor{};
+        std::array<std::int32_t, 4> quantizedBounds{};
         DirectionalShadowExecutorSnapshot primaryExecutor{};
         DirectionalShadowExecutorSnapshot secondaryExecutor{};
     };
@@ -77,6 +90,7 @@ namespace godrays::render
         bool deferredContextCovered{};
         bool correlationRearmed{};
         bool groupReadable{};
+        bool cascadeTransformContractVerified{};
         std::uintptr_t renderTarget{};
         std::uint32_t outputMergerDetourCount{};
         std::array<std::uintptr_t, outputMergerDetourCapacity>

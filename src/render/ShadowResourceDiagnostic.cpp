@@ -34,17 +34,33 @@ namespace godrays::render
         constexpr std::uintptr_t immediateExecutionPredicateRva = 0x27E0D50;
         constexpr std::uintptr_t secondaryCommandModeRva = 0x27E0DC0;
 
+        // Raw Fallout4VR 1.2.72 producer 0x14290DBD0 writes the
+        // owner-level split/bounds arrays and each entry camera immediately
+        // before the retained directional-shadow renderer consumes them.
+        constexpr std::uintptr_t cascadeProducerRva = 0x290DBD0;
+        constexpr std::uintptr_t cascadeSplitWriteRva = 0x290E781;
+        constexpr std::uintptr_t cascadeBoundsWriteRva = 0x290EA2B;
+        constexpr std::uintptr_t cascadeCameraTransformWriteRva = 0x290EBAC;
+        constexpr std::uintptr_t cascadeQuantizationWriteRva = 0x290EFB1;
+        constexpr std::uintptr_t cascadeCameraCropWriteRva = 0x290F591;
+
         constexpr std::uintptr_t cascadeCountOffset = 0x190;
         constexpr std::uintptr_t cascadeEntriesOffset = 0x198;
+        constexpr std::uintptr_t cascadeSplitDistanceOffset = 0x240;
+        constexpr std::uintptr_t cascadeLightSpaceBoundsOffset = 0x250;
+        constexpr std::uintptr_t cascadeLightSpaceBoundsStride = 0x18;
         constexpr std::uintptr_t cascadeEntryStride = 0x110;
         constexpr std::uintptr_t cascadeCameraOffset = 0x40;
         constexpr std::uintptr_t cascadePrimaryExecutorOffset = 0x50;
         constexpr std::uintptr_t cascadeSecondaryExecutorOffset = 0x58;
+        constexpr std::uintptr_t cascadeTransformedVector0Offset = 0x70;
+        constexpr std::uintptr_t cascadeTransformedVector1Offset = 0x80;
         constexpr std::uintptr_t cascadeTexelScaleOffset = 0xE0;
-        constexpr std::uintptr_t cascadeRawFieldE8Offset = 0xE8;
-        constexpr std::uintptr_t cascadeRawFieldECOffset = 0xEC;
-        constexpr std::uintptr_t cascadeRawFieldF0Offset = 0xF0;
-        constexpr std::uintptr_t cascadeRawFieldF4Offset = 0xF4;
+        constexpr std::uintptr_t cascadeQuantizationDivisorOffset = 0xE4;
+        constexpr std::uintptr_t cascadeQuantizedBoundsOffset = 0xE8;
+        constexpr std::uintptr_t cascadeCameraTransformOffset = 0x30;
+        constexpr std::uintptr_t cascadeCameraPositionOffset = 0x60;
+        constexpr std::uintptr_t cascadeCameraCropOffset = 0x214;
         constexpr std::uintptr_t executorDispatchVtableOffset = 0x160;
 
         constexpr std::array<std::uint8_t, 18>
@@ -52,6 +68,46 @@ namespace godrays::render
                 0x48, 0x89, 0x5C, 0x24, 0x10,
                 0x48, 0x89, 0x74, 0x24, 0x18,
                 0x55, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57
+            };
+        constexpr std::array<std::uint8_t, 25> cascadeProducerIdentity{
+            0x4C, 0x8B, 0xDC, 0x45, 0x89, 0x43, 0x18,
+            0x55, 0x56, 0x41, 0x55,
+            0x49, 0x8D, 0xAB, 0x38, 0xFB, 0xFF, 0xFF,
+            0x48, 0x81, 0xEC, 0xB0, 0x05, 0x00, 0x00
+        };
+        constexpr std::array<std::uint8_t, 10> cascadeSplitWriteIdentity{
+            0xF3, 0x46, 0x0F, 0x11, 0xA4,
+            0xB6, 0x40, 0x02, 0x00, 0x00
+        };
+        constexpr std::array<std::uint8_t, 57> cascadeBoundsWriteIdentity{
+            0xF3, 0x44, 0x0F, 0x11, 0xB4, 0xC6, 0x50, 0x02, 0x00, 0x00,
+            0xF3, 0x0F, 0x11, 0xAC, 0xC6, 0x54, 0x02, 0x00, 0x00,
+            0xF3, 0x44, 0x0F, 0x11, 0xA4, 0xC6, 0x58, 0x02, 0x00, 0x00,
+            0xF3, 0x44, 0x0F, 0x11, 0xAC, 0xC6, 0x5C, 0x02, 0x00, 0x00,
+            0xF3, 0x0F, 0x11, 0xB4, 0xC6, 0x60, 0x02, 0x00, 0x00,
+            0xF3, 0x0F, 0x11, 0xA4, 0xC6, 0x64, 0x02, 0x00, 0x00
+        };
+        constexpr std::array<std::uint8_t, 43>
+            cascadeCameraTransformWriteIdentity{
+                0xF3, 0x41, 0x0F, 0x11, 0x47, 0x3C,
+                0x0F, 0x28, 0x85, 0xA0, 0x01, 0x00, 0x00,
+                0xF3, 0x45, 0x0F, 0x11, 0x5F, 0x30,
+                0xF3, 0x45, 0x0F, 0x11, 0x67, 0x40,
+                0xF3, 0x41, 0x0F, 0x11, 0x77, 0x34,
+                0xF3, 0x45, 0x0F, 0x11, 0x47, 0x38,
+                0xF3, 0x41, 0x0F, 0x11, 0x47, 0x44
+            };
+        constexpr std::array<std::uint8_t, 10>
+            cascadeQuantizationWriteIdentity{
+                0xF3, 0x42, 0x0F, 0x11, 0x8C,
+                0x30, 0xE0, 0x00, 0x00, 0x00
+            };
+        constexpr std::array<std::uint8_t, 32>
+            cascadeCameraCropWriteIdentity{
+                0xF3, 0x0F, 0x11, 0xB8, 0x14, 0x02, 0x00, 0x00,
+                0xF3, 0x0F, 0x11, 0x88, 0x18, 0x02, 0x00, 0x00,
+                0xF3, 0x0F, 0x11, 0x80, 0x1C, 0x02, 0x00, 0x00,
+                0xF3, 0x0F, 0x11, 0x90, 0x20, 0x02, 0x00, 0x00
             };
         constexpr std::array<std::uint8_t, 8>
             threadedRendererPredicateIdentity{
@@ -172,6 +228,7 @@ namespace godrays::render
         std::atomic<std::uint64_t> scopedCaptures{};
         std::atomic<std::uint32_t> captureWindowCount{};
         std::atomic<bool> correlationRearmed{};
+        std::atomic<bool> cascadeTransformContractVerified{};
         std::array<
             std::atomic<std::uint64_t>,
             directionalShadowSchedulingPathCount>
@@ -236,6 +293,26 @@ namespace godrays::render
         {
             return value >= 0x10000 &&
                 value <= 0x00007FFFFFFFFFFFULL;
+        }
+
+        template <std::size_t Size>
+        [[nodiscard]] bool finiteValues(
+            const std::array<float, Size>& values) noexcept
+        {
+            for (const auto value : values) {
+                if (!std::isfinite(value)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool orderedLightSpaceBounds(
+            const std::array<float, 6>& bounds) noexcept
+        {
+            return bounds[0] <= bounds[3] &&
+                bounds[1] <= bounds[4] &&
+                bounds[2] <= bounds[5];
         }
 
         void observeExecutorIdentity(
@@ -316,28 +393,77 @@ namespace godrays::render
                     static_cast<std::uintptr_t>(index) *
                         cascadeEntryStride;
                 auto& cascade = output.cascades[index];
+                cascade.active = index < 32 &&
+                    (cascadeMask & (1u << index)) != 0;
                 std::uintptr_t primaryExecutor{};
                 std::uintptr_t secondaryExecutor{};
-                cascade.readable =
+                const auto ownerDataReadable =
+                    readProcessValue(
+                        group + cascadeSplitDistanceOffset +
+                            static_cast<std::uintptr_t>(index) *
+                                sizeof(float),
+                        cascade.splitDistance) &&
+                    readProcessValue(
+                        group + cascadeLightSpaceBoundsOffset +
+                            static_cast<std::uintptr_t>(index) *
+                                cascadeLightSpaceBoundsStride,
+                        cascade.lightSpaceBounds);
+                const auto entryDataReadable =
                     readProcessValue(
                         entry + cascadeCameraOffset,
                         cascade.camera) &&
                     readProcessValue(
+                        entry + cascadeTransformedVector0Offset,
+                        cascade.transformedVector0) &&
+                    readProcessValue(
+                        entry + cascadeTransformedVector1Offset,
+                        cascade.transformedVector1) &&
+                    readProcessValue(
                         entry + cascadeTexelScaleOffset,
                         cascade.texelScale) &&
                     readProcessValue(
-                        entry + cascadeRawFieldE8Offset,
-                        cascade.rawFieldE8) &&
+                        entry + cascadeQuantizationDivisorOffset,
+                        cascade.quantizationDivisor) &&
                     readProcessValue(
-                        entry + cascadeRawFieldECOffset,
-                        cascade.rawFieldEC) &&
-                    readProcessValue(
-                        entry + cascadeRawFieldF0Offset,
-                        cascade.rawFieldF0) &&
-                    readProcessValue(
-                        entry + cascadeRawFieldF4Offset,
-                        cascade.rawFieldF4) &&
+                        entry + cascadeQuantizedBoundsOffset,
+                        cascade.quantizedBounds);
+                const auto cameraDataReadable =
+                    entryDataReadable &&
                     plausiblePointer(cascade.camera) &&
+                    readProcessValue(
+                        cascade.camera + cascadeCameraTransformOffset,
+                        cascade.lightTransform) &&
+                    readProcessValue(
+                        cascade.camera + cascadeCameraPositionOffset,
+                        cascade.lightPosition) &&
+                    readProcessValue(
+                        cascade.camera + cascadeCameraCropOffset,
+                        cascade.cropLimits);
+
+                cascade.splitFinite = ownerDataReadable &&
+                    std::isfinite(cascade.splitDistance);
+                cascade.lightSpaceBoundsFinite = ownerDataReadable &&
+                    finiteValues(cascade.lightSpaceBounds);
+                cascade.lightSpaceBoundsOrdered =
+                    cascade.lightSpaceBoundsFinite &&
+                    orderedLightSpaceBounds(cascade.lightSpaceBounds);
+                cascade.transformFinite = cameraDataReadable &&
+                    finiteValues(cascade.lightTransform);
+                cascade.positionFinite = cameraDataReadable &&
+                    finiteValues(cascade.lightPosition);
+                cascade.cropFinite = cameraDataReadable &&
+                    finiteValues(cascade.cropLimits);
+                cascade.transformedVectorsFinite = entryDataReadable &&
+                    finiteValues(cascade.transformedVector0) &&
+                    finiteValues(cascade.transformedVector1);
+                cascade.readable = ownerDataReadable &&
+                    cameraDataReadable &&
+                    cascade.splitFinite &&
+                    cascade.lightSpaceBoundsFinite &&
+                    cascade.transformFinite &&
+                    cascade.positionFinite &&
+                    cascade.cropFinite &&
+                    cascade.transformedVectorsFinite &&
                     std::isfinite(cascade.texelScale);
                 if (readProcessValue(
                         entry + cascadePrimaryExecutorOffset,
@@ -357,6 +483,71 @@ namespace godrays::render
 
             output.readable = true;
             return true;
+        }
+
+        void logCascadeTransformObservation(
+            const char* context,
+            std::uint32_t index,
+            const DirectionalShadowCascadeSnapshot& cascade) noexcept
+        {
+            logging::info(
+                "Directional-shadow cascade transform [{}:{}]: active={}, readable={}, validity=[split={},bounds={},ordered={},matrix={},position={},crop={},vectors={}], camera=0x{:X}, split={}, lightBounds=[{},{},{},{},{},{}], position=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
+                context ? context : "unknown",
+                index,
+                cascade.active,
+                cascade.readable,
+                cascade.splitFinite,
+                cascade.lightSpaceBoundsFinite,
+                cascade.lightSpaceBoundsOrdered,
+                cascade.transformFinite,
+                cascade.positionFinite,
+                cascade.cropFinite,
+                cascade.transformedVectorsFinite,
+                cascade.camera,
+                cascade.splitDistance,
+                cascade.lightSpaceBounds[0],
+                cascade.lightSpaceBounds[1],
+                cascade.lightSpaceBounds[2],
+                cascade.lightSpaceBounds[3],
+                cascade.lightSpaceBounds[4],
+                cascade.lightSpaceBounds[5],
+                cascade.lightPosition[0],
+                cascade.lightPosition[1],
+                cascade.lightPosition[2],
+                cascade.cropLimits[0],
+                cascade.cropLimits[1],
+                cascade.cropLimits[2],
+                cascade.cropLimits[3],
+                cascade.texelScale,
+                cascade.quantizationDivisor,
+                cascade.quantizedBounds[0],
+                cascade.quantizedBounds[1],
+                cascade.quantizedBounds[2],
+                cascade.quantizedBounds[3]);
+            logging::info(
+                "Directional-shadow cascade matrix [{}:{}]: rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]], transformed=[{},{},{},{}]/[{},{},{},{}].",
+                context ? context : "unknown",
+                index,
+                cascade.lightTransform[0],
+                cascade.lightTransform[1],
+                cascade.lightTransform[2],
+                cascade.lightTransform[3],
+                cascade.lightTransform[4],
+                cascade.lightTransform[5],
+                cascade.lightTransform[6],
+                cascade.lightTransform[7],
+                cascade.lightTransform[8],
+                cascade.lightTransform[9],
+                cascade.lightTransform[10],
+                cascade.lightTransform[11],
+                cascade.transformedVector0[0],
+                cascade.transformedVector0[1],
+                cascade.transformedVector0[2],
+                cascade.transformedVector0[3],
+                cascade.transformedVector1[0],
+                cascade.transformedVector1[1],
+                cascade.transformedVector1[2],
+                cascade.transformedVector1[3]);
         }
 
         [[nodiscard]] bool depthExtent(
@@ -1248,23 +1439,6 @@ namespace godrays::render
                 group ? group->entries : 0u,
                 group ? group->cascadeCount : 0u,
                 group && group->readable);
-            if (group && group->readable) {
-                for (std::uint32_t index = 0;
-                     index < group->cascadeCount;
-                     ++index) {
-                    const auto& cascade = group->cascades[index];
-                    logging::info(
-                        "Directional-shadow cascade {}: readable={}, camera=0x{:X}, texelScale={}, rawFields[E8,EC,F0,F4]=[{},{},{},{}].",
-                        index,
-                        cascade.readable,
-                        cascade.camera,
-                        cascade.texelScale,
-                        cascade.rawFieldE8,
-                        cascade.rawFieldEC,
-                        cascade.rawFieldF0,
-                        cascade.rawFieldF4);
-                }
-            }
             if (observation.shaderResourceViewCreated &&
                 !qualified.exchange(true, std::memory_order_acq_rel)) {
                 logging::info(
@@ -1443,6 +1617,10 @@ namespace godrays::render
                 const auto& cascade = group.cascades[index];
                 const auto& primary = cascade.primaryExecutor;
                 const auto& secondary = cascade.secondaryExecutor;
+                logCascadeTransformObservation(
+                    "producer",
+                    index,
+                    cascade);
                 logging::info(
                     "Directional-shadow executor cascade {}: primary=[object=0x{:X},vtable=0x{:X},dispatch=0x{:X},readable={},executable={},owned={}], secondary=[object=0x{:X},vtable=0x{:X},dispatch=0x{:X},readable={},executable={},owned={}].",
                     index,
@@ -1581,6 +1759,29 @@ namespace godrays::render
             }
             return restored;
         }
+
+        [[nodiscard]] bool matchesCascadeTransformContract(
+            std::uintptr_t moduleBase) noexcept
+        {
+            return runtime::matchesProcessBytes(
+                       moduleBase + cascadeProducerRva,
+                       cascadeProducerIdentity) &&
+                runtime::matchesProcessBytes(
+                    moduleBase + cascadeSplitWriteRva,
+                    cascadeSplitWriteIdentity) &&
+                runtime::matchesProcessBytes(
+                    moduleBase + cascadeBoundsWriteRva,
+                    cascadeBoundsWriteIdentity) &&
+                runtime::matchesProcessBytes(
+                    moduleBase + cascadeCameraTransformWriteRva,
+                    cascadeCameraTransformWriteIdentity) &&
+                runtime::matchesProcessBytes(
+                    moduleBase + cascadeQuantizationWriteRva,
+                    cascadeQuantizationWriteIdentity) &&
+                runtime::matchesProcessBytes(
+                    moduleBase + cascadeCameraCropWriteRva,
+                    cascadeCameraCropWriteIdentity);
+        }
     }
 
     bool installShadowResourceDiagnostic() noexcept
@@ -1605,6 +1806,14 @@ namespace godrays::render
                     "FO4VR directional-shadow render identity gate failed; no callsite was patched.");
                 return false;
             }
+            if (!matchesCascadeTransformContract(moduleBase)) {
+                logging::critical(
+                    "FO4VR directional cascade transform/split identity gate failed; no callsite was patched.");
+                return false;
+            }
+            cascadeTransformContractVerified.store(
+                true,
+                std::memory_order_release);
             const auto threadedPredicateAddress =
                 moduleBase + threadedRendererPredicateRva;
             const auto immediatePredicateAddress =
@@ -1747,6 +1956,9 @@ namespace godrays::render
         {
             std::scoped_lock lock(captureMutex);
             result.groupReadable = lastGroupObservation.readable;
+            result.cascadeTransformContractVerified =
+                cascadeTransformContractVerified.load(
+                    std::memory_order_acquire);
             result.lastSourceIndex = lastSourceIndex;
             result.lastGroup = lastGroupObservation.group;
             result.lastCommandContext =
