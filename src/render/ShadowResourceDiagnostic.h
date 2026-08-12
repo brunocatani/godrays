@@ -31,6 +31,7 @@ namespace godrays::render
         bool splitFinite{};
         bool lightSpaceBoundsFinite{};
         bool lightSpaceBoundsOrdered{};
+        bool nativeProjectionFinite{};
         bool transformFinite{};
         bool positionFinite{};
         bool cropFinite{};
@@ -38,6 +39,7 @@ namespace godrays::render
         std::uintptr_t camera{};
         float splitDistance{};
         std::array<float, 6> lightSpaceBounds{};
+        std::array<float, 16> nativeProjection{};
         std::array<float, 12> lightTransform{};
         std::array<float, 3> lightPosition{};
         std::array<float, 4> cropLimits{};

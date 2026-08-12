@@ -435,3 +435,96 @@ if(bounds_identity_validator_result EQUAL 0 OR
   message(FATAL_ERROR
     "Shadow-resource validator did not specifically reject removal of the cascade-bounds identity")
 endif()
+
+string(REPLACE
+  "cascadeNativeProjectionOffset = 0x00"
+  "cascadeNativeProjectionOffset = 0x10"
+  invalid_native_projection_offset_source
+  "${valid_source}")
+if(invalid_native_projection_offset_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong native-projection offset fixture")
+endif()
+set(unsafe_native_projection_offset_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_native_projection_offset.cpp")
+file(WRITE
+  "${unsafe_native_projection_offset_fixture}"
+  "${invalid_native_projection_offset_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_native_projection_offset_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE native_projection_offset_validator_result
+  OUTPUT_VARIABLE native_projection_offset_validator_output
+  ERROR_VARIABLE native_projection_offset_validator_error)
+string(FIND "${native_projection_offset_validator_error}"
+  "cascadeNativeProjectionOffset = 0x00"
+  expected_native_projection_offset_rejection_at)
+if(native_projection_offset_validator_result EQUAL 0 OR
+    expected_native_projection_offset_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong native-projection offset")
+endif()
+
+string(REPLACE
+  "cascadeProjectionStoreIdentity"
+  "removedCascadeProjectionStoreIdentity"
+  invalid_projection_store_identity_source
+  "${valid_source}")
+if(invalid_projection_store_identity_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing projection-store identity fixture")
+endif()
+set(unsafe_projection_store_identity_fixture
+  "${VALIDATOR_WORK_DIR}/missing_projection_store_identity.cpp")
+file(WRITE
+  "${unsafe_projection_store_identity_fixture}"
+  "${invalid_projection_store_identity_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_projection_store_identity_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE projection_store_identity_validator_result
+  OUTPUT_VARIABLE projection_store_identity_validator_output
+  ERROR_VARIABLE projection_store_identity_validator_error)
+string(FIND "${projection_store_identity_validator_error}"
+  "cascadeProjectionStoreIdentity"
+  expected_projection_store_identity_rejection_at)
+if(projection_store_identity_validator_result EQUAL 0 OR
+    expected_projection_store_identity_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the projection-store identity")
+endif()
+
+string(REPLACE
+  "cascadeProjectionBuilderCallIdentity"
+  "removedCascadeProjectionBuilderCallIdentity"
+  invalid_projection_builder_identity_source
+  "${valid_source}")
+if(invalid_projection_builder_identity_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing projection-builder identity fixture")
+endif()
+set(unsafe_projection_builder_identity_fixture
+  "${VALIDATOR_WORK_DIR}/missing_projection_builder_identity.cpp")
+file(WRITE
+  "${unsafe_projection_builder_identity_fixture}"
+  "${invalid_projection_builder_identity_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_projection_builder_identity_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE projection_builder_identity_validator_result
+  OUTPUT_VARIABLE projection_builder_identity_validator_output
+  ERROR_VARIABLE projection_builder_identity_validator_error)
+string(FIND "${projection_builder_identity_validator_error}"
+  "cascadeProjectionBuilderCallIdentity"
+  expected_projection_builder_identity_rejection_at)
+if(projection_builder_identity_validator_result EQUAL 0 OR
+    expected_projection_builder_identity_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the projection-builder identity")
+endif()

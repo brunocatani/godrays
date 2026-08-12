@@ -324,13 +324,14 @@ namespace
             const auto& primary = cascade.primaryExecutor;
             const auto& secondary = cascade.secondaryExecutor;
             godrays::logging::info(
-                "Directional-shadow snapshot cascade {} data: active={}, readable={}, validity=[split={},bounds={},ordered={},matrix={},position={},crop={},vectors={}], split={}, lightBounds=[{},{},{},{},{},{}], position=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
+                "Directional-shadow snapshot cascade {} data: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjection={},matrix={},position={},crop={},vectors={}], split={}, lightBounds=[{},{},{},{},{},{}], position=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
                 index,
                 cascade.active,
                 cascade.readable,
                 cascade.splitFinite,
                 cascade.lightSpaceBoundsFinite,
                 cascade.lightSpaceBoundsOrdered,
+                cascade.nativeProjectionFinite,
                 cascade.transformFinite,
                 cascade.positionFinite,
                 cascade.cropFinite,
@@ -355,6 +356,25 @@ namespace
                 cascade.quantizedBounds[1],
                 cascade.quantizedBounds[2],
                 cascade.quantizedBounds[3]);
+            godrays::logging::info(
+                "Directional-shadow snapshot cascade {} native projection: rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
+                index,
+                cascade.nativeProjection[0],
+                cascade.nativeProjection[1],
+                cascade.nativeProjection[2],
+                cascade.nativeProjection[3],
+                cascade.nativeProjection[4],
+                cascade.nativeProjection[5],
+                cascade.nativeProjection[6],
+                cascade.nativeProjection[7],
+                cascade.nativeProjection[8],
+                cascade.nativeProjection[9],
+                cascade.nativeProjection[10],
+                cascade.nativeProjection[11],
+                cascade.nativeProjection[12],
+                cascade.nativeProjection[13],
+                cascade.nativeProjection[14],
+                cascade.nativeProjection[15]);
             godrays::logging::info(
                 "Directional-shadow snapshot cascade {} matrix: rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]], transformed=[{},{},{},{}]/[{},{},{},{}].",
                 index,
