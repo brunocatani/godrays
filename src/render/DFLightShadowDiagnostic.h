@@ -104,6 +104,22 @@ namespace godrays::render
 
     struct DFLightGpuBindingSnapshot
     {
+        struct DirectionalLightConstants
+        {
+            bool copyIssued{};
+            bool complete{};
+            bool failed{};
+            bool valid{};
+            std::uint64_t attempts{};
+            std::uint64_t pendingMaps{};
+            std::uint32_t result{};
+            std::array<float, 4> viewportScale{};
+            std::array<std::array<float, 4>, dFLightEyeCount> direction{};
+            std::array<float, 4> color{};
+            std::array<float, dFLightEyeCount> directionNorm{};
+            float eyeDirectionDifference{};
+        };
+
         bool stable{};
         std::uint64_t bindingId{};
         std::uint64_t observations{};
@@ -153,6 +169,7 @@ namespace godrays::render
         std::uint32_t comparisonSamplerAddressV{};
         std::uint32_t comparisonSamplerAddressW{};
         std::uint32_t comparisonFunction{};
+        DirectionalLightConstants directionalLightConstants{};
     };
 
     struct DFLightShadowDiagnosticSnapshot

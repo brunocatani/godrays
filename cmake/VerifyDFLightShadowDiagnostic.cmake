@@ -249,6 +249,27 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "nativeDFLightStereoConstantBufferBytes = 16"
       "nativeDFLightCameraConstantBufferBytes ="
       "51 * 16"
+      "directionalLightViewportRegister = 0"
+      "directionalLightFirstEyeRegister = 1"
+      "directionalLightSecondEyeRegister = 2"
+      "directionalLightColorRegister = 3"
+      "directionalLightCapturedRegisterCount = 4"
+      "advanceDirectionalLightConstantCapture("
+      "nativeDescription.ByteWidth !="
+      "nativeDFLightConstantBufferBytes"
+      "context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE"
+      "D3D11_USAGE_STAGING"
+      "D3D11_CPU_ACCESS_READ"
+      "context->CopyResource("
+      "directionalLightCaptureContext.Get() != context"
+      "D3D11_MAP_READ"
+      "D3D11_MAP_FLAG_DO_NOT_WAIT"
+      "context->Map("
+      "context->Unmap("
+      "validDirectionalLightConstantCapture(values)"
+      "capturedDirectionalLightBits"
+      "readDirectionalLightConstants(output.directionalLightConstants)"
+      "DFLight directional constants [{}]"
       "startSlot > nativeDFLightDepthSlot"
       "endSlot <= nativeDFLightShadowSlot"
       "selectQualifiedDepthResource(depthView, depthIndex)"
@@ -588,6 +609,31 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   if(NOT shader_only_publication_at EQUAL -1)
     message(FATAL_ERROR
       "DFLight shadow diagnostic contract regression: a shader-only bind published stale t3/t5/s5 state")
+  endif()
+
+  string(FIND "${diagnostic_source}"
+    "void advanceDirectionalLightConstantCapture(" light_capture_at)
+  string(FIND "${diagnostic_source}"
+    "struct DFLightContextBindingState" light_capture_end)
+  if(light_capture_at EQUAL -1 OR light_capture_end EQUAL -1 OR
+      light_capture_end LESS light_capture_at)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: bounded directional-light constant capture boundary is missing")
+  endif()
+  math(EXPR light_capture_length
+    "${light_capture_end} - ${light_capture_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${light_capture_at}" "${light_capture_length}" light_capture_source)
+  string(FIND "${light_capture_source}"
+    "context->CopyResource(" light_copy_at)
+  string(FIND "${light_capture_source}"
+    "context->Map(" light_map_at)
+  string(FIND "${light_capture_source}"
+    "D3D11_MAP_FLAG_DO_NOT_WAIT" light_nonblocking_at)
+  if(light_copy_at EQUAL -1 OR light_map_at EQUAL -1 OR
+      light_nonblocking_at EQUAL -1 OR light_map_at LESS light_copy_at)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: directional-light constants must copy before a non-blocking same-context map")
   endif()
 endfunction()
 

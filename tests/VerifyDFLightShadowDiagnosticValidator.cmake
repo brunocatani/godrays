@@ -609,3 +609,23 @@ expect_dflight_rejection(
   "missing_native_dflight_buffer_retention"
   "${missing_native_dflight_buffer_retention_source}"
   "qualifiedNativeDFLightConstantBufferOwners")
+
+string(REPLACE
+  "directionalLightColorRegister = 3"
+  "directionalLightColorRegister = 4"
+  wrong_directional_light_color_register_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_directional_light_color_register"
+  "${wrong_directional_light_color_register_source}"
+  "directionalLightColorRegister = 3")
+
+string(REPLACE
+  "D3D11_MAP_FLAG_DO_NOT_WAIT"
+  "0"
+  blocking_directional_light_map_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "blocking_directional_light_map"
+  "${blocking_directional_light_map_source}"
+  "D3D11_MAP_FLAG_DO_NOT_WAIT")

@@ -140,6 +140,29 @@ namespace godrays::render
         constexpr float maximumOriginMagnitude = 1.0e8f;
         constexpr float maximumNativeScale = 16.0f;
         constexpr float maximumShadowTexelScale = 1.0f;
+        // Exact verified Shaders012_VR DFLight PS checksum
+        // 12280787D2A5110C820F433751C84648 declares CB2[46]. EYEINDEX
+        // selects direction from registers 1/2; register 3 is shared RGB.
+        constexpr std::size_t directionalLightViewportRegister = 0;
+        constexpr std::size_t directionalLightFirstEyeRegister = 1;
+        constexpr std::size_t directionalLightSecondEyeRegister = 2;
+        constexpr std::size_t directionalLightColorRegister = 3;
+        constexpr std::size_t directionalLightRegisterComponents = 4;
+        constexpr std::size_t directionalLightCapturedRegisterCount = 4;
+        constexpr std::size_t directionalLightCapturedFloatCount =
+            directionalLightCapturedRegisterCount *
+            directionalLightRegisterComponents;
+        constexpr float minimumDirectionalLightNorm = 1.0e-4f;
+        constexpr float maximumDirectionalLightNorm = 4.0f;
+        constexpr float maximumDirectionalLightColor = 1.0e6f;
+
+        enum class DirectionalLightCapturePhase : std::uint32_t
+        {
+            idle,
+            copyIssued,
+            complete,
+            failed
+        };
 
         // Fallout4VR.exe 1.2.72.0, raw slot-3 instructions
         // 0x14292286F..0x142922902. Metadata byte +0x58 selects the two-float
@@ -698,6 +721,20 @@ namespace godrays::render
         std::array<std::atomic_uint32_t, 4>
             gpuBoundPixelShaderChecksumWords{};
         std::atomic_bool gpuBoundPixelShaderVerified{};
+        std::atomic_flag directionalLightCaptureWriter = ATOMIC_FLAG_INIT;
+        std::atomic<DirectionalLightCapturePhase>
+            directionalLightCapturePhase{ DirectionalLightCapturePhase::idle };
+        std::atomic_uint64_t directionalLightCaptureAttempts{};
+        std::atomic_uint64_t directionalLightPendingMaps{};
+        std::atomic_uint32_t directionalLightCaptureResult{};
+        std::atomic_bool directionalLightCaptureValid{};
+        std::array<std::atomic_uint32_t,
+            directionalLightCapturedFloatCount>
+            capturedDirectionalLightBits{};
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext>
+            directionalLightCaptureContext;
+        Microsoft::WRL::ComPtr<ID3D11Buffer>
+            directionalLightCaptureStagingBuffer;
         std::atomic_uintptr_t gpuBoundDepthView{};
         std::atomic_uintptr_t gpuBoundShadowView{};
         std::atomic_size_t gpuBoundDepthResourceIndex{
@@ -2930,10 +2967,76 @@ namespace godrays::render
             }
         }
 
+        void readDirectionalLightConstants(
+            DFLightGpuBindingSnapshot::DirectionalLightConstants& output)
+            noexcept
+        {
+            output = {};
+            const auto phase = directionalLightCapturePhase.load(
+                std::memory_order_acquire);
+            output.copyIssued =
+                phase != DirectionalLightCapturePhase::idle;
+            output.complete =
+                phase == DirectionalLightCapturePhase::complete;
+            output.failed = phase == DirectionalLightCapturePhase::failed;
+            output.valid = directionalLightCaptureValid.load(
+                std::memory_order_acquire);
+            output.attempts = directionalLightCaptureAttempts.load(
+                std::memory_order_relaxed);
+            output.pendingMaps = directionalLightPendingMaps.load(
+                std::memory_order_relaxed);
+            output.result = directionalLightCaptureResult.load(
+                std::memory_order_relaxed);
+            if (!output.complete) {
+                return;
+            }
+
+            const auto readRegister = [](
+                                          std::size_t registerIndex,
+                                          std::array<float, 4>& values) {
+                const auto first = registerIndex *
+                    directionalLightRegisterComponents;
+                for (std::size_t component = 0;
+                     component < directionalLightRegisterComponents;
+                     ++component) {
+                    values[component] = std::bit_cast<float>(
+                        capturedDirectionalLightBits[first + component].load(
+                            std::memory_order_relaxed));
+                }
+            };
+            readRegister(
+                directionalLightViewportRegister,
+                output.viewportScale);
+            readRegister(
+                directionalLightFirstEyeRegister,
+                output.direction[0]);
+            readRegister(
+                directionalLightSecondEyeRegister,
+                output.direction[1]);
+            readRegister(directionalLightColorRegister, output.color);
+
+            float differenceSquared{};
+            for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
+                float normSquared{};
+                for (std::size_t component = 0; component < 3; ++component) {
+                    normSquared += output.direction[eye][component] *
+                        output.direction[eye][component];
+                }
+                output.directionNorm[eye] = std::sqrt(normSquared);
+            }
+            for (std::size_t component = 0; component < 3; ++component) {
+                const auto difference = output.direction[0][component] -
+                    output.direction[1][component];
+                differenceSquared += difference * difference;
+            }
+            output.eyeDirectionDifference = std::sqrt(differenceSquared);
+        }
+
         [[nodiscard]] bool readGpuBindingSnapshot(
             DFLightGpuBindingSnapshot& output) noexcept
         {
             output = {};
+            readDirectionalLightConstants(output.directionalLightConstants);
             output.observations =
                 gpuBindingObservations.load(std::memory_order_relaxed);
             output.qualifiedPairs =
@@ -3600,6 +3703,200 @@ namespace godrays::render
             std::bit_cast<std::array<std::uint32_t, 4>>(
                 verifiedVrDFLightPixelShaderChecksum);
 
+        [[nodiscard]] bool validDirectionalLightConstantCapture(
+            const std::array<float,
+                directionalLightCapturedFloatCount>& values) noexcept
+        {
+            for (const auto value : values) {
+                if (!std::isfinite(value)) {
+                    return false;
+                }
+            }
+            if (values[0] <= 0.0f || values[1] <= 0.0f ||
+                values[0] > maximumNativeScale ||
+                values[1] > maximumNativeScale) {
+                return false;
+            }
+            for (const auto registerIndex : {
+                     directionalLightFirstEyeRegister,
+                     directionalLightSecondEyeRegister }) {
+                const auto first = registerIndex *
+                    directionalLightRegisterComponents;
+                float normSquared{};
+                for (std::size_t component = 0; component < 3; ++component) {
+                    normSquared += values[first + component] *
+                        values[first + component];
+                }
+                const auto norm = std::sqrt(normSquared);
+                if (norm < minimumDirectionalLightNorm ||
+                    norm > maximumDirectionalLightNorm) {
+                    return false;
+                }
+            }
+            const auto colorFirst = directionalLightColorRegister *
+                directionalLightRegisterComponents;
+            for (std::size_t component = 0; component < 3; ++component) {
+                const auto value = values[colorFirst + component];
+                if (value < 0.0f || value > maximumDirectionalLightColor) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void advanceDirectionalLightConstantCapture(
+            ID3D11DeviceContext* context,
+            ID3D11Buffer* nativeConstantBuffer,
+            const D3D11_BUFFER_DESC& nativeDescription) noexcept
+        {
+            auto phase = directionalLightCapturePhase.load(
+                std::memory_order_acquire);
+            if (phase == DirectionalLightCapturePhase::complete ||
+                phase == DirectionalLightCapturePhase::failed || !context ||
+                !nativeConstantBuffer) {
+                return;
+            }
+            if (directionalLightCaptureWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                return;
+            }
+            const auto releaseWriter = []() {
+                directionalLightCaptureWriter.clear(
+                    std::memory_order_release);
+            };
+            directionalLightCaptureAttempts.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            phase = directionalLightCapturePhase.load(
+                std::memory_order_relaxed);
+
+            if (phase == DirectionalLightCapturePhase::idle) {
+                if (context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+                    releaseWriter();
+                    return;
+                }
+                if (nativeDescription.ByteWidth !=
+                    nativeDFLightConstantBufferBytes) {
+                    directionalLightCaptureResult.store(
+                        static_cast<std::uint32_t>(E_INVALIDARG),
+                        std::memory_order_relaxed);
+                    directionalLightCapturePhase.store(
+                        DirectionalLightCapturePhase::failed,
+                        std::memory_order_release);
+                    releaseWriter();
+                    return;
+                }
+
+                ID3D11Device* acquiredDevice{};
+                context->GetDevice(&acquiredDevice);
+                Microsoft::WRL::ComPtr<ID3D11Device> device;
+                device.Attach(acquiredDevice);
+                if (!device) {
+                    directionalLightCaptureResult.store(
+                        static_cast<std::uint32_t>(E_POINTER),
+                        std::memory_order_relaxed);
+                    directionalLightCapturePhase.store(
+                        DirectionalLightCapturePhase::failed,
+                        std::memory_order_release);
+                    releaseWriter();
+                    return;
+                }
+
+                D3D11_BUFFER_DESC stagingDescription{};
+                stagingDescription.ByteWidth = nativeDescription.ByteWidth;
+                stagingDescription.Usage = D3D11_USAGE_STAGING;
+                stagingDescription.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                ID3D11Buffer* createdStaging{};
+                const auto createResult = device->CreateBuffer(
+                    &stagingDescription,
+                    nullptr,
+                    &createdStaging);
+                if (FAILED(createResult) || !createdStaging) {
+                    directionalLightCaptureResult.store(
+                        static_cast<std::uint32_t>(
+                            FAILED(createResult) ? createResult : E_POINTER),
+                        std::memory_order_relaxed);
+                    directionalLightCapturePhase.store(
+                        DirectionalLightCapturePhase::failed,
+                        std::memory_order_release);
+                    releaseWriter();
+                    return;
+                }
+                directionalLightCaptureContext = context;
+                directionalLightCaptureStagingBuffer.Attach(createdStaging);
+                context->CopyResource(
+                    directionalLightCaptureStagingBuffer.Get(),
+                    nativeConstantBuffer);
+                directionalLightCaptureResult.store(
+                    static_cast<std::uint32_t>(
+                        DXGI_ERROR_WAS_STILL_DRAWING),
+                    std::memory_order_relaxed);
+                directionalLightCapturePhase.store(
+                    DirectionalLightCapturePhase::copyIssued,
+                    std::memory_order_release);
+                phase = DirectionalLightCapturePhase::copyIssued;
+            }
+
+            if (phase != DirectionalLightCapturePhase::copyIssued ||
+                directionalLightCaptureContext.Get() != context ||
+                !directionalLightCaptureStagingBuffer) {
+                releaseWriter();
+                return;
+            }
+
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            const auto mapResult = context->Map(
+                directionalLightCaptureStagingBuffer.Get(),
+                0,
+                D3D11_MAP_READ,
+                D3D11_MAP_FLAG_DO_NOT_WAIT,
+                &mapped);
+            directionalLightCaptureResult.store(
+                static_cast<std::uint32_t>(mapResult),
+                std::memory_order_relaxed);
+            if (mapResult == DXGI_ERROR_WAS_STILL_DRAWING) {
+                directionalLightPendingMaps.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                releaseWriter();
+                return;
+            }
+            if (FAILED(mapResult) || !mapped.pData) {
+                if (SUCCEEDED(mapResult)) {
+                    context->Unmap(
+                        directionalLightCaptureStagingBuffer.Get(),
+                        0);
+                    directionalLightCaptureResult.store(
+                        static_cast<std::uint32_t>(E_POINTER),
+                        std::memory_order_relaxed);
+                }
+                directionalLightCapturePhase.store(
+                    DirectionalLightCapturePhase::failed,
+                    std::memory_order_release);
+                releaseWriter();
+                return;
+            }
+
+            std::array<float, directionalLightCapturedFloatCount> values{};
+            std::memcpy(values.data(), mapped.pData, sizeof(values));
+            context->Unmap(directionalLightCaptureStagingBuffer.Get(), 0);
+            for (std::size_t index = 0; index < values.size(); ++index) {
+                capturedDirectionalLightBits[index].store(
+                    std::bit_cast<std::uint32_t>(values[index]),
+                    std::memory_order_relaxed);
+            }
+            directionalLightCaptureValid.store(
+                validDirectionalLightConstantCapture(values),
+                std::memory_order_relaxed);
+            directionalLightCaptureResult.store(
+                static_cast<std::uint32_t>(S_OK),
+                std::memory_order_relaxed);
+            directionalLightCapturePhase.store(
+                DirectionalLightCapturePhase::complete,
+                std::memory_order_release);
+            releaseWriter();
+        }
+
         struct DFLightContextBindingState
         {
             Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
@@ -3810,6 +4107,10 @@ namespace godrays::render
                     nativeDFLightCameraConstantBufferBytes)) {
                 return;
             }
+            advanceDirectionalLightConstantCapture(
+                context,
+                nativeDFLightConstantBuffer.Get(),
+                nativeDFLightDescription);
 
             if (gpuBindingWriter.test_and_set(std::memory_order_acquire)) {
                 gpuBindingContendedPublications.fetch_add(
@@ -4499,6 +4800,37 @@ namespace godrays::render
             snapshot.gpuBinding.comparisonSamplerAddressV,
             snapshot.gpuBinding.comparisonSamplerAddressW,
             snapshot.gpuBinding.comparisonFunction);
+        const auto& directionalConstants =
+            snapshot.gpuBinding.directionalLightConstants;
+        logging::info(
+            "DFLight directional constants [{}]: copyIssued={}, complete={}, failed={}, valid={}, attempts={}, pendingMaps={}, result=0x{:08X}, viewportRegister=[{},{},{},{}], eyeDirection=[[{},{},{},{}],[{},{},{},{}]], norm=[{},{}], eyeDifference={}, color=[{},{},{},{}].",
+            trigger ? trigger : "unknown",
+            directionalConstants.copyIssued,
+            directionalConstants.complete,
+            directionalConstants.failed,
+            directionalConstants.valid,
+            directionalConstants.attempts,
+            directionalConstants.pendingMaps,
+            directionalConstants.result,
+            directionalConstants.viewportScale[0],
+            directionalConstants.viewportScale[1],
+            directionalConstants.viewportScale[2],
+            directionalConstants.viewportScale[3],
+            directionalConstants.direction[0][0],
+            directionalConstants.direction[0][1],
+            directionalConstants.direction[0][2],
+            directionalConstants.direction[0][3],
+            directionalConstants.direction[1][0],
+            directionalConstants.direction[1][1],
+            directionalConstants.direction[1][2],
+            directionalConstants.direction[1][3],
+            directionalConstants.directionNorm[0],
+            directionalConstants.directionNorm[1],
+            directionalConstants.eyeDirectionDifference,
+            directionalConstants.color[0],
+            directionalConstants.color[1],
+            directionalConstants.color[2],
+            directionalConstants.color[3]);
         logging::info(
             "DFLight t5 packet [{}]: stable={}, packetCallInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, failure=[{},{}], packetBuilder=0x{:X}, slot={}, auxiliary=[{},{},{}], resourceId={}, remapped={}, resolvedEntry=0x{:X}, packetEntry=0x{:X}, packetEntryMatches={}, srv=0x{:X}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
             trigger ? trigger : "unknown",
