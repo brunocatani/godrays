@@ -77,6 +77,8 @@ namespace godrays::render
         constexpr std::uintptr_t cascadeProjectionPositionOffset = 0xA0;
         constexpr std::uintptr_t cascadeCameraCropOffset = 0x214;
         constexpr std::uintptr_t executorDispatchVtableOffset = 0x160;
+        constexpr float nativeProjectionHomogeneousTolerance = 1.0e-4F;
+        constexpr float nativeProjectionDeterminantTolerance = 1.0e-18F;
 
         constexpr std::array<std::uint8_t, 18>
             directionalShadowRenderPrologue{
@@ -485,6 +487,30 @@ namespace godrays::render
             return true;
         }
 
+        [[nodiscard]] bool isPopulatedNativeProjection(
+            const std::array<float, 16>& values) noexcept
+        {
+            if (!finiteValues(values) ||
+                std::fabs(values[3]) > nativeProjectionHomogeneousTolerance ||
+                std::fabs(values[7]) > nativeProjectionHomogeneousTolerance ||
+                std::fabs(values[11]) > nativeProjectionHomogeneousTolerance ||
+                std::fabs(values[15] - 1.0F) >
+                    nativeProjectionHomogeneousTolerance) {
+                return false;
+            }
+
+            const auto determinant =
+                values[0] *
+                    (values[5] * values[10] - values[6] * values[9]) -
+                values[1] *
+                    (values[4] * values[10] - values[6] * values[8]) +
+                values[2] *
+                    (values[4] * values[9] - values[5] * values[8]);
+            return std::isfinite(determinant) &&
+                std::fabs(determinant) >
+                    nativeProjectionDeterminantTolerance;
+        }
+
         [[nodiscard]] bool orderedLightSpaceBounds(
             const std::array<float, 6>& bounds) noexcept
         {
@@ -647,12 +673,7 @@ namespace godrays::render
                     finiteValues(cascade.nativeProjection);
                 cascade.nativeProjectionPopulated =
                     cascade.nativeProjectionFinite &&
-                    std::any_of(
-                        cascade.nativeProjection.begin(),
-                        cascade.nativeProjection.end(),
-                        [](float value) {
-                            return std::fabs(value) > 1.0e-12F;
-                        });
+                    isPopulatedNativeProjection(cascade.nativeProjection);
                 cascade.builderBasisFinite = builderDataReadable &&
                     std::all_of(
                         cascade.builderBasis.begin(),

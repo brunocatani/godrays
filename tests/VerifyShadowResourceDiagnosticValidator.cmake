@@ -614,6 +614,35 @@ if(completed_projection_capture_validator_result EQUAL 0 OR
 endif()
 
 string(REPLACE
+  "isPopulatedNativeProjection("
+  "removedPopulatedNativeProjectionValidation("
+  invalid_projection_population_validator_source
+  "${valid_source}")
+if(invalid_projection_population_validator_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing projection-population validator fixture")
+endif()
+set(unsafe_projection_population_validator_fixture
+  "${VALIDATOR_WORK_DIR}/missing_projection_population_validator.cpp")
+file(WRITE "${unsafe_projection_population_validator_fixture}"
+  "${invalid_projection_population_validator_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_projection_population_validator_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE projection_population_validator_result
+  ERROR_VARIABLE projection_population_validator_error)
+string(FIND "${projection_population_validator_error}"
+  "isPopulatedNativeProjection("
+  expected_projection_population_validator_rejection_at)
+if(projection_population_validator_result EQUAL 0 OR
+    expected_projection_population_validator_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the projection-population validator")
+endif()
+
+string(REPLACE
   "cascadeProjectionStoreIdentity"
   "removedCascadeProjectionStoreIdentity"
   invalid_projection_store_identity_source
