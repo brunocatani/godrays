@@ -29,6 +29,18 @@ namespace godrays::render
         std::array<DFLightCascadeMatrix, dFLightCascadeCount>;
     using DFLightEyeOrigin = std::array<float, 4>;
 
+    struct DFLightConstructionSnapshot
+    {
+        bool valid{};
+        std::uintptr_t camera{};
+        std::uint32_t cameraMode{};
+        float cameraScale{};
+        std::array<std::array<float, 4>, 3> cameraBasis{};
+        std::array<float, 4> cameraPosition{};
+        std::array<std::array<float, 16>, dFLightEyeCount>
+            eyeTransform{};
+    };
+
     struct DFLightDepthBindingSnapshot
     {
         bool stable{};
@@ -88,6 +100,7 @@ namespace godrays::render
         float shadowTexelScale{};
         std::array<std::array<float, 2>, 2> cascadeDepthRange{};
         StereoCameraSnapshot reconstructionCamera{};
+        DFLightConstructionSnapshot construction{};
         std::array<DFLightEyeOrigin, dFLightEyeCount> origin{};
         std::array<DFLightEyeMatrices, dFLightEyeCount> matrices{};
     };
@@ -190,6 +203,7 @@ namespace godrays::render
         std::array<float, 4> shadowFilter{};
         std::array<float, 2> viewportScale{};
         std::array<float, 2> depthUvScale{};
+        DFLightConstructionSnapshot construction{};
         std::array<DFLightEyeOrigin, dFLightEyeCount> origin{};
         std::array<DFLightEyeMatrices, dFLightEyeCount> matrices{};
         std::array<bool, dFLightEyeCount * dFLightCascadeCount>

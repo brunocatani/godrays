@@ -311,6 +311,36 @@ expect_dflight_rejection(
   "techniqueOriginOffset")
 
 string(REPLACE
+  "constructionMode3SourceIdentityRva =\n            0x029245DF"
+  "constructionMode3SourceIdentityRva =\n            0x029245E0"
+  wrong_construction_mode_identity_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_construction_mode_identity"
+  "${wrong_construction_mode_identity_source}"
+  "0x029245DF")
+
+string(REPLACE
+  "techniqueEyeTransformOffset = 0x310"
+  "techniqueEyeTransformOffset = 0x318"
+  wrong_construction_eye_transform_offset_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_construction_eye_transform_offset"
+  "${wrong_construction_eye_transform_offset_source}"
+  "techniqueEyeTransformOffset")
+
+string(REPLACE
+  "captureConstructionInputs("
+  "removedConstructionInputCapture("
+  missing_construction_capture_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_construction_capture"
+  "${missing_construction_capture_source}"
+  "captureConstructionInputs(")
+
+string(REPLACE
   "originalTechniqueSetup("
   "removedNativeTechniqueSetup("
   missing_original_source
