@@ -211,7 +211,7 @@ namespace
             godraysData.medium[10],
             godraysData.intensity);
         godrays::logging::info(
-            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, PSResourceDetourInstalled={}, PSResourceDetourOwned={}, PSSamplerDetourInstalled={}, PSSamplerDetourOwned={}, PSCreateDetourInstalled={}, PSCreateDetourOwned={}, PSBindDetourInstalled={}, PSBindDetourOwned={}, deferredCovered={}, implementations=[PSBind={},OM={},PSResources={},PSSamplers={}], windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, PSCreate=[0x{:X},0x{:X}], PSBindTargets=[0x{:X},0x{:X}], PSBindPatches=[0x{:X},0x{:X}], OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], PSResourceTargets=[0x{:X},0x{:X}], PSResourcePatches=[0x{:X},0x{:X}], PSSamplerTargets=[0x{:X},0x{:X}], PSSamplerPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, executorMask=0x{:X}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, transformContract={}, group=0x{:X}, commandContext=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
+            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, PSResourceDetourInstalled={}, PSResourceDetourOwned={}, PSSamplerDetourInstalled={}, PSSamplerDetourOwned={}, PSCreateDetourInstalled={}, PSCreateDetourOwned={}, PSBindDetourInstalled={}, PSBindDetourOwned={}, deferredCovered={}, implementations=[PSBind={},OM={},PSResources={},PSSamplers={}], windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, PSCreate=[0x{:X},0x{:X}], PSBindTargets=[0x{:X},0x{:X}], PSBindPatches=[0x{:X},0x{:X}], OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], PSResourceTargets=[0x{:X},0x{:X}], PSResourcePatches=[0x{:X},0x{:X}], PSSamplerTargets=[0x{:X},0x{:X}], PSSamplerPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, executorMask=0x{:X}, postProjectionCaptured={}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, transformContract={}, group=0x{:X}, commandContext=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
             trigger ? trigger : "unknown",
             shadow.installed,
             shadow.callOwned[0],
@@ -266,6 +266,7 @@ namespace
             shadow.callsites[2],
             shadow.schedulingPathMask,
             shadow.executorObservationPathMask,
+            shadow.postRenderCascadeProjectionCaptured,
             shadow.schedulingPathCounts[0],
             shadow.schedulingPathCounts[1],
             shadow.schedulingPathCounts[2],
@@ -324,7 +325,7 @@ namespace
             const auto& primary = cascade.primaryExecutor;
             const auto& secondary = cascade.secondaryExecutor;
             godrays::logging::info(
-                "Directional-shadow snapshot cascade {} data: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjection={},matrix={},position={},crop={},vectors={}], split={}, lightBounds=[{},{},{},{},{},{}], position=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
+                "Directional-shadow snapshot cascade {} data: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjectionFinite={},nativeProjectionPopulated={},matrix={},position={},crop={},vectors={}], split={}, lightBounds=[{},{},{},{},{},{}], position=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
                 index,
                 cascade.active,
                 cascade.readable,
@@ -332,6 +333,7 @@ namespace
                 cascade.lightSpaceBoundsFinite,
                 cascade.lightSpaceBoundsOrdered,
                 cascade.nativeProjectionFinite,
+                cascade.nativeProjectionPopulated,
                 cascade.transformFinite,
                 cascade.positionFinite,
                 cascade.cropFinite,

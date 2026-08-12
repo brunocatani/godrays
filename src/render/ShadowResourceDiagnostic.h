@@ -32,6 +32,7 @@ namespace godrays::render
         bool lightSpaceBoundsFinite{};
         bool lightSpaceBoundsOrdered{};
         bool nativeProjectionFinite{};
+        bool nativeProjectionPopulated{};
         bool transformFinite{};
         bool positionFinite{};
         bool cropFinite{};
@@ -137,6 +138,7 @@ namespace godrays::render
         std::uint32_t uniqueResources{};
         std::uint32_t schedulingPathMask{};
         std::uint32_t executorObservationPathMask{};
+        bool postRenderCascadeProjectionCaptured{};
         std::array<
             std::uint64_t,
             directionalShadowSchedulingPathCount>

@@ -347,6 +347,7 @@ namespace godrays::render
             schedulingPathCounts{};
         std::atomic<std::uint32_t> schedulingPathMask{};
         std::atomic<std::uint32_t> executorObservationPathMask{};
+        std::atomic<bool> postRenderCascadeProjectionCaptured{};
         std::atomic<std::uint64_t> latestProducerSequence{};
         std::atomic<bool> outputMergerInstallAttempted{};
         std::atomic<bool> outputMergerDetourInstalled{};
@@ -583,6 +584,14 @@ namespace godrays::render
                     orderedLightSpaceBounds(cascade.lightSpaceBounds);
                 cascade.nativeProjectionFinite = entryDataReadable &&
                     finiteValues(cascade.nativeProjection);
+                cascade.nativeProjectionPopulated =
+                    cascade.nativeProjectionFinite &&
+                    std::any_of(
+                        cascade.nativeProjection.begin(),
+                        cascade.nativeProjection.end(),
+                        [](float value) {
+                            return std::fabs(value) > 1.0e-12F;
+                        });
                 cascade.transformFinite = cameraDataReadable &&
                     finiteValues(cascade.lightTransform);
                 cascade.positionFinite = cameraDataReadable &&
@@ -628,7 +637,7 @@ namespace godrays::render
             const DirectionalShadowCascadeSnapshot& cascade) noexcept
         {
             logging::info(
-                "Directional-shadow cascade transform [{}:{}]: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjection={},matrix={},position={},crop={},vectors={}], camera=0x{:X}, split={}, lightBounds=[{},{},{},{},{},{}], position=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
+                "Directional-shadow cascade transform [{}:{}]: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjectionFinite={},nativeProjectionPopulated={},matrix={},position={},crop={},vectors={}], camera=0x{:X}, split={}, lightBounds=[{},{},{},{},{},{}], position=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
                 context ? context : "unknown",
                 index,
                 cascade.active,
@@ -637,6 +646,7 @@ namespace godrays::render
                 cascade.lightSpaceBoundsFinite,
                 cascade.lightSpaceBoundsOrdered,
                 cascade.nativeProjectionFinite,
+                cascade.nativeProjectionPopulated,
                 cascade.transformFinite,
                 cascade.positionFinite,
                 cascade.cropFinite,
@@ -2576,6 +2586,62 @@ namespace godrays::render
             }
         }
 
+        void captureCompletedCascadeProjection(
+            std::uint32_t sourceIndex,
+            std::uintptr_t group,
+            std::uintptr_t commandContext,
+            std::uint32_t cascadeMask) noexcept
+        {
+            if (postRenderCascadeProjectionCaptured.load(
+                    std::memory_order_acquire)) {
+                return;
+            }
+
+            GroupObservation completedGroup;
+            if (!observeGroup(
+                    group,
+                    commandContext,
+                    cascadeMask,
+                    completedGroup)) {
+                return;
+            }
+            const auto populated = std::any_of(
+                completedGroup.cascades.begin(),
+                completedGroup.cascades.begin() + completedGroup.cascadeCount,
+                [](const auto& cascade) {
+                    return cascade.active &&
+                        cascade.nativeProjectionPopulated;
+                });
+            if (!populated) {
+                return;
+            }
+
+            recordGroupObservation(sourceIndex, completedGroup);
+            bool expected{};
+            if (!postRenderCascadeProjectionCaptured.compare_exchange_strong(
+                    expected,
+                    true,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                return;
+            }
+
+            logging::info(
+                "Captured populated native cascade projections after the retained directional-shadow renderer returned: group=0x{:X}, entries=0x{:X}, cascadeMask=0x{:X}, cascades={}.",
+                completedGroup.group,
+                completedGroup.entries,
+                completedGroup.cascadeMask,
+                completedGroup.cascadeCount);
+            for (std::uint32_t index = 0;
+                 index < completedGroup.cascadeCount;
+                 ++index) {
+                logCascadeTransformObservation(
+                    "post-render",
+                    index,
+                    completedGroup.cascades[index]);
+            }
+        }
+
         void invokeDirectionalShadowHook(
             std::uint32_t sourceIndex,
             std::uintptr_t group,
@@ -2632,6 +2698,11 @@ namespace godrays::render
                     commandContext,
                     cascadeMask,
                     renderMode);
+                captureCompletedCascadeProjection(
+                    sourceIndex,
+                    group,
+                    commandContext,
+                    cascadeMask);
             }
         }
 
@@ -3058,6 +3129,9 @@ namespace godrays::render
         result.executorObservationPathMask =
             executorObservationPathMask.load(
                 std::memory_order_relaxed);
+        result.postRenderCascadeProjectionCaptured =
+            postRenderCascadeProjectionCaptured.load(
+                std::memory_order_acquire);
         for (std::size_t index = 0;
              index < schedulingPathCounts.size();
              ++index) {

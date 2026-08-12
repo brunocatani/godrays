@@ -468,6 +468,36 @@ if(native_projection_offset_validator_result EQUAL 0 OR
 endif()
 
 string(REPLACE
+  "captureCompletedCascadeProjection("
+  "removedCompletedCascadeProjectionCapture("
+  invalid_completed_projection_capture_source
+  "${valid_source}")
+if(invalid_completed_projection_capture_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing completed-projection capture fixture")
+endif()
+set(unsafe_completed_projection_capture_fixture
+  "${VALIDATOR_WORK_DIR}/missing_completed_projection_capture.cpp")
+file(WRITE "${unsafe_completed_projection_capture_fixture}"
+  "${invalid_completed_projection_capture_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_completed_projection_capture_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE completed_projection_capture_validator_result
+  OUTPUT_VARIABLE completed_projection_capture_validator_output
+  ERROR_VARIABLE completed_projection_capture_validator_error)
+string(FIND "${completed_projection_capture_validator_error}"
+  "captureCompletedCascadeProjection("
+  expected_completed_projection_capture_rejection_at)
+if(completed_projection_capture_validator_result EQUAL 0 OR
+    expected_completed_projection_capture_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the completed-projection capture")
+endif()
+
+string(REPLACE
   "cascadeProjectionStoreIdentity"
   "removedCascadeProjectionStoreIdentity"
   invalid_projection_store_identity_source
