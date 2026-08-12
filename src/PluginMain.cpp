@@ -325,7 +325,7 @@ namespace
             const auto& primary = cascade.primaryExecutor;
             const auto& secondary = cascade.secondaryExecutor;
             godrays::logging::info(
-                "Directional-shadow snapshot cascade {} data: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjectionFinite={},nativeProjectionPopulated={},matrix={},position={},crop={},vectors={}], split={}, lightBounds=[{},{},{},{},{},{}], position=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
+                "Directional-shadow snapshot cascade {} data: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjectionFinite={},nativeProjectionPopulated={},builderBasis={},builderPosition={},nodeMatrix={},nodePosition={},crop={},vectors={}], split={}, lightBounds=[{},{},{},{},{},{}], nodePosition=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
                 index,
                 cascade.active,
                 cascade.readable,
@@ -334,6 +334,8 @@ namespace
                 cascade.lightSpaceBoundsOrdered,
                 cascade.nativeProjectionFinite,
                 cascade.nativeProjectionPopulated,
+                cascade.builderBasisFinite,
+                cascade.builderPositionFinite,
                 cascade.transformFinite,
                 cascade.positionFinite,
                 cascade.cropFinite,
@@ -358,6 +360,21 @@ namespace
                 cascade.quantizedBounds[1],
                 cascade.quantizedBounds[2],
                 cascade.quantizedBounds[3]);
+            godrays::logging::info(
+                "Directional-shadow snapshot cascade {} projection builder input: basis=[[{},{},{}],[{},{},{}],[{},{},{}]], position=[{},{},{}].",
+                index,
+                cascade.builderBasis[0][0],
+                cascade.builderBasis[0][1],
+                cascade.builderBasis[0][2],
+                cascade.builderBasis[1][0],
+                cascade.builderBasis[1][1],
+                cascade.builderBasis[1][2],
+                cascade.builderBasis[2][0],
+                cascade.builderBasis[2][1],
+                cascade.builderBasis[2][2],
+                cascade.builderPosition[0],
+                cascade.builderPosition[1],
+                cascade.builderPosition[2]);
             godrays::logging::info(
                 "Directional-shadow snapshot cascade {} native projection: rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
                 index,

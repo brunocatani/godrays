@@ -33,6 +33,8 @@ namespace godrays::render
         bool lightSpaceBoundsOrdered{};
         bool nativeProjectionFinite{};
         bool nativeProjectionPopulated{};
+        bool builderBasisFinite{};
+        bool builderPositionFinite{};
         bool transformFinite{};
         bool positionFinite{};
         bool cropFinite{};
@@ -41,6 +43,8 @@ namespace godrays::render
         float splitDistance{};
         std::array<float, 6> lightSpaceBounds{};
         std::array<float, 16> nativeProjection{};
+        std::array<std::array<float, 3>, 3> builderBasis{};
+        std::array<float, 3> builderPosition{};
         std::array<float, 12> lightTransform{};
         std::array<float, 3> lightPosition{};
         std::array<float, 4> cropLimits{};

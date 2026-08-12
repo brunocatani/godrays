@@ -50,6 +50,9 @@ namespace godrays::render
         constexpr std::uintptr_t cascadeCameraCropWriteRva = 0x290F591;
         constexpr std::uintptr_t cascadeProjectionBuilderCallRva =
             0x2932134;
+        constexpr std::uintptr_t cascadeProjectionBasisReadRva = 0x286F420;
+        constexpr std::uintptr_t cascadeProjectionPositionReadRva =
+            0x286F5E7;
         constexpr std::uintptr_t cascadeProjectionStoreRva = 0x286F74E;
 
         constexpr std::uintptr_t cascadeCountOffset = 0x190;
@@ -69,6 +72,9 @@ namespace godrays::render
         constexpr std::uintptr_t cascadeQuantizedBoundsOffset = 0xE8;
         constexpr std::uintptr_t cascadeCameraTransformOffset = 0x30;
         constexpr std::uintptr_t cascadeCameraPositionOffset = 0x60;
+        constexpr std::uintptr_t cascadeProjectionBasisOffset = 0x70;
+        constexpr std::uintptr_t cascadeProjectionBasisStride = 0x10;
+        constexpr std::uintptr_t cascadeProjectionPositionOffset = 0xA0;
         constexpr std::uintptr_t cascadeCameraCropOffset = 0x214;
         constexpr std::uintptr_t executorDispatchVtableOffset = 0x160;
 
@@ -135,8 +141,48 @@ namespace godrays::render
                 0x88, 0x44, 0x24, 0x20,
                 0xE8, 0xF8, 0xD1, 0xF3, 0xFF
             };
+        // Raw 0x14286F420..0x14286F4A1. The retained builder copies three
+        // xyz basis vectors from camera +0x70/+0x80/+0x90 before calling the
+        // pure matrix helper.
+        constexpr std::array<std::uint8_t, 130>
+            cascadeProjectionBasisReadIdentity{
+                0xF3, 0x41, 0x0F, 0x10, 0x48, 0x70,
+                0xF3, 0x0F, 0x11, 0x44, 0x24, 0x78,
+                0xF3, 0x41, 0x0F, 0x10, 0x40, 0x74,
+                0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x60,
+                0xF3, 0x41, 0x0F, 0x10, 0x48, 0x78,
+                0xF3, 0x0F, 0x11, 0x44, 0x24, 0x64,
+                0xF3, 0x41, 0x0F, 0x10, 0x80, 0x80, 0x00, 0x00, 0x00,
+                0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x68,
+                0xF3, 0x41, 0x0F, 0x10, 0x88, 0x84, 0x00, 0x00, 0x00,
+                0xF3, 0x0F, 0x11, 0x44, 0x24, 0x40,
+                0xF3, 0x41, 0x0F, 0x10, 0x80, 0x88, 0x00, 0x00, 0x00,
+                0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x44,
+                0xF3, 0x41, 0x0F, 0x10, 0x88, 0x90, 0x00, 0x00, 0x00,
+                0xF3, 0x0F, 0x11, 0x44, 0x24, 0x48,
+                0xF3, 0x41, 0x0F, 0x10, 0x80, 0x94, 0x00, 0x00, 0x00,
+                0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x50,
+                0xF3, 0x41, 0x0F, 0x10, 0x88, 0x98, 0x00, 0x00, 0x00,
+                0xF3, 0x0F, 0x11, 0x44, 0x24, 0x54,
+                0x4C, 0x8D, 0x45, 0x90
+            };
+        // Raw 0x14286F5E7..0x14286F624. The first translation-dot-product
+        // block reads camera +0xA0/+0xA4/+0xA8.
+        constexpr std::array<std::uint8_t, 62>
+            cascadeProjectionPositionReadIdentity{
+                0xF3, 0x0F, 0x10, 0x54, 0x24, 0x50,
+                0xF3, 0x0F, 0x10, 0x44, 0x24, 0x54,
+                0xF3, 0x0F, 0x59, 0x93, 0xA0, 0x00, 0x00, 0x00,
+                0xF3, 0x0F, 0x59, 0x83, 0xA4, 0x00, 0x00, 0x00,
+                0xF3, 0x0F, 0x10, 0x4C, 0x24, 0x58,
+                0xF3, 0x0F, 0x10, 0x5C, 0x24, 0x60,
+                0xF3, 0x0F, 0x58, 0xD0,
+                0xF3, 0x0F, 0x59, 0x8B, 0xA8, 0x00, 0x00, 0x00,
+                0xF3, 0x0F, 0x10, 0x44, 0x24, 0x44,
+                0xF3, 0x0F, 0x58, 0xD1
+            };
         // Raw 0x14286F74E..0x14286F79C. These four stores publish the
-        // builder's complete 4x4 native world-to-shadow-texture matrix at
+        // builder's complete 4x4 native projection product at
         // entry +0x00..+0x3F before the camera pointer at entry +0x40.
         constexpr std::array<std::uint8_t, 79>
             cascadeProjectionStoreIdentity{
@@ -574,6 +620,21 @@ namespace godrays::render
                     readProcessValue(
                         cascade.camera + cascadeCameraCropOffset,
                         cascade.cropLimits);
+                auto builderDataReadable = entryDataReadable &&
+                    plausiblePointer(cascade.camera);
+                for (std::size_t basis = 0;
+                     basis < cascade.builderBasis.size();
+                     ++basis) {
+                    builderDataReadable = builderDataReadable &&
+                        readProcessValue(
+                            cascade.camera + cascadeProjectionBasisOffset +
+                                basis * cascadeProjectionBasisStride,
+                            cascade.builderBasis[basis]);
+                }
+                builderDataReadable = builderDataReadable &&
+                    readProcessValue(
+                        cascade.camera + cascadeProjectionPositionOffset,
+                        cascade.builderPosition);
 
                 cascade.splitFinite = ownerDataReadable &&
                     std::isfinite(cascade.splitDistance);
@@ -592,6 +653,15 @@ namespace godrays::render
                         [](float value) {
                             return std::fabs(value) > 1.0e-12F;
                         });
+                cascade.builderBasisFinite = builderDataReadable &&
+                    std::all_of(
+                        cascade.builderBasis.begin(),
+                        cascade.builderBasis.end(),
+                        [](const auto& basis) {
+                            return finiteValues(basis);
+                        });
+                cascade.builderPositionFinite = builderDataReadable &&
+                    finiteValues(cascade.builderPosition);
                 cascade.transformFinite = cameraDataReadable &&
                     finiteValues(cascade.lightTransform);
                 cascade.positionFinite = cameraDataReadable &&
@@ -606,6 +676,8 @@ namespace godrays::render
                     cascade.splitFinite &&
                     cascade.lightSpaceBoundsFinite &&
                     cascade.nativeProjectionFinite &&
+                    cascade.builderBasisFinite &&
+                    cascade.builderPositionFinite &&
                     cascade.transformFinite &&
                     cascade.positionFinite &&
                     cascade.cropFinite &&
@@ -637,7 +709,7 @@ namespace godrays::render
             const DirectionalShadowCascadeSnapshot& cascade) noexcept
         {
             logging::info(
-                "Directional-shadow cascade transform [{}:{}]: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjectionFinite={},nativeProjectionPopulated={},matrix={},position={},crop={},vectors={}], camera=0x{:X}, split={}, lightBounds=[{},{},{},{},{},{}], position=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
+                "Directional-shadow cascade transform [{}:{}]: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjectionFinite={},nativeProjectionPopulated={},builderBasis={},builderPosition={},nodeMatrix={},nodePosition={},crop={},vectors={}], camera=0x{:X}, split={}, lightBounds=[{},{},{},{},{},{}], nodePosition=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
                 context ? context : "unknown",
                 index,
                 cascade.active,
@@ -647,6 +719,8 @@ namespace godrays::render
                 cascade.lightSpaceBoundsOrdered,
                 cascade.nativeProjectionFinite,
                 cascade.nativeProjectionPopulated,
+                cascade.builderBasisFinite,
+                cascade.builderPositionFinite,
                 cascade.transformFinite,
                 cascade.positionFinite,
                 cascade.cropFinite,
@@ -672,6 +746,22 @@ namespace godrays::render
                 cascade.quantizedBounds[1],
                 cascade.quantizedBounds[2],
                 cascade.quantizedBounds[3]);
+            logging::info(
+                "Directional-shadow cascade projection builder input [{}:{}]: basis=[[{},{},{}],[{},{},{}],[{},{},{}]], position=[{},{},{}].",
+                context ? context : "unknown",
+                index,
+                cascade.builderBasis[0][0],
+                cascade.builderBasis[0][1],
+                cascade.builderBasis[0][2],
+                cascade.builderBasis[1][0],
+                cascade.builderBasis[1][1],
+                cascade.builderBasis[1][2],
+                cascade.builderBasis[2][0],
+                cascade.builderBasis[2][1],
+                cascade.builderBasis[2][2],
+                cascade.builderPosition[0],
+                cascade.builderPosition[1],
+                cascade.builderPosition[2]);
             logging::info(
                 "Directional-shadow cascade native projection [{}:{}]: rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
                 context ? context : "unknown",
@@ -2792,6 +2882,12 @@ namespace godrays::render
                 runtime::matchesProcessBytes(
                     moduleBase + cascadeProjectionBuilderCallRva,
                     cascadeProjectionBuilderCallIdentity) &&
+                runtime::matchesProcessBytes(
+                    moduleBase + cascadeProjectionBasisReadRva,
+                    cascadeProjectionBasisReadIdentity) &&
+                runtime::matchesProcessBytes(
+                    moduleBase + cascadeProjectionPositionReadRva,
+                    cascadeProjectionPositionReadIdentity) &&
                 runtime::matchesProcessBytes(
                     moduleBase + cascadeProjectionStoreRva,
                     cascadeProjectionStoreIdentity);

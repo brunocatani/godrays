@@ -468,6 +468,122 @@ if(native_projection_offset_validator_result EQUAL 0 OR
 endif()
 
 string(REPLACE
+  "cascadeProjectionBasisOffset = 0x70"
+  "cascadeProjectionBasisOffset = 0x60"
+  invalid_projection_basis_offset_source
+  "${valid_source}")
+if(invalid_projection_basis_offset_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong projection-basis offset fixture")
+endif()
+set(unsafe_projection_basis_offset_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_projection_basis_offset.cpp")
+file(WRITE "${unsafe_projection_basis_offset_fixture}"
+  "${invalid_projection_basis_offset_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_projection_basis_offset_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE projection_basis_offset_validator_result
+  ERROR_VARIABLE projection_basis_offset_validator_error)
+string(FIND "${projection_basis_offset_validator_error}"
+  "cascadeProjectionBasisOffset = 0x70"
+  expected_projection_basis_offset_rejection_at)
+if(projection_basis_offset_validator_result EQUAL 0 OR
+    expected_projection_basis_offset_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong projection-basis offset")
+endif()
+
+string(REPLACE
+  "cascadeProjectionPositionOffset = 0xA0"
+  "cascadeProjectionPositionOffset = 0x90"
+  invalid_projection_position_offset_source
+  "${valid_source}")
+if(invalid_projection_position_offset_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong projection-position offset fixture")
+endif()
+set(unsafe_projection_position_offset_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_projection_position_offset.cpp")
+file(WRITE "${unsafe_projection_position_offset_fixture}"
+  "${invalid_projection_position_offset_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_projection_position_offset_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE projection_position_offset_validator_result
+  ERROR_VARIABLE projection_position_offset_validator_error)
+string(FIND "${projection_position_offset_validator_error}"
+  "cascadeProjectionPositionOffset = 0xA0"
+  expected_projection_position_offset_rejection_at)
+if(projection_position_offset_validator_result EQUAL 0 OR
+    expected_projection_position_offset_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong projection-position offset")
+endif()
+
+string(REPLACE
+  "cascadeProjectionBasisReadIdentity"
+  "removedCascadeProjectionBasisReadIdentity"
+  invalid_projection_basis_identity_source
+  "${valid_source}")
+if(invalid_projection_basis_identity_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing projection-basis identity fixture")
+endif()
+set(unsafe_projection_basis_identity_fixture
+  "${VALIDATOR_WORK_DIR}/missing_projection_basis_identity.cpp")
+file(WRITE "${unsafe_projection_basis_identity_fixture}"
+  "${invalid_projection_basis_identity_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_projection_basis_identity_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE projection_basis_identity_validator_result
+  ERROR_VARIABLE projection_basis_identity_validator_error)
+string(FIND "${projection_basis_identity_validator_error}"
+  "cascadeProjectionBasisReadIdentity"
+  expected_projection_basis_identity_rejection_at)
+if(projection_basis_identity_validator_result EQUAL 0 OR
+    expected_projection_basis_identity_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the projection-basis identity")
+endif()
+
+string(REPLACE
+  "cascadeProjectionPositionReadIdentity"
+  "removedCascadeProjectionPositionReadIdentity"
+  invalid_projection_position_identity_source
+  "${valid_source}")
+if(invalid_projection_position_identity_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing projection-position identity fixture")
+endif()
+set(unsafe_projection_position_identity_fixture
+  "${VALIDATOR_WORK_DIR}/missing_projection_position_identity.cpp")
+file(WRITE "${unsafe_projection_position_identity_fixture}"
+  "${invalid_projection_position_identity_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_projection_position_identity_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE projection_position_identity_validator_result
+  ERROR_VARIABLE projection_position_identity_validator_error)
+string(FIND "${projection_position_identity_validator_error}"
+  "cascadeProjectionPositionReadIdentity"
+  expected_projection_position_identity_rejection_at)
+if(projection_position_identity_validator_result EQUAL 0 OR
+    expected_projection_position_identity_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the projection-position identity")
+endif()
+
+string(REPLACE
   "captureCompletedCascadeProjection("
   "removedCompletedCascadeProjectionCapture("
   invalid_completed_projection_capture_source
