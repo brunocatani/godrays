@@ -88,10 +88,13 @@ namespace godrays::render
         constexpr std::size_t depthUvScaleMetadataOffset = 0x67;
         constexpr std::size_t techniqueOriginOffset = 0x390;
         constexpr std::size_t passShadowContextHandleOffset = 0x38;
-        constexpr std::size_t inlineProducerViewProviderOffset = 0x8;
+        constexpr std::size_t inlineProducerViewOwnerOffset = 0x0;
+        constexpr std::size_t inlineProducerViewProviderOffset = 0xB8;
         constexpr std::size_t inlineProducerViewDispatchOffset = 0x20;
         constexpr std::size_t inlineProducerBaseTransformOffset = 0x250;
         constexpr std::size_t inlineProducerSourceVectorStride = 0x0C;
+        constexpr std::uint32_t alternateInlineProducerDescriptorMask =
+            0x01000000;
         constexpr std::size_t originComponentCount = 3;
         constexpr std::size_t originFloatCount =
             dFLightEyeCount * originComponentCount;
@@ -229,12 +232,49 @@ namespace godrays::render
             std::byte{ 0x11 }, std::byte{ 0x4C }, std::byte{ 0x82 }, std::byte{ 0x0C }
         };
 
-        // Fallout4VR.exe 1.2.72.0 raw slot-3 instructions identify the
-        // active metadata +0x61 DFLight producer. It selects semantic 9,
-        // reads the +0x250 base transform and two +0x390 source vectors,
-        // obtains the live view transform through [pass+0x38]+0x8 vslot 4,
-        // then writes two three-row matrix blocks to the selected staging
+        // Fallout4VR.exe 1.2.72.0 raw slot-3 instructions identify both
+        // metadata +0x61 producer branches. Descriptor 0x01200202 has bit 18
+        // clear, so the first branch stores a zero selector and is skipped at
+        // 0x14292389A. Its bit 24 is set, selecting the alternate producer:
+        // [pass+0x38] -> [0] -> [+0xB8], vslot 4. The alternate branch uses
+        // the shared +0x250 transform and paired +0x390 origin vectors, then
+        // writes its three-row matrix blocks to the metadata-selected staging
         // location. These disjoint identities gate every producer read below.
+        constexpr std::uintptr_t inlineProducerProviderIdentityRva =
+            0x02922F27;
+        constexpr std::array<std::uint8_t, 45>
+            inlineProducerProviderIdentity{
+                0x4D, 0x8B, 0x44, 0x24, 0x38, 0x41, 0x0F, 0x28,
+                0xD6, 0x49, 0x8B, 0x00, 0x48, 0x8B, 0x90, 0xB8,
+                0x00, 0x00, 0x00, 0x49, 0x8B, 0x86, 0xC0, 0x03,
+                0x00, 0x00, 0x48, 0x8B, 0x88, 0xA0, 0x01, 0x00,
+                0x00, 0x41, 0x8B, 0xC7, 0x48, 0x89, 0x55, 0xE0,
+                0x25, 0x00, 0x00, 0x04, 0x00
+            };
+        constexpr std::uintptr_t inlineProducerBit18RouteIdentityRva =
+            0x02922F4F;
+        constexpr std::array<std::uint8_t, 95>
+            inlineProducerBit18RouteIdentity{
+                0x25, 0x00, 0x00, 0x04, 0x00, 0x89, 0x45, 0xD0,
+                0xF3, 0x44, 0x0F, 0x10, 0x49, 0x14, 0x41, 0x0F,
+                0x28, 0xC1, 0x45, 0x0F, 0x28, 0xF9, 0xF3, 0x0F,
+                0x5C, 0x41, 0x10, 0xF3, 0x44, 0x0F, 0x59, 0x79,
+                0x10, 0xB9, 0x02, 0x00, 0x00, 0x00, 0xF3, 0x0F,
+                0x5E, 0xD0, 0x41, 0x0F, 0x28, 0xC1, 0xF3, 0x41,
+                0x0F, 0x59, 0xC1, 0xF3, 0x44, 0x0F, 0x59, 0xFA,
+                0xF3, 0x0F, 0x11, 0x55, 0x10, 0xF3, 0x0F, 0x59,
+                0xC2, 0xF3, 0x41, 0x0F, 0x5C, 0xC7, 0xF3, 0x41,
+                0x0F, 0x5E, 0xC1, 0x0F, 0x28, 0xC8, 0x0F, 0xC6,
+                0xC9, 0x00, 0x0F, 0x5D, 0x0D, 0x78, 0xC5, 0x79,
+                0x00, 0x0F, 0x84, 0x75, 0x01, 0x00, 0x00
+            };
+        constexpr std::uintptr_t inlineProducerZeroFlagIdentityRva =
+            0x02923123;
+        constexpr std::array<std::uint8_t, 14>
+            inlineProducerZeroFlagIdentity{
+                0xC6, 0x85, 0x80, 0x02, 0x00, 0x00, 0x00, 0x41,
+                0x0F, 0xBA, 0xE7, 0x19, 0x0F, 0x83
+            };
         constexpr std::uintptr_t inlineProducerSelectionIdentityRva =
             0x0292377F;
         constexpr std::array<std::uint8_t, 42>
@@ -282,23 +322,27 @@ namespace godrays::render
                 0x95, 0x00, 0x01, 0x00, 0x00
             };
         constexpr std::uintptr_t inlineProducerViewIdentityRva =
-            0x0292389A;
-        constexpr std::array<std::uint8_t, 44> inlineProducerViewIdentity{
-            0x44, 0x38, 0xA5, 0x80, 0x02, 0x00, 0x00, 0x0F,
-            0x84, 0x0E, 0x03, 0x00, 0x00, 0x4C, 0x8B, 0xB5,
-            0x78, 0x02, 0x00, 0x00, 0x4C, 0x8D, 0x44, 0x24,
-            0x70, 0x33, 0xD2, 0x49, 0x8B, 0x46, 0x38, 0x48,
-            0x8B, 0x78, 0x08, 0x48, 0x8B, 0xCF, 0x48, 0x8B,
-            0x07, 0xFF, 0x50, 0x20
+            0x02923DF0;
+        constexpr std::array<std::uint8_t, 16> inlineProducerViewIdentity{
+            0x48, 0x8B, 0x07, 0x8B, 0xD1, 0x4C, 0x8D, 0x44,
+            0x24, 0x70, 0x48, 0x8B, 0xCF, 0xFF, 0x50, 0x20
         };
+        constexpr std::uintptr_t inlineProducerBit24RouteIdentityRva =
+            0x02923D0F;
+        constexpr std::array<std::uint8_t, 11>
+            inlineProducerBit24RouteIdentity{
+                0x41, 0x0F, 0xBA, 0xE7, 0x18, 0x0F, 0x83, 0xAD,
+                0x05, 0x00, 0x00
+            };
         constexpr std::uintptr_t inlineProducerOutputIdentityRva =
-            0x02923A83;
-        constexpr std::array<std::uint8_t, 36> inlineProducerOutputIdentity{
+            0x02923F02;
+        constexpr std::array<std::uint8_t, 48> inlineProducerOutputIdentity{
             0x0F, 0xC6, 0xC8, 0x88, 0x0F, 0xC6, 0xD0, 0xDD,
-            0x0F, 0x28, 0x65, 0x70, 0x0F, 0x29, 0x0C, 0x86,
-            0x0F, 0x29, 0x54, 0x86, 0x10, 0x44, 0x0F, 0x29,
-            0x4C, 0x86, 0x20, 0x49, 0xFF, 0xCD, 0x0F, 0x85,
-            0xD9, 0xFE, 0xFF, 0xFF
+            0x44, 0x0F, 0xC6, 0xCC, 0x88, 0x0F, 0x29, 0x0C,
+            0x9E, 0x0F, 0x29, 0x54, 0x9E, 0x10, 0x44, 0x0F,
+            0x29, 0x4C, 0x9E, 0x20, 0x48, 0x8B, 0x07, 0x8B,
+            0x95, 0x80, 0x02, 0x00, 0x00, 0x4C, 0x8D, 0x44,
+            0x24, 0x70, 0x48, 0x8B, 0xCF, 0xFF, 0x50, 0x20
         };
 
         constexpr std::array<std::byte, 45> packetSetupIdentity{
@@ -1057,10 +1101,15 @@ namespace godrays::render
         [[nodiscard]] bool captureInlineProducerInputs(
             const void* pass,
             const void* techniqueState,
+            std::uint32_t descriptor,
             DFLightInlineProducerSnapshot& output) noexcept
         {
             output = {};
+            if ((descriptor & alternateInlineProducerDescriptorMask) == 0) {
+                return false;
+            }
             std::uintptr_t shadowContextHandle{};
+            std::uintptr_t viewOwner{};
             std::uintptr_t viewProviderVtable{};
             if (!readValue(
                     pass,
@@ -1068,6 +1117,10 @@ namespace godrays::render
                     shadowContextHandle) ||
                 !readValue(
                     reinterpret_cast<const void*>(shadowContextHandle),
+                    inlineProducerViewOwnerOffset,
+                    viewOwner) ||
+                !readValue(
+                    reinterpret_cast<const void*>(viewOwner),
                     inlineProducerViewProviderOffset,
                     output.viewProvider) ||
                 !readValue(
@@ -2476,6 +2529,7 @@ namespace godrays::render
                 (void)captureInlineProducerInputs(
                     pass,
                     techniqueState,
+                    descriptor,
                     producer);
             }
             originalTechniqueSetup(
@@ -3096,6 +3150,18 @@ namespace godrays::render
             inlineProducerSourceIdentityRva +
                     inlineProducerSourceIdentity.size() >
                 executableImageSize ||
+            inlineProducerProviderIdentityRva +
+                    inlineProducerProviderIdentity.size() >
+                executableImageSize ||
+            inlineProducerBit18RouteIdentityRva +
+                    inlineProducerBit18RouteIdentity.size() >
+                executableImageSize ||
+            inlineProducerZeroFlagIdentityRva +
+                    inlineProducerZeroFlagIdentity.size() >
+                executableImageSize ||
+            inlineProducerBit24RouteIdentityRva +
+                    inlineProducerBit24RouteIdentity.size() >
+                executableImageSize ||
             inlineProducerViewIdentityRva +
                     inlineProducerViewIdentity.size() >
                 executableImageSize ||
@@ -3182,6 +3248,18 @@ namespace godrays::render
             !exactExecutableIdentity(
                 inlineProducerSourceIdentityRva,
                 inlineProducerSourceIdentity) ||
+            !exactExecutableIdentity(
+                inlineProducerProviderIdentityRva,
+                inlineProducerProviderIdentity) ||
+            !exactExecutableIdentity(
+                inlineProducerBit18RouteIdentityRva,
+                inlineProducerBit18RouteIdentity) ||
+            !exactExecutableIdentity(
+                inlineProducerZeroFlagIdentityRva,
+                inlineProducerZeroFlagIdentity) ||
+            !exactExecutableIdentity(
+                inlineProducerBit24RouteIdentityRva,
+                inlineProducerBit24RouteIdentity) ||
             !exactExecutableIdentity(
                 inlineProducerViewIdentityRva,
                 inlineProducerViewIdentity) ||
@@ -3342,14 +3420,18 @@ namespace godrays::render
         protectionRestored.store(true, std::memory_order_release);
         installed.store(true, std::memory_order_release);
         logging::info(
-            "Installed verified Fallout4VR DFLight shadow diagnostics (slot-2 cell=0x{:X}, slot-3 cell=0x{:X}, packet PS callsites=[t3=0x{:X},t5=0x{:X}], packet stage=0x{:X}, inline producer identities=[selection=0x{:X},source=0x{:X},view=0x{:X},output=0x{:X}]).",
+            "Installed verified Fallout4VR DFLight shadow diagnostics (slot-2 cell=0x{:X}, slot-3 cell=0x{:X}, packet PS callsites=[t3=0x{:X},t5=0x{:X}], packet stage=0x{:X}, alternate inline producer identities=[provider=0x{:X},bit18=0x{:X},zero=0x{:X},selection=0x{:X},source=0x{:X},bit24=0x{:X},view=0x{:X},output=0x{:X}]).",
             reinterpret_cast<std::uintptr_t>(packetCell),
             reinterpret_cast<std::uintptr_t>(techniqueCell),
             pixelDepthPacketCallsite,
             pixelShadowPacketCallsite,
             expectedPacketResourceStage,
+            moduleBase + inlineProducerProviderIdentityRva,
+            moduleBase + inlineProducerBit18RouteIdentityRva,
+            moduleBase + inlineProducerZeroFlagIdentityRva,
             moduleBase + inlineProducerSelectionIdentityRva,
             moduleBase + inlineProducerSourceIdentityRva,
+            moduleBase + inlineProducerBit24RouteIdentityRva,
             moduleBase + inlineProducerViewIdentityRva,
             moduleBase + inlineProducerOutputIdentityRva);
         return true;

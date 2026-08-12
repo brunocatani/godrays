@@ -44,10 +44,14 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "depthUvScaleMetadataOffset = 0x67"
       "techniqueOriginOffset = 0x390"
       "passShadowContextHandleOffset = 0x38"
-      "inlineProducerViewProviderOffset = 0x8"
+      "inlineProducerViewOwnerOffset = 0x0"
+      "inlineProducerViewProviderOffset = 0xB8"
       "inlineProducerViewDispatchOffset = 0x20"
       "inlineProducerBaseTransformOffset = 0x250"
       "inlineProducerSourceVectorStride = 0x0C"
+      "alternateInlineProducerDescriptorMask ="
+      "0x01000000"
+      "(descriptor & alternateInlineProducerDescriptorMask) == 0"
       "viewportScaleIdentityRva = 0x0292286F"
       "depthUvScaleIdentityRva = 0x02922903"
       "shadowFilterIdentityRva = 0x02923702"
@@ -56,10 +60,18 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "0x0292377F"
       "inlineProducerSourceIdentityRva ="
       "0x029237AD"
+      "inlineProducerProviderIdentityRva ="
+      "0x02922F27"
+      "inlineProducerBit18RouteIdentityRva ="
+      "0x02922F4F"
+      "inlineProducerZeroFlagIdentityRva ="
+      "0x02923123"
+      "inlineProducerBit24RouteIdentityRva ="
+      "0x02923D0F"
       "inlineProducerViewIdentityRva ="
-      "0x0292389A"
+      "0x02923DF0"
       "inlineProducerOutputIdentityRva ="
-      "0x02923A83"
+      "0x02923F02"
       "originalPixelShadowPacketCall"
       "0xE8, 0xC7, 0xD5, 0x00, 0x00"
       "originalPixelDepthPacketCall"
@@ -80,14 +92,26 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "shadowProjectionIdentityRva,\n                shadowProjectionIdentity"
       "inlineProducerSelectionIdentity"
       "inlineProducerSourceIdentity"
+      "inlineProducerProviderIdentity"
+      "inlineProducerBit18RouteIdentity"
+      "inlineProducerZeroFlagIdentity"
+      "inlineProducerBit24RouteIdentity"
       "inlineProducerViewIdentity"
       "inlineProducerOutputIdentity"
       "inlineProducerSelectionIdentityRva +"
       "inlineProducerSourceIdentityRva +"
+      "inlineProducerProviderIdentityRva +"
+      "inlineProducerBit18RouteIdentityRva +"
+      "inlineProducerZeroFlagIdentityRva +"
+      "inlineProducerBit24RouteIdentityRva +"
       "inlineProducerViewIdentityRva +"
       "inlineProducerOutputIdentityRva +"
       "inlineProducerSelectionIdentityRva,\n                inlineProducerSelectionIdentity"
       "inlineProducerSourceIdentityRva,\n                inlineProducerSourceIdentity"
+      "inlineProducerProviderIdentityRva,\n                inlineProducerProviderIdentity"
+      "inlineProducerBit18RouteIdentityRva,\n                inlineProducerBit18RouteIdentity"
+      "inlineProducerZeroFlagIdentityRva,\n                inlineProducerZeroFlagIdentity"
+      "inlineProducerBit24RouteIdentityRva,\n                inlineProducerBit24RouteIdentity"
       "inlineProducerViewIdentityRva,\n                inlineProducerViewIdentity"
       "inlineProducerOutputIdentityRva,\n                inlineProducerOutputIdentity"
       "activeShadowPacketPathIdentity"
@@ -119,6 +143,7 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "originalPixelResourcePacketStage("
       "captureDirectionalConstants("
       "captureInlineProducerInputs("
+      "techniqueState,\n                    descriptor,\n                    producer"
       "DFLightInlineProducerSnapshot producer;"
       "payload.producer = producer;"
       "descriptorReadable"
@@ -300,6 +325,21 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
         "DFLight shadow diagnostic contract regression: '${required_text}' is absent from ${source_path}")
     endif()
   endforeach()
+
+  set(expected_inline_provider_walk [=[!readValue(
+                    reinterpret_cast<const void*>(shadowContextHandle),
+                    inlineProducerViewOwnerOffset,
+                    viewOwner) ||
+                !readValue(
+                    reinterpret_cast<const void*>(viewOwner),
+                    inlineProducerViewProviderOffset,
+                    output.viewProvider)]=])
+  string(FIND "${diagnostic_source}"
+    "${expected_inline_provider_walk}" inline_provider_walk_at)
+  if(inline_provider_walk_at EQUAL -1)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: the active alternate provider walk must remain [pass+0x38] -> [0] -> [+0xB8]")
+  endif()
 
   foreach(forbidden_text IN ITEMS
       "REL::ID("

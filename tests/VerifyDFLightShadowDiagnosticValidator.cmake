@@ -321,6 +321,56 @@ expect_dflight_rejection(
   "0x0292377F")
 
 string(REPLACE
+  "inlineProducerProviderIdentityRva =\n            0x02922F27"
+  "inlineProducerProviderIdentityRva =\n            0x02922F28"
+  wrong_inline_producer_provider_identity_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_inline_producer_provider_identity"
+  "${wrong_inline_producer_provider_identity_source}"
+  "0x02922F27")
+
+string(REPLACE
+  "inlineProducerViewOwnerOffset = 0x0"
+  "inlineProducerViewOwnerOffset = 0x8"
+  wrong_inline_producer_owner_offset_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_inline_producer_owner_offset"
+  "${wrong_inline_producer_owner_offset_source}"
+  "inlineProducerViewOwnerOffset")
+
+string(REPLACE
+  "inlineProducerViewProviderOffset = 0xB8"
+  "inlineProducerViewProviderOffset = 0xB0"
+  wrong_inline_producer_provider_offset_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_inline_producer_provider_offset"
+  "${wrong_inline_producer_provider_offset_source}"
+  "inlineProducerViewProviderOffset")
+
+string(REPLACE
+  "reinterpret_cast<const void*>(viewOwner),\n                    inlineProducerViewProviderOffset"
+  "reinterpret_cast<const void*>(shadowContextHandle),\n                    inlineProducerViewProviderOffset"
+  bypassed_inline_producer_owner_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "bypassed_dflight_inline_producer_owner"
+  "${bypassed_inline_producer_owner_source}"
+  "active alternate")
+
+string(REPLACE
+  "alternateInlineProducerDescriptorMask =\n            0x01000000"
+  "alternateInlineProducerDescriptorMask =\n            0x00800000"
+  wrong_alternate_inline_producer_mask_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_alternate_inline_producer_mask"
+  "${wrong_alternate_inline_producer_mask_source}"
+  "0x01000000")
+
+string(REPLACE
   "inlineProducerBaseTransformOffset = 0x250"
   "inlineProducerBaseTransformOffset = 0x258"
   wrong_inline_producer_base_offset_source
