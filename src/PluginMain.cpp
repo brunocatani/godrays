@@ -4,6 +4,7 @@
 #include "render/D3D11Bootstrap.h"
 #include "render/DepthResourceDiagnostic.h"
 #include "render/DFLightShadowDiagnostic.h"
+#include "render/GfsdkDescriptors.h"
 #include "render/GodraysDataDiagnostic.h"
 #include "render/GfsdkContextProbe.h"
 #include "render/ShadowResourceDiagnostic.h"
@@ -60,6 +61,13 @@ namespace
             godrays::render::captureGodraysDataSnapshot();
         const auto gfsdkProbe =
             godrays::render::gfsdkContextProbeSnapshot();
+        const auto viewerDescriptors =
+            godrays::render::assembleGfsdkViewerDescs(
+                camera,
+                bootstrap.renderWidth,
+                bootstrap.renderHeight,
+                diagnostic.targetWidth,
+                diagnostic.targetHeight);
         godrays::logging::info(
             "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
             trigger ? trigger : "unknown",
@@ -167,6 +175,58 @@ namespace
             camera.matrix50EyeDifference,
             camera.matrix90EyeDifference,
             camera.matrixD0EyeDifference);
+        godrays::logging::info(
+            "GFSDK ViewerDesc assembly [{}]: valid={}, status={}, dimensions=[perEye={}x{},stereoTarget={}x{}], cameraCompositionError=[{},{}]/ratio=[{},{}], absoluteCompositionError=[{},{}]/ratio=[{},{}].",
+            trigger ? trigger : "unknown",
+            viewerDescriptors.valid,
+            godrays::render::gfsdkViewerDescStatusName(
+                viewerDescriptors.status),
+            viewerDescriptors.perEyeWidth,
+            viewerDescriptors.perEyeHeight,
+            viewerDescriptors.stereoTargetWidth,
+            viewerDescriptors.stereoTargetHeight,
+            viewerDescriptors.cameraCompositionError[0],
+            viewerDescriptors.cameraCompositionError[1],
+            viewerDescriptors.cameraCompositionToleranceRatio[0],
+            viewerDescriptors.cameraCompositionToleranceRatio[1],
+            viewerDescriptors.absoluteCompositionError[0],
+            viewerDescriptors.absoluteCompositionError[1],
+            viewerDescriptors.absoluteCompositionToleranceRatio[0],
+            viewerDescriptors.absoluteCompositionToleranceRatio[1]);
+        if (viewerDescriptors.valid) {
+            for (std::size_t eye = 0;
+                 eye < viewerDescriptors.eyes.size();
+                 ++eye) {
+                const auto& viewer = viewerDescriptors.eyes[eye];
+                godrays::logging::info(
+                    "GFSDK ViewerDesc eye {} [{}]: projectionRows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]], absoluteViewProjectionRow3=[{},{},{},{}], eyePosition=[{},{},{}].",
+                    eye,
+                    trigger ? trigger : "unknown",
+                    viewer.projection[0],
+                    viewer.projection[1],
+                    viewer.projection[2],
+                    viewer.projection[3],
+                    viewer.projection[4],
+                    viewer.projection[5],
+                    viewer.projection[6],
+                    viewer.projection[7],
+                    viewer.projection[8],
+                    viewer.projection[9],
+                    viewer.projection[10],
+                    viewer.projection[11],
+                    viewer.projection[12],
+                    viewer.projection[13],
+                    viewer.projection[14],
+                    viewer.projection[15],
+                    viewer.viewProjection[12],
+                    viewer.viewProjection[13],
+                    viewer.viewProjection[14],
+                    viewer.viewProjection[15],
+                    viewer.eyePosition[0],
+                    viewer.eyePosition[1],
+                    viewer.eyePosition[2]);
+            }
+        }
         godrays::logging::info(
             "Godrays-data snapshot [{}]: status={}, initialized={}, valid={}, cacheFresh={}, source={}, cellOverride={}, defaults={}, sky=0x{:X}, mode={}, flags=0x{:X}, hour={}, weatherBlend={}, boundaries=[{},{},{},{}], slots=[{},{}], timeWeights=[{},{}], TES=0x{:X}, cell=0x{:X}, weather=[0x{:X},0x{:X}], cellGDRY=0x{:X}, weatherGDRY=[0x{:X},0x{:X},0x{:X},0x{:X}], contributionWeights=[{},{},{},{}], resolved={}, defaultContributions={}.",
             trigger ? trigger : "unknown",
