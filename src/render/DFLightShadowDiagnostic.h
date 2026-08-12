@@ -29,6 +29,16 @@ namespace godrays::render
         std::array<DFLightCascadeMatrix, dFLightCascadeCount>;
     using DFLightEyeOrigin = std::array<float, 4>;
 
+    struct DFLightConstructionCallSnapshot
+    {
+        bool complete{};
+        std::uint64_t attempts{};
+        std::uint64_t rejected{};
+        std::array<std::array<float, 16>, dFLightEyeCount> leftInput{};
+        std::array<std::array<float, 16>, dFLightEyeCount> rightInput{};
+        std::array<std::array<float, 16>, dFLightEyeCount> output{};
+    };
+
     struct DFLightConstructionSnapshot
     {
         bool valid{};
@@ -39,6 +49,7 @@ namespace godrays::render
         std::array<float, 4> cameraPosition{};
         std::array<std::array<float, 16>, dFLightEyeCount>
             eyeTransform{};
+        DFLightConstructionCallSnapshot call{};
     };
 
     struct DFLightDepthBindingSnapshot
@@ -165,6 +176,8 @@ namespace godrays::render
         bool techniqueVtableOwned{};
         bool bindingCallOwned{};
         bool depthBindingCallOwned{};
+        bool constructionEye0CallOwned{};
+        bool constructionEye1CallOwned{};
         bool identityVerified{};
         bool bindingIdentityVerified{};
         bool depthBindingIdentityVerified{};

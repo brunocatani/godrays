@@ -321,6 +321,26 @@ expect_dflight_rejection(
   "0x029245DF")
 
 string(REPLACE
+  "constructionEye0CallsiteRva = 0x029249AE"
+  "constructionEye0CallsiteRva = 0x029249AF"
+  wrong_construction_eye0_callsite_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_construction_eye0_callsite"
+  "${wrong_construction_eye0_callsite_source}"
+  "0x029249AE")
+
+string(REPLACE
+  "matrixMultiplyHelperRva = 0x00638660"
+  "matrixMultiplyHelperRva = 0x00638670"
+  wrong_construction_matrix_helper_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_construction_matrix_helper"
+  "${wrong_construction_matrix_helper_source}"
+  "0x00638660")
+
+string(REPLACE
   "techniqueEyeTransformOffset = 0x310"
   "techniqueEyeTransformOffset = 0x318"
   wrong_construction_eye_transform_offset_source
@@ -339,6 +359,16 @@ expect_dflight_rejection(
   "missing_dflight_construction_capture"
   "${missing_construction_capture_source}"
   "captureConstructionInputs(")
+
+string(REPLACE
+  "capturedConstructionCallComplete.store("
+  "removedConstructionCallPublication.store("
+  missing_construction_call_publication_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_construction_call_publication"
+  "${missing_construction_call_publication_source}"
+  "capturedConstructionCallComplete.store(")
 
 string(REPLACE
   "originalTechniqueSetup("

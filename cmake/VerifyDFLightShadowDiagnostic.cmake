@@ -24,6 +24,9 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "packetResourceStageResolutionRva ="
       "0x0292FC3A"
       "packetResourceStageRva = 0x0292FBC0"
+      "constructionEye0CallsiteRva = 0x029249AE"
+      "constructionEye1CallsiteRva = 0x029249E6"
+      "matrixMultiplyHelperRva = 0x00638660"
       "resourceIdRemapRva = 0x01DBB4F0"
       "resourceBindingObjectRva = 0x038AC010"
       "resourceIdRemapOffset = 0x15FC"
@@ -52,7 +55,7 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "constructionCameraScaleOffset = 0x178"
       "techniqueEyeTransformOffset = 0x310"
       "techniqueEyeTransformStride = 0x40"
-      "directionalConstructionCameraMode = 3"
+      "constructionMatrixFloatCount = 16"
       "viewportScaleIdentityRva = 0x0292286F"
       "depthUvScaleIdentityRva = 0x02922903"
       "shadowFilterIdentityRva = 0x02923702"
@@ -70,6 +73,10 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "0xE8, 0xC7, 0xD5, 0x00, 0x00"
       "originalPixelDepthPacketCall"
       "0xE8, 0x0F, 0xD4, 0x00, 0x00"
+      "originalConstructionEye0Call"
+      "0xE8, 0xAD, 0x3C, 0xD1, 0xFD"
+      "originalConstructionEye1Call"
+      "0xE8, 0x75, 0x3C, 0xD1, 0xFD"
       "packetSetupIdentity"
       "techniqueSetupIdentity"
       "viewportScaleIdentity"
@@ -112,21 +119,39 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "std::memcmp("
       "runtime::ExecutableCallPatch pixelShadowPacketPatch"
       "runtime::ExecutableCallPatch pixelDepthPacketPatch"
+      "runtime::ExecutableCallPatch constructionEye0CallPatch"
+      "runtime::ExecutableCallPatch constructionEye1CallPatch"
       "runtime::matchesProcessBytes("
       "runtime::callTargets("
       "pixelShadowPacketPatch.configure("
       "pixelDepthPacketPatch.configure("
+      "constructionEye0CallPatch.configure("
+      "constructionEye1CallPatch.configure("
       "pixelShadowPacketPatch.markPotentiallyInstalled()"
       "pixelDepthPacketPatch.markPotentiallyInstalled()"
       "F4SE::GetTrampoline().write_call<5>("
       "pixelShadowPacketPatch.captureInstalledBytes()"
       "pixelDepthPacketPatch.captureInstalledBytes()"
+      "constructionEye0CallPatch.captureInstalledBytes()"
+      "constructionEye1CallPatch.captureInstalledBytes()"
       "pixelShadowPacketPatch.rollback()"
       "pixelDepthPacketPatch.rollback()"
+      "constructionEye0CallPatch.rollback()"
+      "constructionEye1CallPatch.rollback()"
       "originalTechniqueSetup("
       "originalPixelResourcePacketStage("
       "captureDirectionalConstants("
       "captureConstructionInputs("
+      "captureConstructionMatrix("
+      "publishConstructionCallPair("
+      "hookConstructionEye0Matrix("
+      "hookConstructionEye1Matrix("
+      "originalMatrixMultiply(output, left, right)"
+      "capturedConstructionCallComplete.store("
+      "capturedConstructionCallComplete.load("
+      "constructionCallWriter.test_and_set("
+      "constructionCallWriter.clear("
+      "thread_local PendingConstructionCall pendingConstructionCall"
       "publishConstructionInputs(payload.construction)"
       "readPublishedConstructionInputs(output.construction)"
       "capturedConstructionValid"
@@ -136,6 +161,9 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "capturedConstructionCameraBasisBits"
       "capturedConstructionCameraPositionBits"
       "capturedConstructionEyeTransformBits"
+      "capturedConstructionCallLeftBits"
+      "capturedConstructionCallRightBits"
+      "capturedConstructionCallOutputBits"
       "captureStereoCameraSnapshot()"
       "payload.viewportScaleLocation"
       "payload.depthUvScaleLocation"
@@ -166,6 +194,8 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "publishDepthBindingObservation(payload, failure)"
       "ownsTechniqueHook() && ownsPixelShadowPacketCall()"
       "ownsPixelDepthPacketCall()"
+      "ownsConstructionEye0Call()"
+      "ownsConstructionEye1Call()"
       "auxiliary0 != expectedAuxiliary0"
       "auxiliary1 != expectedAuxiliary1"
       "auxiliary2 != expectedAuxiliary2"
@@ -296,6 +326,8 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "shadowResourceDiagnosticSnapshot()"
       "DFLight construction source [{}]"
       "DFLight construction eye transform [{}]"
+      "DFLight construction helper capture [{}]"
+      "DFLight construction helper matrix [{}]"
       "logDFLightShadowDiagnosticSnapshot("
       "installDFLightShadowDiagnostic()"
       "ownsDFLightShadowDiagnosticHook()"
@@ -367,6 +399,17 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   if(NOT binding_original_invocation_count EQUAL 2)
     message(FATAL_ERROR
       "DFLight shadow diagnostic contract regression: the native staging function must be invoked exactly once by each t3/t5 hook")
+  endif()
+
+  string(REGEX MATCHALL
+    "originalMatrixMultiply\\(output, left, right\\)"
+    construction_original_invocations
+    "${diagnostic_source}")
+  list(LENGTH construction_original_invocations
+    construction_original_invocation_count)
+  if(NOT construction_original_invocation_count EQUAL 2)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: each exact construction call hook must invoke the native helper exactly once")
   endif()
   set(expected_packet_native_call [=[originalPixelResourcePacketStage(
                 packetBuilder,
