@@ -614,6 +614,35 @@ if(completed_projection_capture_validator_result EQUAL 0 OR
 endif()
 
 string(REPLACE
+  "dflightProjectionAfter.captureId"
+  "removedSynchronizedDFLightCaptureId"
+  invalid_synchronized_dflight_projection_source
+  "${valid_source}")
+if(invalid_synchronized_dflight_projection_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing synchronized DFLight projection fixture")
+endif()
+set(unsafe_synchronized_dflight_projection_fixture
+  "${VALIDATOR_WORK_DIR}/missing_synchronized_dflight_projection.cpp")
+file(WRITE "${unsafe_synchronized_dflight_projection_fixture}"
+  "${invalid_synchronized_dflight_projection_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_synchronized_dflight_projection_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE synchronized_dflight_projection_validator_result
+  ERROR_VARIABLE synchronized_dflight_projection_validator_error)
+string(FIND "${synchronized_dflight_projection_validator_error}"
+  "dflightProjectionAfter.captureId"
+  expected_synchronized_dflight_projection_rejection_at)
+if(synchronized_dflight_projection_validator_result EQUAL 0 OR
+    expected_synchronized_dflight_projection_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of synchronized DFLight projection evidence")
+endif()
+
+string(REPLACE
   "isPopulatedNativeProjection("
   "removedPopulatedNativeProjectionValidation("
   invalid_projection_population_validator_source

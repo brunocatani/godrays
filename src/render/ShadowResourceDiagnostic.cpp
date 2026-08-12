@@ -2701,7 +2701,12 @@ namespace godrays::render
             std::uint32_t sourceIndex,
             std::uintptr_t group,
             std::uintptr_t commandContext,
-            std::uint32_t cascadeMask) noexcept
+            std::uint32_t cascadeMask,
+            bool dflightProjectionBeforeAvailable,
+            std::uint64_t dflightProjectionBeforeCaptureId,
+            bool dflightProjectionAfterAvailable,
+            const DFLightShadowProjectionSnapshot&
+                dflightProjectionAfter) noexcept
         {
             if (postRenderCascadeProjectionCaptured.load(
                     std::memory_order_acquire)) {
@@ -2750,6 +2755,65 @@ namespace godrays::render
                     "post-render",
                     index,
                     completedGroup.cascades[index]);
+            }
+            const auto dflightProjectionAdvanced =
+                dflightProjectionBeforeAvailable &&
+                dflightProjectionAfterAvailable &&
+                dflightProjectionAfter.captureId >
+                    dflightProjectionBeforeCaptureId;
+            logging::info(
+                "Directional-shadow/DFLight synchronized projection packet: before=[available={},captureId={}], after=[available={},stable={},captureId={}], advancedDuringRetainedRender={}, descriptor=0x{:08X}, matrixMasks=[finite=0x{:X},nonZero=0x{:X}], shadowResourceIndex={}, originValid={}, origins=[[{},{},{}],[{},{},{}]].",
+                dflightProjectionBeforeAvailable,
+                dflightProjectionBeforeCaptureId,
+                dflightProjectionAfterAvailable,
+                dflightProjectionAfter.stable,
+                dflightProjectionAfter.captureId,
+                dflightProjectionAdvanced,
+                dflightProjectionAfter.descriptor,
+                dflightProjectionAfter.matrixFiniteMask,
+                dflightProjectionAfter.matrixNonZeroMask,
+                dflightProjectionAfter.qualifiedShadowResourceIndex,
+                dflightProjectionAfter.originValid,
+                dflightProjectionAfter.origin[0][0],
+                dflightProjectionAfter.origin[0][1],
+                dflightProjectionAfter.origin[0][2],
+                dflightProjectionAfter.origin[1][0],
+                dflightProjectionAfter.origin[1][1],
+                dflightProjectionAfter.origin[1][2]);
+            if (!dflightProjectionAfterAvailable) {
+                return;
+            }
+            const auto pairedCascadeCount = std::min(
+                static_cast<std::size_t>(completedGroup.cascadeCount),
+                dFLightCascadeCount);
+            for (std::size_t cascade = 0;
+                 cascade < pairedCascadeCount;
+                 ++cascade) {
+                if (!completedGroup.cascades[cascade].active ||
+                    !completedGroup.cascades[cascade]
+                         .nativeProjectionPopulated) {
+                    continue;
+                }
+                for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
+                    const auto& rows =
+                        dflightProjectionAfter.matrices[eye][cascade];
+                    logging::info(
+                        "Directional-shadow/DFLight synchronized matrix eye {} cascade {}: rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
+                        eye,
+                        cascade,
+                        rows[0][0],
+                        rows[0][1],
+                        rows[0][2],
+                        rows[0][3],
+                        rows[1][0],
+                        rows[1][1],
+                        rows[1][2],
+                        rows[1][3],
+                        rows[2][0],
+                        rows[2][1],
+                        rows[2][2],
+                        rows[2][3]);
+                }
             }
         }
 
@@ -2804,16 +2868,32 @@ namespace godrays::render
                 sourceIndex,
                 groupObservation);
             if (originalDirectionalShadowRender) {
+                DFLightShadowProjectionSnapshot dflightProjectionBefore;
+                const auto dflightProjectionBeforeAvailable =
+                    !postRenderCascadeProjectionCaptured.load(
+                        std::memory_order_acquire) &&
+                    acquireDFLightShadowProjection(
+                        dflightProjectionBefore);
                 originalDirectionalShadowRender(
                     group,
                     commandContext,
                     cascadeMask,
                     renderMode);
+                DFLightShadowProjectionSnapshot dflightProjectionAfter;
+                const auto dflightProjectionAfterAvailable =
+                    !postRenderCascadeProjectionCaptured.load(
+                        std::memory_order_acquire) &&
+                    acquireDFLightShadowProjection(
+                        dflightProjectionAfter);
                 captureCompletedCascadeProjection(
                     sourceIndex,
                     group,
                     commandContext,
-                    cascadeMask);
+                    cascadeMask,
+                    dflightProjectionBeforeAvailable,
+                    dflightProjectionBefore.captureId,
+                    dflightProjectionAfterAvailable,
+                    dflightProjectionAfter);
             }
         }
 
