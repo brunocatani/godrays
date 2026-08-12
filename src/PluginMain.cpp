@@ -5,6 +5,7 @@
 #include "render/DepthResourceDiagnostic.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GodraysDataDiagnostic.h"
+#include "render/GfsdkContextProbe.h"
 #include "render/ShadowResourceDiagnostic.h"
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticCompositor.h"
@@ -57,6 +58,8 @@ namespace
             godrays::render::captureStereoCameraSnapshot();
         const auto godraysData =
             godrays::render::captureGodraysDataSnapshot();
+        const auto gfsdkProbe =
+            godrays::render::gfsdkContextProbeSnapshot();
         godrays::logging::info(
             "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
             trigger ? trigger : "unknown",
@@ -76,6 +79,22 @@ namespace
             bootstrap.featureLevel,
             bootstrap.renderWidth,
             bootstrap.renderHeight);
+        godrays::logging::info(
+            "GFSDK probe snapshot [{}]: attempted={}, completed={}, succeeded={}, status={}, version=0x{:08X}/status={}, open=[{},{}], contexts=[0x{:X},0x{:X}], closeReverse=[{},{}], win32Error={}.",
+            trigger ? trigger : "unknown",
+            gfsdkProbe.attempted,
+            gfsdkProbe.completed,
+            gfsdkProbe.succeeded,
+            godrays::render::gfsdkContextProbeStatusName(gfsdkProbe.status),
+            gfsdkProbe.libraryVersion,
+            gfsdkProbe.versionStatus,
+            gfsdkProbe.firstOpenStatus,
+            gfsdkProbe.secondOpenStatus,
+            gfsdkProbe.firstContext,
+            gfsdkProbe.secondContext,
+            gfsdkProbe.secondCloseStatus,
+            gfsdkProbe.firstCloseStatus,
+            gfsdkProbe.win32Error);
         godrays::logging::info(
             "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}; diagnostic initialized={}, initFailed={}, attempts={}, draws={}, failures={}, shadow=[ready={},draws={}], target={}x{}, format={}, result=0x{:08X}.",
             trigger ? trigger : "unknown",
@@ -422,6 +441,7 @@ namespace
             message->type == F4SE::MessagingInterface::kPostLoadGame ||
             message->type == F4SE::MessagingInterface::kNewGame) {
             (void)godrays::render::prepareShadowResourceDiagnostic();
+            (void)godrays::render::runGfsdkContextProbe();
         }
 
         switch (message->type) {
@@ -578,7 +598,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo depth reconstruction, native directional-shadow resource/cascade diagnostics, exact DFLight final shadow constants and PS t5 callsite capture, and native weather/cell Godrays-data diagnostic mode; matching live depth remains false-colored per eye at final atlas submission.");
+            "FO4VR Godrays loaded in stereo depth reconstruction, stable native DFLight shadow projection, native weather/cell Godrays data, and a bounded non-rendering dual-context GFSDK feasibility probe.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());
