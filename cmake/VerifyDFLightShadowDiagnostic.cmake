@@ -119,6 +119,9 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "originalPixelResourcePacketStage("
       "captureDirectionalConstants("
       "captureInlineProducerInputs("
+      "DFLightInlineProducerSnapshot producer;"
+      "payload.producer = producer;"
+      "descriptorReadable"
       "publishInlineProducerInputs(payload.producer)"
       "readPublishedInlineProducerInputs(output.producer)"
       "capturedInlineProducerValid"
@@ -388,11 +391,15 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   string(FIND "${diagnostic_source}"
     "originalTechniqueSetup(" original_at REVERSE)
   string(FIND "${diagnostic_source}"
+    "captureInlineProducerInputs(" producer_capture_at REVERSE)
+  string(FIND "${diagnostic_source}"
     "captureDirectionalConstants(" capture_at REVERSE)
-  if(hook_at EQUAL -1 OR original_at EQUAL -1 OR capture_at EQUAL -1 OR
-      original_at LESS hook_at OR capture_at LESS original_at)
+  if(hook_at EQUAL -1 OR producer_capture_at EQUAL -1 OR
+      original_at EQUAL -1 OR capture_at EQUAL -1 OR
+      producer_capture_at LESS hook_at OR
+      original_at LESS producer_capture_at OR capture_at LESS original_at)
     message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: observation must occur only after the native slot-3 function returns")
+      "DFLight shadow diagnostic contract regression: producer inputs must be captured before the native slot-3 call and outputs only after it returns")
   endif()
 
   string(FIND "${diagnostic_source}"

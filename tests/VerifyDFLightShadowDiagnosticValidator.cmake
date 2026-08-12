@@ -351,6 +351,16 @@ expect_dflight_rejection(
   "captureInlineProducerInputs(")
 
 string(REPLACE
+  "captureDirectionalConstants("
+  "captureInlineProducerInputs(captureDirectionalConstants("
+  late_inline_producer_capture_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "late_dflight_inline_producer_capture"
+  "${late_inline_producer_capture_source}"
+  "producer inputs must be")
+
+string(REPLACE
   "capturedInlineProducerViewDispatch"
   "removedInlineProducerViewDispatch"
   missing_inline_producer_publication_source

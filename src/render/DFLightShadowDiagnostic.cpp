@@ -1790,16 +1790,15 @@ namespace godrays::render
         }
 
         [[nodiscard]] bool buildCapture(
-            void* pass,
             void* compiledProgram,
             void* techniqueState,
+            std::uint32_t descriptor,
+            const DFLightInlineProducerSnapshot& producer,
             CapturePayload& payload) noexcept
         {
+            payload.descriptor = descriptor;
+            payload.producer = producer;
             if (!readValue(
-                    pass,
-                    passDescriptorOffset,
-                    payload.descriptor) ||
-                !readValue(
                     compiledProgram,
                     compiledMetadataOffset,
                     payload.metadata) ||
@@ -1884,10 +1883,6 @@ namespace godrays::render
                     return false;
                 }
             }
-            (void)captureInlineProducerInputs(
-                pass,
-                techniqueState,
-                payload.producer);
             payload.auxiliaryValidMask |=
                 (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) |
                 (1u << 5);
@@ -2065,12 +2060,13 @@ namespace godrays::render
         }
 
         void captureDirectionalConstants(
-            void* pass,
             void* compiledProgram,
-            void* techniqueState) noexcept
+            void* techniqueState,
+            bool descriptorReadable,
+            std::uint32_t descriptor,
+            const DFLightInlineProducerSnapshot& producer) noexcept
         {
-            std::uint32_t descriptor{};
-            if (!readValue(pass, passDescriptorOffset, descriptor)) {
+            if (!descriptorReadable) {
                 rejectedCaptures.fetch_add(1, std::memory_order_relaxed);
                 return;
             }
@@ -2084,9 +2080,10 @@ namespace godrays::render
 
             CapturePayload payload;
             if (!buildCapture(
-                    pass,
                     compiledProgram,
                     techniqueState,
+                    descriptor,
+                    producer,
                     payload)) {
                 rejectedCaptures.fetch_add(1, std::memory_order_relaxed);
                 return;
@@ -2465,6 +2462,22 @@ namespace godrays::render
             void* compiledProgram,
             void* techniqueState) noexcept
         {
+            std::uint32_t descriptor{};
+            const auto descriptorReadable = readValue(
+                pass,
+                passDescriptorOffset,
+                descriptor);
+            const auto directional = descriptorReadable &&
+                (descriptor & directionalDescriptorMask) != 0 &&
+                (descriptor & ambientDescriptorMask) == 0 &&
+                (descriptor & characterDescriptorMask) == 0;
+            DFLightInlineProducerSnapshot producer;
+            if (directional) {
+                (void)captureInlineProducerInputs(
+                    pass,
+                    techniqueState,
+                    producer);
+            }
             originalTechniqueSetup(
                 receiver,
                 pass,
@@ -2472,9 +2485,11 @@ namespace godrays::render
                 techniqueState);
             invocations.fetch_add(1, std::memory_order_relaxed);
             captureDirectionalConstants(
-                pass,
                 compiledProgram,
-                techniqueState);
+                techniqueState,
+                descriptorReadable,
+                descriptor,
+                producer);
         }
 
         void __fastcall hookPixelShadowPacketStage(
