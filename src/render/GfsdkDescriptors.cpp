@@ -1,8 +1,10 @@
 #include "render/GfsdkDescriptors.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
+#include <tuple>
 
 namespace godrays::render
 {
@@ -13,6 +15,19 @@ namespace godrays::render
         constexpr float relativeTolerance = 1.0e-6f;
         constexpr float mediumUnitScale = 0.0001f;
         constexpr float beginDistanceScale = 1.0f;
+        constexpr std::uint32_t directionalArrayLayoutBase = 4u;
+        constexpr std::array<float, 16> clipToTextureBias{
+            0.5f, 0.0f, 0.0f, 0.0f,
+            0.0f, 0.5f, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f, 0.0f,
+            0.5f, 0.5f, 0.0f, 1.0f
+        };
+        constexpr std::array<float, 16> textureBiasInverse{
+            2.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 2.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f, 0.0f,
+            -1.0f, -1.0f, 0.0f, 1.0f
+        };
 
         struct MatrixComparison
         {
@@ -305,6 +320,139 @@ namespace godrays::render
             return "source-values-invalid";
         case GfsdkMediumDescStatus::convertedValuesInvalid:
             return "converted-values-invalid";
+        default:
+            return "unknown";
+        }
+    }
+
+    GfsdkShadowMapDescAssembly assembleGfsdkShadowMapDesc(
+        const GfsdkDirectionalShadowSource& source) noexcept
+    {
+        GfsdkShadowMapDescAssembly result{
+            .sourceCascadeMask = source.cascadeMask
+        };
+        if (!source.valid) {
+            result.status = GfsdkShadowMapDescStatus::sourceInvalid;
+            return result;
+        }
+        if (!source.resourceContractValid ||
+            source.textureWidth == 0 ||
+            source.textureHeight == 0 ||
+            source.textureArraySize == 0 ||
+            source.firstArraySlice != 0 ||
+            source.viewArraySize != source.textureArraySize) {
+            result.status =
+                GfsdkShadowMapDescStatus::resourceContractInvalid;
+            return result;
+        }
+
+        constexpr auto descriptorCascadeCapacity =
+            std::tuple_size_v<decltype(GfsdkShadowMapDesc::records)>;
+        const auto supportedCascadeMask =
+            (1u << descriptorCascadeCapacity) - 1u;
+        if (source.cascadeMask == 0 ||
+            (source.cascadeMask & ~supportedCascadeMask) != 0) {
+            result.status = GfsdkShadowMapDescStatus::cascadeMaskInvalid;
+            return result;
+        }
+        result.activeCascadeCount = std::popcount(source.cascadeMask);
+        const auto contiguousMask =
+            (1u << result.activeCascadeCount) - 1u;
+        if (source.cascadeMask != contiguousMask ||
+            source.availableCascadeCount < result.activeCascadeCount ||
+            source.availableCascadeCount > descriptorCascadeCapacity) {
+            result.status = GfsdkShadowMapDescStatus::cascadeMaskInvalid;
+            return result;
+        }
+        if (result.activeCascadeCount > source.textureArraySize ||
+            result.activeCascadeCount > source.viewArraySize) {
+            result.status = GfsdkShadowMapDescStatus::sliceRangeInvalid;
+            return result;
+        }
+
+        result.descriptor.layout =
+            directionalArrayLayoutBase + result.activeCascadeCount;
+        result.descriptor.textureWidth = source.textureWidth;
+        result.descriptor.textureHeight = source.textureHeight;
+        for (std::size_t cascade = 0;
+             cascade < result.activeCascadeCount;
+             ++cascade) {
+            const auto& textureProjection =
+                source.textureProjections[cascade];
+            if (!source.projectionPopulated[cascade] ||
+                !finiteValues(
+                    textureProjection.data(),
+                    textureProjection.size()) ||
+                std::fabs(textureProjection[3]) > absoluteTolerance ||
+                std::fabs(textureProjection[7]) > absoluteTolerance ||
+                std::fabs(textureProjection[11]) > absoluteTolerance ||
+                std::fabs(textureProjection[15] - 1.0f) >
+                    absoluteTolerance) {
+                result.status =
+                    GfsdkShadowMapDescStatus::cascadeProjectionInvalid;
+                return result;
+            }
+
+            // FO4VR wrapper 0x14286F4C4..0x14286F5C5 right-multiplies
+            // clip space by the fixed normalized texture bias before its
+            // four stores at 0x14286F74E..0x14286F799. Flat Godrays
+            // 0x142879120..0x14287939A instead supplies the pre-bias clip
+            // matrix and a full-slice viewport to each GFSDK array record.
+            const auto clipProjection = multiplyMatrices(
+                textureProjection,
+                textureBiasInverse);
+            const auto reconstructedTextureProjection = multiplyMatrices(
+                clipProjection,
+                clipToTextureBias);
+            const auto conversion = compareMatrices(
+                reconstructedTextureProjection,
+                textureProjection);
+            result.conversionError[cascade] =
+                conversion.maximumAbsoluteError;
+            result.conversionToleranceRatio[cascade] =
+                conversion.maximumToleranceRatio;
+            if (!conversion.valid ||
+                !conversion.withinTolerance ||
+                !finiteValues(
+                    clipProjection.data(),
+                    clipProjection.size())) {
+                result.status =
+                    GfsdkShadowMapDescStatus::conversionMismatch;
+                return result;
+            }
+
+            auto& record = result.descriptor.records[cascade];
+            record.viewportX = 0;
+            record.viewportY = 0;
+            record.viewportWidth = source.textureWidth;
+            record.viewportHeight = source.textureHeight;
+            record.lightProjection = clipProjection;
+            record.arrayIndex = static_cast<std::uint32_t>(cascade);
+        }
+
+        result.status = GfsdkShadowMapDescStatus::valid;
+        result.valid = true;
+        return result;
+    }
+
+    const char* gfsdkShadowMapDescStatusName(
+        GfsdkShadowMapDescStatus status) noexcept
+    {
+        switch (status) {
+        case GfsdkShadowMapDescStatus::valid:
+            return "valid";
+        case GfsdkShadowMapDescStatus::sourceInvalid:
+            return "source-invalid";
+        case GfsdkShadowMapDescStatus::resourceContractInvalid:
+            return "resource-contract-invalid";
+        case GfsdkShadowMapDescStatus::cascadeMaskInvalid:
+            return "cascade-mask-invalid";
+        case GfsdkShadowMapDescStatus::cascadeProjectionInvalid:
+            return "cascade-projection-invalid";
+        case GfsdkShadowMapDescStatus::sliceRangeInvalid:
+            return "slice-range-invalid";
+        case GfsdkShadowMapDescStatus::conversionMismatch:
+            return "conversion-mismatch";
         default:
             return "unknown";
         }

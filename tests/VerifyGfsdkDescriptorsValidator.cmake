@@ -69,3 +69,34 @@ if(medium_validator_result EQUAL 0 OR
   message(FATAL_ERROR
     "GFSDK descriptor validator did not specifically reject a changed medium-unit conversion")
 endif()
+
+string(REPLACE
+  "-1.0f, -1.0f, 0.0f, 1.0f"
+  "0.0f, 0.0f, 0.0f, 1.0f"
+  invalid_shadow_bias_source
+  "${valid_source}")
+if(invalid_shadow_bias_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the invalid GFSDK shadow-bias fixture")
+endif()
+
+set(invalid_shadow_bias_fixture
+  "${VALIDATOR_WORK_DIR}/invalid_gfsdk_shadow_bias.cpp")
+file(WRITE
+  "${invalid_shadow_bias_fixture}"
+  "${invalid_shadow_bias_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DGFSDK_DESCRIPTORS_SOURCE=${invalid_shadow_bias_fixture}"
+    "-DGFSDK_DESCRIPTORS_HEADER=${HEADER_UNDER_TEST}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE shadow_bias_validator_result
+  ERROR_VARIABLE shadow_bias_validator_error)
+string(FIND "${shadow_bias_validator_error}"
+  "-1.0f, -1.0f"
+  expected_shadow_bias_rejection_at)
+if(shadow_bias_validator_result EQUAL 0 OR
+    expected_shadow_bias_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "GFSDK descriptor validator did not specifically reject a changed shadow-bias inverse")
+endif()

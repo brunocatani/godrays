@@ -4,6 +4,7 @@
 
 #include "render/D3D11Bootstrap.h"
 #include "render/DFLightShadowDiagnostic.h"
+#include "render/GfsdkDescriptors.h"
 #include "runtime/ExecutableCallPatch.h"
 #include "support/Logger.h"
 
@@ -2917,6 +2918,127 @@ namespace godrays::render
                 reconstructionComparison.worstColumn,
                 reconstructionComparison.worstReconstructed,
                 reconstructionComparison.worstCaptured);
+
+            GfsdkDirectionalShadowSource gfsdkSource{};
+            gfsdkSource.valid = reconstructionComparison.comparable &&
+                reconstructionComparison.finite &&
+                reconstructionComparison.withinTolerance;
+            gfsdkSource.cascadeMask =
+                completedGroup.cascadeMask;
+            gfsdkSource.availableCascadeCount =
+                (std::min)(
+                    completedGroup.cascadeCount,
+                    static_cast<std::uint32_t>(
+                        gfsdkSource.textureProjections.size()));
+            for (std::size_t cascade = 0;
+                 cascade < gfsdkSource.availableCascadeCount;
+                 ++cascade) {
+                const auto& completedCascade =
+                    completedGroup.cascades[cascade];
+                gfsdkSource.projectionPopulated[cascade] =
+                    completedCascade.active &&
+                    completedCascade.nativeProjectionPopulated;
+                gfsdkSource.textureProjections[cascade] =
+                    completedCascade.nativeProjection;
+            }
+
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadowView;
+            Microsoft::WRL::ComPtr<ID3D11Resource> shadowResource;
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> shadowTexture;
+            D3D11_SHADER_RESOURCE_VIEW_DESC viewDescription{};
+            D3D11_TEXTURE2D_DESC textureDescription{};
+            if (acquireQualifiedDFLightShadowResource(
+                    dflightProjectionAfter.qualifiedShadowResourceIndex,
+                    shadowView) &&
+                shadowView) {
+                shadowView->GetDesc(&viewDescription);
+                shadowView->GetResource(&shadowResource);
+                if (shadowResource &&
+                    SUCCEEDED(shadowResource.As(&shadowTexture)) &&
+                    shadowTexture) {
+                    shadowTexture->GetDesc(&textureDescription);
+                    gfsdkSource.resourceContractValid =
+                        textureDescription.Width == 8192 &&
+                        textureDescription.Height == 8192 &&
+                        textureDescription.ArraySize == 4 &&
+                        textureDescription.MipLevels == 1 &&
+                        textureDescription.Format == DXGI_FORMAT_R16_TYPELESS &&
+                        textureDescription.SampleDesc.Count == 1 &&
+                        (textureDescription.BindFlags &
+                            D3D11_BIND_SHADER_RESOURCE) != 0 &&
+                        viewDescription.Format == DXGI_FORMAT_R16_UNORM &&
+                        viewDescription.ViewDimension ==
+                            D3D11_SRV_DIMENSION_TEXTURE2DARRAY &&
+                        viewDescription.Texture2DArray.FirstArraySlice == 0 &&
+                        viewDescription.Texture2DArray.ArraySize ==
+                            textureDescription.ArraySize;
+                    gfsdkSource.textureWidth = textureDescription.Width;
+                    gfsdkSource.textureHeight = textureDescription.Height;
+                    gfsdkSource.textureArraySize =
+                        textureDescription.ArraySize;
+                    gfsdkSource.firstArraySlice =
+                        viewDescription.Texture2DArray.FirstArraySlice;
+                    gfsdkSource.viewArraySize =
+                        viewDescription.Texture2DArray.ArraySize;
+                }
+            }
+            const auto gfsdkShadowDescriptor =
+                assembleGfsdkShadowMapDesc(gfsdkSource);
+            logging::info(
+                "GFSDK ShadowMapDesc assembly: valid={}, status={}, layout={}, dimensions={}x{}, activeCascades={}, sourceMask=0x{:X}, resourceContract={}, resourceIndex={}, sliceRange=[{},{}], conversionError=[{},{},{},{}]/ratio=[{},{},{},{}].",
+                gfsdkShadowDescriptor.valid,
+                gfsdkShadowMapDescStatusName(
+                    gfsdkShadowDescriptor.status),
+                gfsdkShadowDescriptor.descriptor.layout,
+                gfsdkShadowDescriptor.descriptor.textureWidth,
+                gfsdkShadowDescriptor.descriptor.textureHeight,
+                gfsdkShadowDescriptor.activeCascadeCount,
+                gfsdkShadowDescriptor.sourceCascadeMask,
+                gfsdkSource.resourceContractValid,
+                dflightProjectionAfter.qualifiedShadowResourceIndex,
+                gfsdkSource.firstArraySlice,
+                gfsdkSource.viewArraySize,
+                gfsdkShadowDescriptor.conversionError[0],
+                gfsdkShadowDescriptor.conversionError[1],
+                gfsdkShadowDescriptor.conversionError[2],
+                gfsdkShadowDescriptor.conversionError[3],
+                gfsdkShadowDescriptor.conversionToleranceRatio[0],
+                gfsdkShadowDescriptor.conversionToleranceRatio[1],
+                gfsdkShadowDescriptor.conversionToleranceRatio[2],
+                gfsdkShadowDescriptor.conversionToleranceRatio[3]);
+            if (gfsdkShadowDescriptor.valid) {
+                for (std::size_t cascade = 0;
+                     cascade <
+                         gfsdkShadowDescriptor.activeCascadeCount;
+                     ++cascade) {
+                    const auto& record =
+                        gfsdkShadowDescriptor.descriptor.records[cascade];
+                    logging::info(
+                        "GFSDK ShadowMapDesc cascade {}: viewport=[{},{},{}x{}], arrayIndex={}, clipProjectionRows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
+                        cascade,
+                        record.viewportX,
+                        record.viewportY,
+                        record.viewportWidth,
+                        record.viewportHeight,
+                        record.arrayIndex,
+                        record.lightProjection[0],
+                        record.lightProjection[1],
+                        record.lightProjection[2],
+                        record.lightProjection[3],
+                        record.lightProjection[4],
+                        record.lightProjection[5],
+                        record.lightProjection[6],
+                        record.lightProjection[7],
+                        record.lightProjection[8],
+                        record.lightProjection[9],
+                        record.lightProjection[10],
+                        record.lightProjection[11],
+                        record.lightProjection[12],
+                        record.lightProjection[13],
+                        record.lightProjection[14],
+                        record.lightProjection[15]);
+                }
+            }
             const auto pairedCascadeCount = std::min(
                 static_cast<std::size_t>(completedGroup.cascadeCount),
                 dFLightCascadeCount);

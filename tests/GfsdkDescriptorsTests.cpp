@@ -222,5 +222,110 @@ int main()
         GfsdkMediumDescStatus::sourceValuesInvalid) {
         return 13;
     }
+
+    GfsdkDirectionalShadowSource shadowSource{};
+    shadowSource.valid = true;
+    shadowSource.resourceContractValid = true;
+    shadowSource.textureWidth = 8192;
+    shadowSource.textureHeight = 8192;
+    shadowSource.textureArraySize = 4;
+    shadowSource.firstArraySlice = 0;
+    shadowSource.viewArraySize = 4;
+    shadowSource.cascadeMask = 0x3;
+    shadowSource.availableCascadeCount = 4;
+    constexpr std::array<float, 16> textureBias{
+        0.5f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.5f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.5f, 0.5f, 0.0f, 1.0f
+    };
+    const std::array<std::array<float, 16>, 2> clipProjections{
+        std::array<float, 16>{
+            0.0001f, 0.0f, 0.0f, 0.0f,
+            0.0f, -0.0002f, 0.0f, 0.0f,
+            0.0f, 0.0f, -0.0003f, 0.0f,
+            -0.2f, 0.3f, 0.8f, 1.0f
+        },
+        std::array<float, 16>{
+            0.0004f, 0.0f, 0.0f, 0.0f,
+            0.0f, -0.0005f, 0.0f, 0.0f,
+            0.0f, 0.0f, -0.0006f, 0.0f,
+            0.1f, -0.4f, 0.7f, 1.0f
+        }
+    };
+    for (std::size_t cascade = 0;
+         cascade < clipProjections.size();
+         ++cascade) {
+        shadowSource.projectionPopulated[cascade] = true;
+        shadowSource.textureProjections[cascade] = multiply(
+            clipProjections[cascade],
+            textureBias);
+    }
+    const auto shadowDescriptor =
+        assembleGfsdkShadowMapDesc(shadowSource);
+    if (!shadowDescriptor.valid ||
+        shadowDescriptor.status != GfsdkShadowMapDescStatus::valid ||
+        shadowDescriptor.descriptor.layout != 6 ||
+        shadowDescriptor.descriptor.textureWidth != 8192 ||
+        shadowDescriptor.descriptor.textureHeight != 8192 ||
+        shadowDescriptor.activeCascadeCount != 2) {
+        return 14;
+    }
+    for (std::size_t cascade = 0;
+         cascade < clipProjections.size();
+         ++cascade) {
+        const auto& record = shadowDescriptor.descriptor.records[cascade];
+        if (record.viewportX != 0 ||
+            record.viewportY != 0 ||
+            record.viewportWidth != 8192 ||
+            record.viewportHeight != 8192 ||
+            record.arrayIndex != cascade) {
+            return 15;
+        }
+        for (std::size_t component = 0;
+             component < record.lightProjection.size();
+             ++component) {
+            if (!nearlyEqual(
+                    record.lightProjection[component],
+                    clipProjections[cascade][component])) {
+                return 16;
+            }
+        }
+    }
+    if (shadowDescriptor.descriptor.records[2].viewportWidth != 0 ||
+        shadowDescriptor.descriptor.records[2].arrayIndex != 0 ||
+        shadowDescriptor.descriptor.records[3].viewportWidth != 0 ||
+        shadowDescriptor.descriptor.records[3].arrayIndex != 0) {
+        return 17;
+    }
+
+    auto discontinuousShadowSource = shadowSource;
+    discontinuousShadowSource.cascadeMask = 0x5;
+    if (assembleGfsdkShadowMapDesc(discontinuousShadowSource).status !=
+        GfsdkShadowMapDescStatus::cascadeMaskInvalid) {
+        return 18;
+    }
+
+    auto invalidProjectionSource = shadowSource;
+    invalidProjectionSource.projectionPopulated[1] = false;
+    if (assembleGfsdkShadowMapDesc(invalidProjectionSource).status !=
+        GfsdkShadowMapDescStatus::cascadeProjectionInvalid) {
+        return 19;
+    }
+
+    auto invalidSliceSource = shadowSource;
+    invalidSliceSource.textureArraySize = 1;
+    invalidSliceSource.viewArraySize = 1;
+    if (assembleGfsdkShadowMapDesc(invalidSliceSource).status !=
+        GfsdkShadowMapDescStatus::sliceRangeInvalid) {
+        return 20;
+    }
+
+    auto invalidResourceSource = shadowSource;
+    invalidResourceSource.firstArraySlice = 1;
+    if (assembleGfsdkShadowMapDesc(invalidResourceSource).status !=
+        GfsdkShadowMapDescStatus::resourceContractInvalid) {
+        return 21;
+    }
     return 0;
 }
