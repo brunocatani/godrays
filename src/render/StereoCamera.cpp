@@ -70,7 +70,7 @@ namespace godrays::render
         // immediately reads its first and third float4 rows. The same block
         // advances the already-derived second record by +0xD0.
         constexpr std::uintptr_t matrixD0ReadIdentityRva = 0x1D93B75;
-        constexpr std::array<std::uint8_t, 18> matrixD0ReadIdentity{
+        constexpr std::array<std::uint8_t, 17> matrixD0ReadIdentity{
             0x49, 0x8D, 0x9D, 0xD0, 0x00, 0x00, 0x00,
             0x0F, 0x28, 0x23,
             0x0F, 0x28, 0x53, 0x20,

@@ -101,3 +101,33 @@ if(descriptor_matrix_identity_validator_result EQUAL 0 OR
   message(FATAL_ERROR
     "Stereo camera validator did not specifically reject the wrong descriptor-matrix identity address")
 endif()
+
+string(REPLACE
+  "std::array<std::uint8_t, 17> matrixD0ReadIdentity"
+  "std::array<std::uint8_t, 18> matrixD0ReadIdentity"
+  wrong_d0_identity_length_source
+  "${valid_source}")
+if(wrong_d0_identity_length_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong D0 identity-length fixture")
+endif()
+
+set(wrong_d0_identity_length_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_d0_identity_length.cpp")
+file(WRITE "${wrong_d0_identity_length_fixture}"
+  "${wrong_d0_identity_length_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSTEREO_CAMERA_SOURCE=${wrong_d0_identity_length_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE d0_identity_length_validator_result
+  ERROR_VARIABLE d0_identity_length_validator_error)
+string(FIND "${d0_identity_length_validator_error}"
+  "std::array<std::uint8_t, 17>"
+  expected_d0_identity_length_rejection_at)
+if(d0_identity_length_validator_result EQUAL 0 OR
+   expected_d0_identity_length_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Stereo camera validator did not specifically reject the wrong D0 identity byte count")
+endif()

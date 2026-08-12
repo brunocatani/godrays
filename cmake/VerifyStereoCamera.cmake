@@ -35,6 +35,7 @@ function(godrays_verify_stereo_camera source_path patch_path)
       "matrix90ReadIdentityRva = 0x1D93A7C"
       "matrix90ReadIdentity"
       "matrixD0ReadIdentityRva = 0x1D93B75"
+      "std::array<std::uint8_t, 17> matrixD0ReadIdentity"
       "matrixD0ReadIdentity"
       "REL::Module::IsVR()"
       "REL::Module::get().version() != F4SE::RUNTIME_VR_1_2_72"
