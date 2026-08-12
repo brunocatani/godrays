@@ -40,3 +40,32 @@ if(validator_result EQUAL 0 OR expected_rejection_at EQUAL -1)
   message(FATAL_ERROR
     "GFSDK descriptor validator did not specifically reject removal of absolute eye translation")
 endif()
+
+string(REPLACE
+  "constexpr float mediumUnitScale = 0.0001f"
+  "constexpr float mediumUnitScale = 1.0f"
+  invalid_medium_source
+  "${valid_source}")
+if(invalid_medium_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the invalid GFSDK medium-unit fixture")
+endif()
+
+set(invalid_medium_fixture
+  "${VALIDATOR_WORK_DIR}/invalid_gfsdk_medium_unit.cpp")
+file(WRITE "${invalid_medium_fixture}" "${invalid_medium_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DGFSDK_DESCRIPTORS_SOURCE=${invalid_medium_fixture}"
+    "-DGFSDK_DESCRIPTORS_HEADER=${HEADER_UNDER_TEST}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE medium_validator_result
+  ERROR_VARIABLE medium_validator_error)
+string(FIND "${medium_validator_error}"
+  "mediumUnitScale"
+  expected_medium_rejection_at)
+if(medium_validator_result EQUAL 0 OR
+    expected_medium_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "GFSDK descriptor validator did not specifically reject a changed medium-unit conversion")
+endif()

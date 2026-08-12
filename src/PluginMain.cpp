@@ -68,6 +68,8 @@ namespace
                 bootstrap.renderHeight,
                 diagnostic.targetWidth,
                 diagnostic.targetHeight);
+        const auto mediumDescriptor =
+            godrays::render::assembleGfsdkMediumDesc(godraysData);
         godrays::logging::info(
             "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
             trigger ? trigger : "unknown",
@@ -280,6 +282,28 @@ namespace
             godraysData.medium[9],
             godraysData.medium[10],
             godraysData.intensity);
+        godrays::logging::info(
+            "GFSDK MediumDesc assembly [{}]: valid={}, status={}, airScatter=[{},{},{}], forwardScatter=[{},{},{}], backScatter=[{},{},{}], phase=[forward={},back={}], sigmaAbsorption=[{},{},{}], beginDistanceScale={}, sourceIntensity={}.",
+            trigger ? trigger : "unknown",
+            mediumDescriptor.valid,
+            godrays::render::gfsdkMediumDescStatusName(
+                mediumDescriptor.status),
+            mediumDescriptor.descriptor.airScatter[0],
+            mediumDescriptor.descriptor.airScatter[1],
+            mediumDescriptor.descriptor.airScatter[2],
+            mediumDescriptor.descriptor.forwardScatter[0],
+            mediumDescriptor.descriptor.forwardScatter[1],
+            mediumDescriptor.descriptor.forwardScatter[2],
+            mediumDescriptor.descriptor.backScatter[0],
+            mediumDescriptor.descriptor.backScatter[1],
+            mediumDescriptor.descriptor.backScatter[2],
+            mediumDescriptor.descriptor.forwardPhase,
+            mediumDescriptor.descriptor.backPhase,
+            mediumDescriptor.descriptor.sigmaAbsorption[0],
+            mediumDescriptor.descriptor.sigmaAbsorption[1],
+            mediumDescriptor.descriptor.sigmaAbsorption[2],
+            mediumDescriptor.beginDistanceScale,
+            mediumDescriptor.sourceIntensity);
         godrays::logging::info(
             "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, PSResourceDetourInstalled={}, PSResourceDetourOwned={}, PSSamplerDetourInstalled={}, PSSamplerDetourOwned={}, PSCreateDetourInstalled={}, PSCreateDetourOwned={}, PSBindDetourInstalled={}, PSBindDetourOwned={}, deferredCovered={}, implementations=[PSBind={},OM={},PSResources={},PSSamplers={}], windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, PSCreate=[0x{:X},0x{:X}], PSBindTargets=[0x{:X},0x{:X}], PSBindPatches=[0x{:X},0x{:X}], OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], PSResourceTargets=[0x{:X},0x{:X}], PSResourcePatches=[0x{:X},0x{:X}], PSSamplerTargets=[0x{:X},0x{:X}], PSSamplerPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, executorMask=0x{:X}, postProjectionCaptured={}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, transformContract={}, group=0x{:X}, commandContext=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
             trigger ? trigger : "unknown",

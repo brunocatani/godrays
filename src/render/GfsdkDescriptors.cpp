@@ -11,6 +11,8 @@ namespace godrays::render
         constexpr float maximumMagnitude = 1.0e8f;
         constexpr float absoluteTolerance = 1.0e-5f;
         constexpr float relativeTolerance = 1.0e-6f;
+        constexpr float mediumUnitScale = 0.0001f;
+        constexpr float beginDistanceScale = 1.0f;
 
         struct MatrixComparison
         {
@@ -224,6 +226,85 @@ namespace godrays::render
             return "composition-mismatch";
         case GfsdkViewerDescStatus::absoluteCompositionMismatch:
             return "absolute-composition-mismatch";
+        default:
+            return "unknown";
+        }
+    }
+
+    GfsdkMediumDescAssembly assembleGfsdkMediumDesc(
+        const GodraysDataSnapshot& godraysData) noexcept
+    {
+        GfsdkMediumDescAssembly result{};
+        if (!godraysData.valid) {
+            result.status = GfsdkMediumDescStatus::godraysDataInvalid;
+            return result;
+        }
+        if (!finiteValues(
+                godraysData.medium.data(),
+                godraysData.medium.size()) ||
+            !finiteValues(&godraysData.intensity, 1)) {
+            result.status = GfsdkMediumDescStatus::sourceValuesInvalid;
+            return result;
+        }
+
+        // Flat Godrays caller 0x142878BB5..0x142878C32 converts the first
+        // nine reconstructed weather/cell values with the exact float at
+        // 0x142C4CAF0 (0.0001), then copies both phase terms unchanged.
+        // Renderer reset 0x142878490 zeroes the three absorption globals;
+        // FO4VR has no separately reconstructed absorption source.
+        for (std::size_t component = 0;
+             component < result.descriptor.airScatter.size();
+             ++component) {
+            result.descriptor.airScatter[component] =
+                godraysData.medium[component] * mediumUnitScale;
+            result.descriptor.forwardScatter[component] =
+                godraysData.medium[3 + component] * mediumUnitScale;
+            result.descriptor.backScatter[component] =
+                godraysData.medium[6 + component] * mediumUnitScale;
+        }
+        result.descriptor.forwardPhase = godraysData.medium[9];
+        result.descriptor.backPhase = godraysData.medium[10];
+        result.descriptor.sigmaAbsorption.fill(0.0f);
+        result.beginDistanceScale = beginDistanceScale;
+        result.sourceIntensity = godraysData.intensity;
+
+        if (!finiteValues(
+                result.descriptor.airScatter.data(),
+                result.descriptor.airScatter.size()) ||
+            !finiteValues(
+                result.descriptor.forwardScatter.data(),
+                result.descriptor.forwardScatter.size()) ||
+            !finiteValues(
+                result.descriptor.backScatter.data(),
+                result.descriptor.backScatter.size()) ||
+            !finiteValues(&result.descriptor.forwardPhase, 1) ||
+            !finiteValues(&result.descriptor.backPhase, 1) ||
+            !finiteValues(
+                result.descriptor.sigmaAbsorption.data(),
+                result.descriptor.sigmaAbsorption.size()) ||
+            !finiteValues(&result.beginDistanceScale, 1) ||
+            !finiteValues(&result.sourceIntensity, 1)) {
+            result.status = GfsdkMediumDescStatus::convertedValuesInvalid;
+            return result;
+        }
+
+        result.status = GfsdkMediumDescStatus::valid;
+        result.valid = true;
+        return result;
+    }
+
+    const char* gfsdkMediumDescStatusName(
+        GfsdkMediumDescStatus status) noexcept
+    {
+        switch (status) {
+        case GfsdkMediumDescStatus::valid:
+            return "valid";
+        case GfsdkMediumDescStatus::godraysDataInvalid:
+            return "godrays-data-invalid";
+        case GfsdkMediumDescStatus::sourceValuesInvalid:
+            return "source-values-invalid";
+        case GfsdkMediumDescStatus::convertedValuesInvalid:
+            return "converted-values-invalid";
         default:
             return "unknown";
         }

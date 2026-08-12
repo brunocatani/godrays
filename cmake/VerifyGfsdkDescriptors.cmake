@@ -16,6 +16,13 @@ function(godrays_verify_gfsdk_descriptors source_path header_path)
       "offsetof(GfsdkViewerDesc, viewportWidth) == 0x8C"
       "offsetof(GfsdkViewerDesc, viewportHeight) == 0x90"
       "sizeof(GfsdkViewerDesc) == 0x94"
+      "offsetof(GfsdkMediumDesc, airScatter) == 0x00"
+      "offsetof(GfsdkMediumDesc, forwardScatter) == 0x0C"
+      "offsetof(GfsdkMediumDesc, backScatter) == 0x18"
+      "offsetof(GfsdkMediumDesc, forwardPhase) == 0x24"
+      "offsetof(GfsdkMediumDesc, backPhase) == 0x28"
+      "offsetof(GfsdkMediumDesc, sigmaAbsorption) == 0x2C"
+      "sizeof(GfsdkMediumDesc) == 0x38"
       "stereoTargetWidth != perEyeWidth * 2u"
       "stereoTargetHeight != perEyeHeight"
       "translation[12] = -camera.origin[eye][0]"
@@ -26,11 +33,21 @@ function(godrays_verify_gfsdk_descriptors source_path header_path)
       "viewer.projection = camera.recordMatrix90[eye]"
       "viewer.viewProjection = absoluteViewProjection"
       "viewer.viewportWidth = perEyeWidth"
-      "viewer.viewportHeight = perEyeHeight")
+      "viewer.viewportHeight = perEyeHeight"
+      "mediumUnitScale = 0.0001f"
+      "godraysData.medium[component] * mediumUnitScale"
+      "godraysData.medium[3 + component] * mediumUnitScale"
+      "godraysData.medium[6 + component] * mediumUnitScale"
+      "result.descriptor.forwardPhase = godraysData.medium[9]"
+      "result.descriptor.backPhase = godraysData.medium[10]"
+      "result.descriptor.sigmaAbsorption.fill(0.0f)"
+      "beginDistanceScale = 1.0f"
+      "result.beginDistanceScale = beginDistanceScale"
+      "result.sourceIntensity = godraysData.intensity")
     string(FIND "${combined_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
-        "GFSDK ViewerDesc contract regression: '${required_text}' is absent")
+        "GFSDK descriptor contract regression: '${required_text}' is absent")
     endif()
   endforeach()
 
@@ -43,7 +60,7 @@ function(godrays_verify_gfsdk_descriptors source_path header_path)
     string(FIND "${combined_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
-        "GFSDK ViewerDesc assembler must remain non-rendering: '${forbidden_text}' appears")
+        "GFSDK descriptor assembler must remain non-rendering: '${forbidden_text}' appears")
     endif()
   endforeach()
 endfunction()

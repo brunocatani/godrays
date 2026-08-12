@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.41)
+set(VERSION 0.17.42)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -185,7 +185,7 @@ add_custom_target(VerifyGfsdkDescriptors ALL
     "-DGFSDK_DESCRIPTORS_SOURCE=${GFSDK_DESCRIPTORS_SOURCE}"
     "-DGFSDK_DESCRIPTORS_HEADER=${GFSDK_DESCRIPTORS_HEADER}"
     -P "${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake"
-  COMMENT "Verifying ABI-exact non-rendering GFSDK ViewerDesc assembly"
+  COMMENT "Verifying ABI-exact non-rendering GFSDK descriptor assembly"
   VERBATIM)
 add_custom_target(VerifyStereoCamera ALL
   COMMAND "${CMAKE_COMMAND}"
