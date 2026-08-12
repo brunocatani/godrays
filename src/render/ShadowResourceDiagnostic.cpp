@@ -79,6 +79,8 @@ namespace godrays::render
         constexpr std::uintptr_t executorDispatchVtableOffset = 0x160;
         constexpr float nativeProjectionHomogeneousTolerance = 1.0e-4F;
         constexpr float nativeProjectionDeterminantTolerance = 1.0e-18F;
+        constexpr float projectionReconstructionAbsoluteTolerance = 1.0e-5F;
+        constexpr float projectionReconstructionRelativeTolerance = 1.0e-6F;
 
         constexpr std::array<std::uint8_t, 18>
             directionalShadowRenderPrologue{
@@ -362,6 +364,23 @@ namespace godrays::render
                 cascades{};
         };
 
+        struct DFLightProjectionReconstructionComparison
+        {
+            bool comparable{};
+            bool finite{ true };
+            bool withinTolerance{ true };
+            std::uint32_t comparedCascadeMask{};
+            std::size_t coefficientCount{};
+            float maximumAbsoluteError{};
+            float maximumToleranceRatio{};
+            std::size_t worstEye{};
+            std::size_t worstCascade{};
+            std::size_t worstRow{};
+            std::size_t worstColumn{};
+            float worstReconstructed{};
+            float worstCaptured{};
+        };
+
         struct RetainedResource
         {
             ComPtr<IUnknown> identity;
@@ -509,6 +528,99 @@ namespace godrays::render
             return std::isfinite(determinant) &&
                 std::fabs(determinant) >
                     nativeProjectionDeterminantTolerance;
+        }
+
+        [[nodiscard]] DFLightProjectionReconstructionComparison
+            compareDFLightProjectionReconstruction(
+                const GroupObservation& group,
+                const DFLightShadowProjectionSnapshot& projection) noexcept
+        {
+            DFLightProjectionReconstructionComparison result;
+            if (!projection.stable || !projection.producer.valid) {
+                result.finite = false;
+                result.withinTolerance = false;
+                return result;
+            }
+
+            const auto pairedCascadeCount = (std::min)(
+                static_cast<std::size_t>(group.cascadeCount),
+                dFLightCascadeCount);
+            for (std::size_t cascade = 0;
+                 cascade < pairedCascadeCount;
+                 ++cascade) {
+                const auto& cascadeSnapshot = group.cascades[cascade];
+                if (!cascadeSnapshot.active ||
+                    !cascadeSnapshot.nativeProjectionPopulated) {
+                    continue;
+                }
+
+                result.comparedCascadeMask |= 1u << cascade;
+                const auto& nativeProjection =
+                    cascadeSnapshot.nativeProjection;
+                for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
+                    for (std::size_t row = 0;
+                         row < dFLightMatrixRowCount;
+                         ++row) {
+                        const auto projectionScale =
+                            nativeProjection[row * 5];
+                        for (std::size_t column = 0;
+                             column < dFLightMatrixColumnCount;
+                             ++column) {
+                            const auto reconstructed =
+                                column < 3 ?
+                                projectionScale *
+                                    projection.producer.baseTransform[
+                                        row * 4 + column] :
+                                nativeProjection[12 + row] +
+                                    projectionScale *
+                                        projection.producer
+                                            .sourceVectors[eye][row];
+                            const auto captured =
+                                projection.matrices[eye][cascade][row][column];
+                            ++result.coefficientCount;
+                            if (!std::isfinite(reconstructed) ||
+                                !std::isfinite(captured)) {
+                                result.finite = false;
+                                result.withinTolerance = false;
+                                continue;
+                            }
+
+                            const auto absoluteError =
+                                std::fabs(reconstructed - captured);
+                            const auto tolerance =
+                                projectionReconstructionAbsoluteTolerance +
+                                projectionReconstructionRelativeTolerance *
+                                    (std::max)(
+                                        std::fabs(reconstructed),
+                                        std::fabs(captured));
+                            const auto toleranceRatio =
+                                absoluteError / tolerance;
+                            if (toleranceRatio >
+                                result.maximumToleranceRatio) {
+                                result.maximumToleranceRatio = toleranceRatio;
+                                result.worstEye = eye;
+                                result.worstCascade = cascade;
+                                result.worstRow = row;
+                                result.worstColumn = column;
+                                result.worstReconstructed = reconstructed;
+                                result.worstCaptured = captured;
+                            }
+                            result.maximumAbsoluteError = (std::max)(
+                                result.maximumAbsoluteError,
+                                absoluteError);
+                            if (absoluteError > tolerance) {
+                                result.withinTolerance = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            result.comparable = result.coefficientCount != 0;
+            if (!result.comparable) {
+                result.withinTolerance = false;
+            }
+            return result;
         }
 
         [[nodiscard]] bool orderedLightSpaceBounds(
@@ -2783,6 +2895,28 @@ namespace godrays::render
             if (!dflightProjectionAfterAvailable) {
                 return;
             }
+            const auto reconstructionComparison =
+                compareDFLightProjectionReconstruction(
+                    completedGroup,
+                    dflightProjectionAfter);
+            logging::info(
+                "Directional-shadow/DFLight reconstruction comparator: comparable={}, producerValid={}, comparedCascadeMask=0x{:X}, coefficients={}, finite={}, withinTolerance={}, tolerances=[absolute={},relative={}], maximumAbsoluteError={}, maximumToleranceRatio={}, worst=[eye={},cascade={},row={},column={},reconstructed={},captured={}].",
+                reconstructionComparison.comparable,
+                dflightProjectionAfter.producer.valid,
+                reconstructionComparison.comparedCascadeMask,
+                reconstructionComparison.coefficientCount,
+                reconstructionComparison.finite,
+                reconstructionComparison.withinTolerance,
+                projectionReconstructionAbsoluteTolerance,
+                projectionReconstructionRelativeTolerance,
+                reconstructionComparison.maximumAbsoluteError,
+                reconstructionComparison.maximumToleranceRatio,
+                reconstructionComparison.worstEye,
+                reconstructionComparison.worstCascade,
+                reconstructionComparison.worstRow,
+                reconstructionComparison.worstColumn,
+                reconstructionComparison.worstReconstructed,
+                reconstructionComparison.worstCaptured);
             const auto pairedCascadeCount = std::min(
                 static_cast<std::size_t>(completedGroup.cascadeCount),
                 dFLightCascadeCount);

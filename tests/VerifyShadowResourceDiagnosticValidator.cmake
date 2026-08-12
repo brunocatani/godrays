@@ -643,6 +643,35 @@ if(synchronized_dflight_projection_validator_result EQUAL 0 OR
 endif()
 
 string(REPLACE
+  "compareDFLightProjectionReconstruction("
+  "removedDFLightProjectionReconstructionComparator("
+  invalid_dflight_projection_comparator_source
+  "${valid_source}")
+if(invalid_dflight_projection_comparator_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing DFLight projection comparator fixture")
+endif()
+set(unsafe_dflight_projection_comparator_fixture
+  "${VALIDATOR_WORK_DIR}/missing_dflight_projection_comparator.cpp")
+file(WRITE "${unsafe_dflight_projection_comparator_fixture}"
+  "${invalid_dflight_projection_comparator_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_dflight_projection_comparator_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE dflight_projection_comparator_validator_result
+  ERROR_VARIABLE dflight_projection_comparator_validator_error)
+string(FIND "${dflight_projection_comparator_validator_error}"
+  "compareDFLightProjectionReconstruction("
+  expected_dflight_projection_comparator_rejection_at)
+if(dflight_projection_comparator_validator_result EQUAL 0 OR
+    expected_dflight_projection_comparator_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the DFLight projection comparator")
+endif()
+
+string(REPLACE
   "isPopulatedNativeProjection("
   "removedPopulatedNativeProjectionValidation("
   invalid_projection_population_validator_source
