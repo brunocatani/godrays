@@ -29,27 +29,13 @@ namespace godrays::render
         std::array<DFLightCascadeMatrix, dFLightCascadeCount>;
     using DFLightEyeOrigin = std::array<float, 4>;
 
-    struct DFLightConstructionCallSnapshot
-    {
-        bool complete{};
-        std::uint64_t attempts{};
-        std::uint64_t rejected{};
-        std::array<std::array<float, 16>, dFLightEyeCount> leftInput{};
-        std::array<std::array<float, 16>, dFLightEyeCount> rightInput{};
-        std::array<std::array<float, 16>, dFLightEyeCount> output{};
-    };
-
-    struct DFLightConstructionSnapshot
+    struct DFLightInlineProducerSnapshot
     {
         bool valid{};
-        std::uintptr_t camera{};
-        std::uint32_t cameraMode{};
-        float cameraScale{};
-        std::array<std::array<float, 4>, 3> cameraBasis{};
-        std::array<float, 4> cameraPosition{};
-        std::array<std::array<float, 16>, dFLightEyeCount>
-            eyeTransform{};
-        DFLightConstructionCallSnapshot call{};
+        std::uintptr_t viewProvider{};
+        std::uintptr_t viewTransformDispatch{};
+        std::array<float, 16> baseTransform{};
+        std::array<std::array<float, 3>, dFLightEyeCount> sourceVectors{};
     };
 
     struct DFLightDepthBindingSnapshot
@@ -111,7 +97,7 @@ namespace godrays::render
         float shadowTexelScale{};
         std::array<std::array<float, 2>, 2> cascadeDepthRange{};
         StereoCameraSnapshot reconstructionCamera{};
-        DFLightConstructionSnapshot construction{};
+        DFLightInlineProducerSnapshot producer{};
         std::array<DFLightEyeOrigin, dFLightEyeCount> origin{};
         std::array<DFLightEyeMatrices, dFLightEyeCount> matrices{};
     };
@@ -176,8 +162,6 @@ namespace godrays::render
         bool techniqueVtableOwned{};
         bool bindingCallOwned{};
         bool depthBindingCallOwned{};
-        bool constructionEye0CallOwned{};
-        bool constructionEye1CallOwned{};
         bool identityVerified{};
         bool bindingIdentityVerified{};
         bool depthBindingIdentityVerified{};
@@ -216,7 +200,7 @@ namespace godrays::render
         std::array<float, 4> shadowFilter{};
         std::array<float, 2> viewportScale{};
         std::array<float, 2> depthUvScale{};
-        DFLightConstructionSnapshot construction{};
+        DFLightInlineProducerSnapshot producer{};
         std::array<DFLightEyeOrigin, dFLightEyeCount> origin{};
         std::array<DFLightEyeMatrices, dFLightEyeCount> matrices{};
         std::array<bool, dFLightEyeCount * dFLightCascadeCount>

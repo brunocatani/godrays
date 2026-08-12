@@ -55,9 +55,6 @@ namespace godrays::render
         constexpr std::uintptr_t packetResourceStageResolutionRva =
             0x0292FC3A;
         constexpr std::uintptr_t packetResourceStageRva = 0x0292FBC0;
-        constexpr std::uintptr_t constructionEye0CallsiteRva = 0x029249AE;
-        constexpr std::uintptr_t constructionEye1CallsiteRva = 0x029249E6;
-        constexpr std::uintptr_t matrixMultiplyHelperRva = 0x00638660;
         constexpr std::uintptr_t resourceIdRemapRva = 0x01DBB4F0;
         constexpr std::uintptr_t resourceBindingObjectRva = 0x038AC010;
         constexpr std::size_t resourceIdRemapOffset = 0x15FC;
@@ -75,12 +72,6 @@ namespace godrays::render
         constexpr std::array<std::uint8_t, 5> originalPixelDepthPacketCall{
             0xE8, 0x0F, 0xD4, 0x00, 0x00
         };
-        constexpr std::array<std::uint8_t, 5> originalConstructionEye0Call{
-            0xE8, 0xAD, 0x3C, 0xD1, 0xFD
-        };
-        constexpr std::array<std::uint8_t, 5> originalConstructionEye1Call{
-            0xE8, 0x75, 0x3C, 0xD1, 0xFD
-        };
 
         // Raw slot-3 disassembly establishes these compiled-program and
         // constant-staging fields. Metadata bytes are float offsets into the
@@ -97,15 +88,10 @@ namespace godrays::render
         constexpr std::size_t depthUvScaleMetadataOffset = 0x67;
         constexpr std::size_t techniqueOriginOffset = 0x390;
         constexpr std::size_t passShadowContextHandleOffset = 0x38;
-        constexpr std::size_t shadowContextCameraOffset = 0xB8;
-        constexpr std::size_t shadowContextCameraModeOffset = 0x180;
-        constexpr std::size_t constructionCameraBasisOffset = 0x70;
-        constexpr std::size_t constructionCameraBasisStride = 0x10;
-        constexpr std::size_t constructionCameraPositionOffset = 0xA0;
-        constexpr std::size_t constructionCameraScaleOffset = 0x178;
-        constexpr std::size_t techniqueEyeTransformOffset = 0x310;
-        constexpr std::size_t techniqueEyeTransformStride = 0x40;
-        constexpr std::size_t constructionMatrixFloatCount = 16;
+        constexpr std::size_t inlineProducerViewProviderOffset = 0x8;
+        constexpr std::size_t inlineProducerViewDispatchOffset = 0x20;
+        constexpr std::size_t inlineProducerBaseTransformOffset = 0x250;
+        constexpr std::size_t inlineProducerSourceVectorStride = 0x0C;
         constexpr std::size_t originComponentCount = 3;
         constexpr std::size_t originFloatCount =
             dFLightEyeCount * originComponentCount;
@@ -243,79 +229,76 @@ namespace godrays::render
             std::byte{ 0x11 }, std::byte{ 0x4C }, std::byte{ 0x82 }, std::byte{ 0x0C }
         };
 
-        // Fallout4VR.exe 1.2.72.0, raw slot-3 disassembly at 0x1429244B9
-        // and 0x1429244E8. These instructions read two contiguous three-float
-        // technique-state origins from +0x390 and +0x39C before constructing
-        // the two final DFLight matrix blocks.
-        constexpr std::uintptr_t firstTechniqueOriginIdentityRva = 0x029244B9;
-        constexpr std::array<std::byte, 18> firstTechniqueOriginIdentity{
-            std::byte{ 0xF3 }, std::byte{ 0x41 }, std::byte{ 0x0F },
-            std::byte{ 0x10 }, std::byte{ 0x86 }, std::byte{ 0x90 },
-            std::byte{ 0x03 }, std::byte{ 0x00 }, std::byte{ 0x00 },
-            std::byte{ 0xF3 }, std::byte{ 0x41 }, std::byte{ 0x0F },
-            std::byte{ 0x10 }, std::byte{ 0x8E }, std::byte{ 0x94 },
-            std::byte{ 0x03 }, std::byte{ 0x00 }, std::byte{ 0x00 }
+        // Fallout4VR.exe 1.2.72.0 raw slot-3 instructions identify the
+        // active metadata +0x61 DFLight producer. It selects semantic 9,
+        // reads the +0x250 base transform and two +0x390 source vectors,
+        // obtains the live view transform through [pass+0x38]+0x8 vslot 4,
+        // then writes two three-row matrix blocks to the selected staging
+        // location. These disjoint identities gate every producer read below.
+        constexpr std::uintptr_t inlineProducerSelectionIdentityRva =
+            0x0292377F;
+        constexpr std::array<std::uint8_t, 42>
+            inlineProducerSelectionIdentity{
+                0x41, 0x0F, 0xB6, 0x45, 0x61, 0x3C, 0xFF, 0x74,
+                0x0D, 0x0F, 0xB6, 0xC8, 0x48, 0x8B, 0x46, 0x10,
+                0x48, 0x8D, 0x34, 0x88, 0xEB, 0x07, 0x48, 0x8D,
+                0x35, 0xA4, 0x36, 0xF6, 0x03, 0x41, 0x8B, 0xD7,
+                0xB9, 0x09, 0x00, 0x00, 0x00, 0xE8, 0x27, 0xBC,
+                0x00, 0x00
+            };
+        constexpr std::uintptr_t inlineProducerSourceIdentityRva =
+            0x029237AD;
+        constexpr std::array<std::uint8_t, 237>
+            inlineProducerSourceIdentity{
+                0xF3, 0x41, 0x0F, 0x10, 0x86, 0x90, 0x03, 0x00,
+                0x00, 0xF3, 0x41, 0x0F, 0x10, 0x8E, 0x94, 0x03,
+                0x00, 0x00, 0x45, 0x0F, 0x28, 0x96, 0x50, 0x02,
+                0x00, 0x00, 0x41, 0x0F, 0x28, 0x96, 0x70, 0x02,
+                0x00, 0x00, 0x45, 0x0F, 0x28, 0xDA, 0xC1, 0xE3,
+                0x02, 0x89, 0x5D, 0xD0, 0xF3, 0x0F, 0x11, 0x44,
+                0x24, 0x20, 0xF3, 0x41, 0x0F, 0x10, 0x86, 0x98,
+                0x03, 0x00, 0x00, 0xF3, 0x0F, 0x11, 0x4C, 0x24,
+                0x24, 0xF3, 0x0F, 0x11, 0x44, 0x24, 0x28, 0xF3,
+                0x41, 0x0F, 0x10, 0x86, 0x9C, 0x03, 0x00, 0x00,
+                0x0F, 0x28, 0x4C, 0x24, 0x20, 0x0F, 0x29, 0x8D,
+                0x90, 0x00, 0x00, 0x00, 0xF3, 0x41, 0x0F, 0x10,
+                0x8E, 0xA0, 0x03, 0x00, 0x00, 0xF3, 0x0F, 0x11,
+                0x44, 0x24, 0x20, 0xF3, 0x41, 0x0F, 0x10, 0x86,
+                0xA4, 0x03, 0x00, 0x00, 0xF3, 0x0F, 0x11, 0x44,
+                0x24, 0x28, 0xF3, 0x0F, 0x11, 0x4C, 0x24, 0x24,
+                0x41, 0x0F, 0x28, 0x86, 0x60, 0x02, 0x00, 0x00,
+                0x0F, 0x28, 0x4C, 0x24, 0x20, 0x44, 0x0F, 0xC6,
+                0xD8, 0x44, 0x44, 0x0F, 0xC6, 0xD0, 0xEE, 0x41,
+                0x0F, 0x28, 0x86, 0x80, 0x02, 0x00, 0x00, 0x0F,
+                0x29, 0x8D, 0xA0, 0x00, 0x00, 0x00, 0x0F, 0x28,
+                0xCA, 0x0F, 0xC6, 0xC8, 0x44, 0x0F, 0xC6, 0xD0,
+                0xEE, 0x45, 0x0F, 0x28, 0xE3, 0x45, 0x0F, 0x28,
+                0xEA, 0x44, 0x0F, 0xC6, 0xE1, 0x88, 0x44, 0x0F,
+                0xC6, 0xD9, 0xDD, 0x44, 0x0F, 0xC6, 0xEA, 0x88,
+                0x44, 0x0F, 0x29, 0xA5, 0xD0, 0x00, 0x00, 0x00,
+                0x44, 0x0F, 0x29, 0x9D, 0xE0, 0x00, 0x00, 0x00,
+                0x44, 0x0F, 0x29, 0xAD, 0xF0, 0x00, 0x00, 0x00,
+                0x44, 0x0F, 0xC6, 0xD2, 0xDD, 0x44, 0x0F, 0x29,
+                0x95, 0x00, 0x01, 0x00, 0x00
+            };
+        constexpr std::uintptr_t inlineProducerViewIdentityRva =
+            0x0292389A;
+        constexpr std::array<std::uint8_t, 44> inlineProducerViewIdentity{
+            0x44, 0x38, 0xA5, 0x80, 0x02, 0x00, 0x00, 0x0F,
+            0x84, 0x0E, 0x03, 0x00, 0x00, 0x4C, 0x8B, 0xB5,
+            0x78, 0x02, 0x00, 0x00, 0x4C, 0x8D, 0x44, 0x24,
+            0x70, 0x33, 0xD2, 0x49, 0x8B, 0x46, 0x38, 0x48,
+            0x8B, 0x78, 0x08, 0x48, 0x8B, 0xCF, 0x48, 0x8B,
+            0x07, 0xFF, 0x50, 0x20
         };
-        constexpr std::uintptr_t remainingTechniqueOriginIdentityRva =
-            0x029244E8;
-        constexpr std::array<std::byte, 65> remainingTechniqueOriginIdentity{
-            std::byte{ 0xF3 }, std::byte{ 0x41 }, std::byte{ 0x0F }, std::byte{ 0x10 }, std::byte{ 0x86 }, std::byte{ 0x98 }, std::byte{ 0x03 }, std::byte{ 0x00 },
-            std::byte{ 0x00 }, std::byte{ 0xF3 }, std::byte{ 0x0F }, std::byte{ 0x11 }, std::byte{ 0x4C }, std::byte{ 0x24 }, std::byte{ 0x24 }, std::byte{ 0xF3 },
-            std::byte{ 0x41 }, std::byte{ 0x0F }, std::byte{ 0x10 }, std::byte{ 0x8E }, std::byte{ 0xA0 }, std::byte{ 0x03 }, std::byte{ 0x00 }, std::byte{ 0x00 },
-            std::byte{ 0xF3 }, std::byte{ 0x0F }, std::byte{ 0x11 }, std::byte{ 0x44 }, std::byte{ 0x24 }, std::byte{ 0x28 }, std::byte{ 0xF3 }, std::byte{ 0x41 },
-            std::byte{ 0x0F }, std::byte{ 0x10 }, std::byte{ 0x86 }, std::byte{ 0x9C }, std::byte{ 0x03 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x44 },
-            std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0x7C }, std::byte{ 0x24 }, std::byte{ 0x20 }, std::byte{ 0x44 }, std::byte{ 0x0F }, std::byte{ 0x29 },
-            std::byte{ 0x7D }, std::byte{ 0x00 }, std::byte{ 0xF3 }, std::byte{ 0x0F }, std::byte{ 0x11 }, std::byte{ 0x44 }, std::byte{ 0x24 }, std::byte{ 0x20 },
-            std::byte{ 0xF3 }, std::byte{ 0x41 }, std::byte{ 0x0F }, std::byte{ 0x10 }, std::byte{ 0x86 }, std::byte{ 0xA4 }, std::byte{ 0x03 }, std::byte{ 0x00 },
-            std::byte{ 0x00 }
-        };
-
-        // Raw Fallout4VR 1.2.72.0 mode-3 DFLight construction reads the
-        // camera owner/mode, camera position/basis/scale, and two technique
-        // eye transforms before calling the exact matrix helper. These
-        // disjoint identities keep every diagnostic dereference fail-closed.
-        constexpr std::uintptr_t constructionOwnerIdentityRva = 0x02924489;
-        constexpr std::array<std::byte, 81> constructionOwnerIdentity{
-            std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0x44 }, std::byte{ 0x24 }, std::byte{ 0x38 }, std::byte{ 0x4C }, std::byte{ 0x8B }, std::byte{ 0x20 },
-            std::byte{ 0x41 }, std::byte{ 0x0F }, std::byte{ 0xB6 }, std::byte{ 0x41 }, std::byte{ 0x68 }, std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0x9C },
-            std::byte{ 0x24 }, std::byte{ 0xB8 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x4C }, std::byte{ 0x89 }, std::byte{ 0x64 },
-            std::byte{ 0x24 }, std::byte{ 0x58 }, std::byte{ 0x48 }, std::byte{ 0x89 }, std::byte{ 0x9D }, std::byte{ 0x80 }, std::byte{ 0x02 }, std::byte{ 0x00 },
-            std::byte{ 0x00 }, std::byte{ 0x3C }, std::byte{ 0xFF }, std::byte{ 0x74 }, std::byte{ 0x0B }, std::byte{ 0x0F }, std::byte{ 0xB6 }, std::byte{ 0xC8 },
-            std::byte{ 0x49 }, std::byte{ 0x8B }, std::byte{ 0x42 }, std::byte{ 0x10 }, std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x3C }, std::byte{ 0x88 },
-            std::byte{ 0xF3 }, std::byte{ 0x41 }, std::byte{ 0x0F }, std::byte{ 0x10 }, std::byte{ 0x86 }, std::byte{ 0x90 }, std::byte{ 0x03 }, std::byte{ 0x00 },
-            std::byte{ 0x00 }, std::byte{ 0xF3 }, std::byte{ 0x41 }, std::byte{ 0x0F }, std::byte{ 0x10 }, std::byte{ 0x8E }, std::byte{ 0x94 }, std::byte{ 0x03 },
-            std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0xAB }, std::byte{ 0xA0 }, std::byte{ 0x00 }, std::byte{ 0x00 },
-            std::byte{ 0x00 }, std::byte{ 0x41 }, std::byte{ 0x8B }, std::byte{ 0x84 }, std::byte{ 0x24 }, std::byte{ 0x80 }, std::byte{ 0x01 }, std::byte{ 0x00 },
-            std::byte{ 0x00 }
-        };
-        constexpr std::uintptr_t constructionScaleIdentityRva = 0x0292452F;
-        constexpr std::array<std::byte, 8> constructionScaleIdentity{
-            std::byte{ 0xF3 }, std::byte{ 0x0F }, std::byte{ 0x10 },
-            std::byte{ 0x8B }, std::byte{ 0x78 }, std::byte{ 0x01 },
-            std::byte{ 0x00 }, std::byte{ 0x00 }
-        };
-        constexpr std::uintptr_t constructionMode3SourceIdentityRva =
-            0x029245DF;
-        constexpr std::array<std::byte, 36> constructionMode3SourceIdentity{
-            std::byte{ 0x83 }, std::byte{ 0xF8 }, std::byte{ 0x03 }, std::byte{ 0x0F }, std::byte{ 0x85 }, std::byte{ 0xBD }, std::byte{ 0x00 }, std::byte{ 0x00 },
-            std::byte{ 0x00 }, std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0x83 }, std::byte{ 0xA0 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 },
-            std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0xBB }, std::byte{ 0x90 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x44 },
-            std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0x4B }, std::byte{ 0x70 }, std::byte{ 0x44 }, std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0x83 },
-            std::byte{ 0x80 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }
-        };
-        constexpr std::uintptr_t constructionMultiplyIdentityRva =
-            0x0292499B;
-        constexpr std::array<std::byte, 80> constructionMultiplyIdentity{
-            std::byte{ 0x4D }, std::byte{ 0x8D }, std::byte{ 0x86 }, std::byte{ 0x10 }, std::byte{ 0x03 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x48 },
-            std::byte{ 0x8D }, std::byte{ 0x54 }, std::byte{ 0x24 }, std::byte{ 0x70 }, std::byte{ 0x48 }, std::byte{ 0x8D }, std::byte{ 0x8D }, std::byte{ 0x50 },
-            std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0xE8 }, std::byte{ 0xAD }, std::byte{ 0x3C }, std::byte{ 0xD1 }, std::byte{ 0xFD },
-            std::byte{ 0x4D }, std::byte{ 0x8D }, std::byte{ 0x86 }, std::byte{ 0x50 }, std::byte{ 0x03 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x48 },
-            std::byte{ 0x8D }, std::byte{ 0x95 }, std::byte{ 0x90 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x48 }, std::byte{ 0x8D },
-            std::byte{ 0x8D }, std::byte{ 0x50 }, std::byte{ 0x01 }, std::byte{ 0x00 }, std::byte{ 0x00 }, std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0x00 },
-            std::byte{ 0x0F }, std::byte{ 0x29 }, std::byte{ 0x07 }, std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0x48 }, std::byte{ 0x10 }, std::byte{ 0x0F },
-            std::byte{ 0x29 }, std::byte{ 0x4F }, std::byte{ 0x10 }, std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0x40 }, std::byte{ 0x20 }, std::byte{ 0x0F },
-            std::byte{ 0x29 }, std::byte{ 0x47 }, std::byte{ 0x20 }, std::byte{ 0x0F }, std::byte{ 0x28 }, std::byte{ 0x48 }, std::byte{ 0x30 }, std::byte{ 0x0F },
-            std::byte{ 0x29 }, std::byte{ 0x4F }, std::byte{ 0x30 }, std::byte{ 0xE8 }, std::byte{ 0x75 }, std::byte{ 0x3C }, std::byte{ 0xD1 }, std::byte{ 0xFD }
+        constexpr std::uintptr_t inlineProducerOutputIdentityRva =
+            0x02923A83;
+        constexpr std::array<std::uint8_t, 36> inlineProducerOutputIdentity{
+            0x0F, 0xC6, 0xC8, 0x88, 0x0F, 0xC6, 0xD0, 0xDD,
+            0x0F, 0x28, 0x65, 0x70, 0x0F, 0x29, 0x0C, 0x86,
+            0x0F, 0x29, 0x54, 0x86, 0x10, 0x44, 0x0F, 0x29,
+            0x4C, 0x86, 0x20, 0x49, 0xFF, 0xCD, 0x0F, 0x85,
+            0xD9, 0xFE, 0xFF, 0xFF
         };
 
         constexpr std::array<std::byte, 45> packetSetupIdentity{
@@ -442,24 +425,6 @@ namespace godrays::render
             std::int32_t auxiliary0,
             std::int32_t auxiliary1,
             std::int32_t auxiliary2);
-        using MatrixMultiplyFunction = void*(__fastcall*)(
-            void* output,
-            const void* left,
-            const void* right);
-
-        struct ConstructionCallPayload
-        {
-            std::array<float, constructionMatrixFloatCount> left{};
-            std::array<float, constructionMatrixFloatCount> right{};
-            std::array<float, constructionMatrixFloatCount> output{};
-        };
-
-        struct PendingConstructionCall
-        {
-            bool valid{};
-            ConstructionCallPayload eye0{};
-        };
-
         struct CapturePayload
         {
             std::uint32_t descriptor{};
@@ -485,7 +450,7 @@ namespace godrays::render
             std::uint32_t matrixFiniteMask{};
             std::uint32_t matrixNonZeroMask{};
             StereoCameraSnapshot reconstructionCamera{};
-            DFLightConstructionSnapshot construction{};
+            DFLightInlineProducerSnapshot producer{};
             std::size_t qualifiedShadowResourceIndex{
                 invalidQualifiedShadowResourceIndex
             };
@@ -604,14 +569,11 @@ namespace godrays::render
         std::mutex lifecycleMutex;
         TechniqueSetupFunction originalTechniqueSetup{};
         PacketResourceStageFunction originalPixelResourcePacketStage{};
-        MatrixMultiplyFunction originalMatrixMultiply{};
         void** techniqueSetupCell{};
         std::uintptr_t pixelShadowPacketCallsite{};
         std::uintptr_t pixelDepthPacketCallsite{};
         runtime::ExecutableCallPatch pixelShadowPacketPatch;
         runtime::ExecutableCallPatch pixelDepthPacketPatch;
-        runtime::ExecutableCallPatch constructionEye0CallPatch;
-        runtime::ExecutableCallPatch constructionEye1CallPatch;
         std::byte* executableImage{};
         std::size_t executableImageExtent{};
         std::atomic_bool installed{};
@@ -654,29 +616,13 @@ namespace godrays::render
             capturedOriginBits{};
         std::array<std::atomic_uint32_t, matrixFloatCount>
             capturedMatrixBits{};
-        std::atomic_bool capturedConstructionValid{};
-        std::atomic_uintptr_t capturedConstructionCamera{};
-        std::atomic_uint32_t capturedConstructionCameraMode{};
-        std::atomic_uint32_t capturedConstructionCameraScaleBits{};
-        std::array<std::atomic_uint32_t, 12>
-            capturedConstructionCameraBasisBits{};
-        std::array<std::atomic_uint32_t, 4>
-            capturedConstructionCameraPositionBits{};
-        std::array<std::atomic_uint32_t, dFLightEyeCount * 16>
-            capturedConstructionEyeTransformBits{};
-        std::atomic_uint64_t constructionCallCaptureAttempts{};
-        std::atomic_uint64_t rejectedConstructionCallCaptures{};
-        std::atomic_flag constructionCallWriter = ATOMIC_FLAG_INIT;
-        std::atomic_bool capturedConstructionCallComplete{};
-        std::array<std::atomic_uint32_t,
-            dFLightEyeCount * constructionMatrixFloatCount>
-            capturedConstructionCallLeftBits{};
-        std::array<std::atomic_uint32_t,
-            dFLightEyeCount * constructionMatrixFloatCount>
-            capturedConstructionCallRightBits{};
-        std::array<std::atomic_uint32_t,
-            dFLightEyeCount * constructionMatrixFloatCount>
-            capturedConstructionCallOutputBits{};
+        std::atomic_bool capturedInlineProducerValid{};
+        std::atomic_uintptr_t capturedInlineProducerViewProvider{};
+        std::atomic_uintptr_t capturedInlineProducerViewDispatch{};
+        std::array<std::atomic_uint32_t, 16>
+            capturedInlineProducerBaseTransformBits{};
+        std::array<std::atomic_uint32_t, originFloatCount>
+            capturedInlineProducerSourceVectorBits{};
         std::array<std::atomic_uint32_t, stereoInverseFloatCount>
             capturedReconstructionInverseBits{};
         std::array<std::atomic_uint32_t, stereoPrimaryInverseFloatCount>
@@ -850,7 +796,6 @@ namespace godrays::render
         };
         std::atomic_uintptr_t activeDepthResourceEntry{};
         std::atomic_flag qualifiedDepthResourceWriter = ATOMIC_FLAG_INIT;
-        thread_local PendingConstructionCall pendingConstructionCall;
 
         void __fastcall hookTechniqueSetup(
             void* receiver,
@@ -871,14 +816,6 @@ namespace godrays::render
             std::int32_t auxiliary0,
             std::int32_t auxiliary1,
             std::int32_t auxiliary2) noexcept;
-        void* __fastcall hookConstructionEye0Matrix(
-            void* output,
-            const void* left,
-            const void* right) noexcept;
-        void* __fastcall hookConstructionEye1Matrix(
-            void* output,
-            const void* left,
-            const void* right) noexcept;
 
         DWORD WINAPI reportFirstCapture(void*) noexcept
         {
@@ -1117,59 +1054,48 @@ namespace godrays::render
             return true;
         }
 
-        [[nodiscard]] bool captureConstructionInputs(
+        [[nodiscard]] bool captureInlineProducerInputs(
             const void* pass,
             const void* techniqueState,
-            DFLightConstructionSnapshot& output) noexcept
+            DFLightInlineProducerSnapshot& output) noexcept
         {
             output = {};
             std::uintptr_t shadowContextHandle{};
-            std::uintptr_t shadowContext{};
+            std::uintptr_t viewProviderVtable{};
             if (!readValue(
                     pass,
                     passShadowContextHandleOffset,
                     shadowContextHandle) ||
                 !readValue(
                     reinterpret_cast<const void*>(shadowContextHandle),
+                    inlineProducerViewProviderOffset,
+                    output.viewProvider) ||
+                !readValue(
+                    reinterpret_cast<const void*>(output.viewProvider),
                     0,
-                    shadowContext) ||
+                    viewProviderVtable) ||
                 !readValue(
-                    reinterpret_cast<const void*>(shadowContext),
-                    shadowContextCameraOffset,
-                    output.camera) ||
+                    reinterpret_cast<const void*>(viewProviderVtable),
+                    inlineProducerViewDispatchOffset,
+                    output.viewTransformDispatch) ||
                 !readValue(
-                    reinterpret_cast<const void*>(shadowContext),
-                    shadowContextCameraModeOffset,
-                    output.cameraMode) ||
-                !readValue(
-                    reinterpret_cast<const void*>(output.camera),
-                    constructionCameraPositionOffset,
-                    output.cameraPosition) ||
-                !readValue(
-                    reinterpret_cast<const void*>(output.camera),
-                    constructionCameraScaleOffset,
-                    output.cameraScale)) {
+                    techniqueState,
+                    inlineProducerBaseTransformOffset,
+                    output.baseTransform) ||
+                !isExecutableRange(
+                    reinterpret_cast<const void*>(
+                        output.viewTransformDispatch),
+                    1)) {
                 return false;
             }
-            for (std::size_t basis = 0;
-                 basis < output.cameraBasis.size();
-                 ++basis) {
-                if (!readValue(
-                        reinterpret_cast<const void*>(output.camera),
-                        constructionCameraBasisOffset +
-                            basis * constructionCameraBasisStride,
-                        output.cameraBasis[basis])) {
-                    return false;
-                }
-            }
             for (std::size_t eye = 0;
-                 eye < output.eyeTransform.size();
+                 eye < output.sourceVectors.size();
                  ++eye) {
                 if (!readValue(
                         techniqueState,
-                        techniqueEyeTransformOffset +
-                            eye * techniqueEyeTransformStride,
-                        output.eyeTransform[eye])) {
+                        techniqueOriginOffset +
+                            eye * inlineProducerSourceVectorStride,
+                        output.sourceVectors[eye])) {
                     return false;
                 }
             }
@@ -1182,194 +1108,80 @@ namespace godrays::render
                         return std::isfinite(value);
                     });
             };
-            // The raw dispatch has dedicated modes 2/3/5/6 and a shared
-            // fallback used by the live mode 1. cameraScale (+0x178) is not
-            // consumed by every branch, so this snapshot describes readable
-            // source state; the exact helper-call capture below is the
-            // authority for the operands actually selected by the branch.
-            output.valid = std::isfinite(output.cameraScale) &&
-                finiteValues(output.cameraPosition) &&
+            output.valid = finiteValues(output.baseTransform) &&
                 std::all_of(
-                    output.cameraBasis.begin(),
-                    output.cameraBasis.end(),
-                    finiteValues) &&
-                std::all_of(
-                    output.eyeTransform.begin(),
-                    output.eyeTransform.end(),
+                    output.sourceVectors.begin(),
+                    output.sourceVectors.end(),
                     finiteValues);
             return output.valid;
         }
 
-        void publishConstructionInputs(
-            const DFLightConstructionSnapshot& input) noexcept
+        void publishInlineProducerInputs(
+            const DFLightInlineProducerSnapshot& input) noexcept
         {
-            capturedConstructionValid.store(
+            capturedInlineProducerValid.store(
                 input.valid,
                 std::memory_order_relaxed);
-            capturedConstructionCamera.store(
-                input.camera,
+            capturedInlineProducerViewProvider.store(
+                input.viewProvider,
                 std::memory_order_relaxed);
-            capturedConstructionCameraMode.store(
-                input.cameraMode,
+            capturedInlineProducerViewDispatch.store(
+                input.viewTransformDispatch,
                 std::memory_order_relaxed);
-            capturedConstructionCameraScaleBits.store(
-                std::bit_cast<std::uint32_t>(input.cameraScale),
-                std::memory_order_relaxed);
-            for (std::size_t basis = 0;
-                 basis < input.cameraBasis.size();
-                 ++basis) {
-                for (std::size_t component = 0;
-                     component < input.cameraBasis[basis].size();
-                     ++component) {
-                    const auto index = basis * 4 + component;
-                    capturedConstructionCameraBasisBits[index].store(
-                        std::bit_cast<std::uint32_t>(
-                            input.cameraBasis[basis][component]),
-                        std::memory_order_relaxed);
-                }
-            }
             for (std::size_t component = 0;
-                 component < input.cameraPosition.size();
+                 component < input.baseTransform.size();
                  ++component) {
-                capturedConstructionCameraPositionBits[component].store(
+                capturedInlineProducerBaseTransformBits[component].store(
                     std::bit_cast<std::uint32_t>(
-                        input.cameraPosition[component]),
+                        input.baseTransform[component]),
                     std::memory_order_relaxed);
             }
             for (std::size_t eye = 0;
-                 eye < input.eyeTransform.size();
+                 eye < input.sourceVectors.size();
                  ++eye) {
                 for (std::size_t component = 0;
-                     component < input.eyeTransform[eye].size();
+                     component < input.sourceVectors[eye].size();
                      ++component) {
-                    const auto index = eye * 16 + component;
-                    capturedConstructionEyeTransformBits[index].store(
+                    const auto index = eye * 3 + component;
+                    capturedInlineProducerSourceVectorBits[index].store(
                         std::bit_cast<std::uint32_t>(
-                            input.eyeTransform[eye][component]),
+                            input.sourceVectors[eye][component]),
                         std::memory_order_relaxed);
                 }
             }
         }
 
-        void readPublishedConstructionInputs(
-            DFLightConstructionSnapshot& output) noexcept
+        void readPublishedInlineProducerInputs(
+            DFLightInlineProducerSnapshot& output) noexcept
         {
-            output.valid = capturedConstructionValid.load(
+            output.valid = capturedInlineProducerValid.load(
                 std::memory_order_relaxed);
-            output.camera = capturedConstructionCamera.load(
-                std::memory_order_relaxed);
-            output.cameraMode = capturedConstructionCameraMode.load(
-                std::memory_order_relaxed);
-            output.cameraScale = std::bit_cast<float>(
-                capturedConstructionCameraScaleBits.load(
-                    std::memory_order_relaxed));
-            for (std::size_t basis = 0;
-                 basis < output.cameraBasis.size();
-                 ++basis) {
-                for (std::size_t component = 0;
-                     component < output.cameraBasis[basis].size();
-                     ++component) {
-                    const auto index = basis * 4 + component;
-                    output.cameraBasis[basis][component] =
-                        std::bit_cast<float>(
-                            capturedConstructionCameraBasisBits[index].load(
-                                std::memory_order_relaxed));
-                }
-            }
+            output.viewProvider =
+                capturedInlineProducerViewProvider.load(
+                    std::memory_order_relaxed);
+            output.viewTransformDispatch =
+                capturedInlineProducerViewDispatch.load(
+                    std::memory_order_relaxed);
             for (std::size_t component = 0;
-                 component < output.cameraPosition.size();
+                 component < output.baseTransform.size();
                  ++component) {
-                output.cameraPosition[component] = std::bit_cast<float>(
-                    capturedConstructionCameraPositionBits[component].load(
+                output.baseTransform[component] = std::bit_cast<float>(
+                    capturedInlineProducerBaseTransformBits[component].load(
                         std::memory_order_relaxed));
             }
             for (std::size_t eye = 0;
-                 eye < output.eyeTransform.size();
+                 eye < output.sourceVectors.size();
                  ++eye) {
                 for (std::size_t component = 0;
-                     component < output.eyeTransform[eye].size();
+                     component < output.sourceVectors[eye].size();
                      ++component) {
-                    const auto index = eye * 16 + component;
-                    output.eyeTransform[eye][component] =
+                    const auto index = eye * 3 + component;
+                    output.sourceVectors[eye][component] =
                         std::bit_cast<float>(
-                            capturedConstructionEyeTransformBits[index].load(
+                            capturedInlineProducerSourceVectorBits[index].load(
                                 std::memory_order_relaxed));
                 }
             }
-            output.call.attempts = constructionCallCaptureAttempts.load(
-                std::memory_order_relaxed);
-            output.call.rejected = rejectedConstructionCallCaptures.load(
-                std::memory_order_relaxed);
-            output.call.complete = capturedConstructionCallComplete.load(
-                std::memory_order_acquire);
-            if (!output.call.complete) {
-                return;
-            }
-            for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
-                for (std::size_t component = 0;
-                     component < constructionMatrixFloatCount;
-                     ++component) {
-                    const auto index =
-                        eye * constructionMatrixFloatCount + component;
-                    output.call.leftInput[eye][component] =
-                        std::bit_cast<float>(
-                            capturedConstructionCallLeftBits[index].load(
-                                std::memory_order_relaxed));
-                    output.call.rightInput[eye][component] =
-                        std::bit_cast<float>(
-                            capturedConstructionCallRightBits[index].load(
-                                std::memory_order_relaxed));
-                    output.call.output[eye][component] =
-                        std::bit_cast<float>(
-                            capturedConstructionCallOutputBits[index].load(
-                                std::memory_order_relaxed));
-                }
-            }
-        }
-
-        [[nodiscard]] bool captureConstructionMatrix(
-            const void* source,
-            std::array<float, constructionMatrixFloatCount>& output) noexcept
-        {
-            if (!isReadableRange(source, sizeof(output))) {
-                return false;
-            }
-            std::memcpy(output.data(), source, sizeof(output));
-            return std::all_of(
-                output.begin(),
-                output.end(),
-                [](float value) {
-                    return std::isfinite(value);
-                });
-        }
-
-        void publishConstructionCallPair(
-            const ConstructionCallPayload& eye0,
-            const ConstructionCallPayload& eye1) noexcept
-        {
-            const std::array<const ConstructionCallPayload*, dFLightEyeCount>
-                payloads{ &eye0, &eye1 };
-            for (std::size_t eye = 0; eye < payloads.size(); ++eye) {
-                const auto& payload = *payloads[eye];
-                for (std::size_t component = 0;
-                     component < constructionMatrixFloatCount;
-                     ++component) {
-                    const auto index =
-                        eye * constructionMatrixFloatCount + component;
-                    capturedConstructionCallLeftBits[index].store(
-                        std::bit_cast<std::uint32_t>(payload.left[component]),
-                        std::memory_order_relaxed);
-                    capturedConstructionCallRightBits[index].store(
-                        std::bit_cast<std::uint32_t>(payload.right[component]),
-                        std::memory_order_relaxed);
-                    capturedConstructionCallOutputBits[index].store(
-                        std::bit_cast<std::uint32_t>(payload.output[component]),
-                        std::memory_order_relaxed);
-                }
-            }
-            capturedConstructionCallComplete.store(
-                true,
-                std::memory_order_release);
         }
 
         [[nodiscard]] bool validNativeScale(
@@ -1433,16 +1245,6 @@ namespace godrays::render
         [[nodiscard]] bool ownsPixelDepthPacketCall() noexcept
         {
             return pixelDepthPacketPatch.ownsCode();
-        }
-
-        [[nodiscard]] bool ownsConstructionEye0Call() noexcept
-        {
-            return constructionEye0CallPatch.ownsCode();
-        }
-
-        [[nodiscard]] bool ownsConstructionEye1Call() noexcept
-        {
-            return constructionEye1CallPatch.ownsCode();
         }
 
         [[nodiscard]] bool selectQualifiedShadowResource(
@@ -2082,10 +1884,10 @@ namespace godrays::render
                     return false;
                 }
             }
-            (void)captureConstructionInputs(
+            (void)captureInlineProducerInputs(
                 pass,
                 techniqueState,
-                payload.construction);
+                payload.producer);
             payload.auxiliaryValidMask |=
                 (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) |
                 (1u << 5);
@@ -2217,7 +2019,7 @@ namespace godrays::render
                     std::bit_cast<std::uint32_t>(payload.matrices[index]),
                     std::memory_order_relaxed);
             }
-            publishConstructionInputs(payload.construction);
+            publishInlineProducerInputs(payload.producer);
             for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
                 for (std::size_t component = 0; component < 16; ++component) {
                     const auto index = eye * 16 + component;
@@ -2656,77 +2458,6 @@ namespace godrays::render
             queueFirstDepthBindingCaptureReport();
         }
 
-        void* __fastcall hookConstructionEye0Matrix(
-            void* output,
-            const void* left,
-            const void* right) noexcept
-        {
-            pendingConstructionCall.valid = false;
-            const auto capture =
-                !capturedConstructionCallComplete.load(
-                    std::memory_order_acquire);
-            bool inputsValid{};
-            if (capture) {
-                constructionCallCaptureAttempts.fetch_add(
-                    1,
-                    std::memory_order_relaxed);
-                inputsValid = captureConstructionMatrix(
-                                  left,
-                                  pendingConstructionCall.eye0.left) &&
-                    captureConstructionMatrix(
-                                  right,
-                                  pendingConstructionCall.eye0.right);
-            }
-
-            auto* result = originalMatrixMultiply(output, left, right);
-            if (capture) {
-                pendingConstructionCall.valid = inputsValid &&
-                    captureConstructionMatrix(
-                        output,
-                        pendingConstructionCall.eye0.output);
-                if (!pendingConstructionCall.valid) {
-                    rejectedConstructionCallCaptures.fetch_add(
-                        1,
-                        std::memory_order_relaxed);
-                }
-            }
-            return result;
-        }
-
-        void* __fastcall hookConstructionEye1Matrix(
-            void* output,
-            const void* left,
-            const void* right) noexcept
-        {
-            ConstructionCallPayload eye1;
-            const auto capture = pendingConstructionCall.valid &&
-                !capturedConstructionCallComplete.load(
-                    std::memory_order_acquire);
-            const auto inputsValid = capture &&
-                captureConstructionMatrix(left, eye1.left) &&
-                captureConstructionMatrix(right, eye1.right);
-
-            auto* result = originalMatrixMultiply(output, left, right);
-            const auto pairValid = inputsValid &&
-                captureConstructionMatrix(output, eye1.output);
-            if (capture && !pairValid) {
-                rejectedConstructionCallCaptures.fetch_add(
-                    1,
-                    std::memory_order_relaxed);
-            } else if (pairValid &&
-                       !constructionCallWriter.test_and_set(
-                           std::memory_order_acquire)) {
-                if (!capturedConstructionCallComplete.load(
-                        std::memory_order_relaxed)) {
-                    publishConstructionCallPair(
-                        pendingConstructionCall.eye0,
-                        eye1);
-                }
-                constructionCallWriter.clear(std::memory_order_release);
-            }
-            pendingConstructionCall.valid = false;
-            return result;
-        }
 
         void __fastcall hookTechniqueSetup(
             void* receiver,
@@ -2955,7 +2686,7 @@ namespace godrays::render
                         }
                     }
                 }
-                readPublishedConstructionInputs(output.construction);
+                readPublishedInlineProducerInputs(output.producer);
                 const auto finiteMask =
                     capturedMatrixFiniteMask.load(std::memory_order_relaxed);
                 const auto nonZeroMask =
@@ -3314,8 +3045,7 @@ namespace godrays::render
         std::scoped_lock lock(lifecycleMutex);
         if (installed.load(std::memory_order_acquire)) {
             return ownsTechniqueHook() && ownsPixelShadowPacketCall() &&
-                ownsPixelDepthPacketCall() && ownsConstructionEye0Call() &&
-                ownsConstructionEye1Call() &&
+                ownsPixelDepthPacketCall() &&
                 protectionRestored.load(std::memory_order_acquire);
         }
         if (ownsDFLightShadowDiagnosticHook()) {
@@ -3345,31 +3075,18 @@ namespace godrays::render
                 executableImageSize ||
             shadowProjectionIdentityRva + shadowProjectionIdentity.size() >
                 executableImageSize ||
-            firstTechniqueOriginIdentityRva +
-                    firstTechniqueOriginIdentity.size() >
+            inlineProducerSelectionIdentityRva +
+                    inlineProducerSelectionIdentity.size() >
                 executableImageSize ||
-            remainingTechniqueOriginIdentityRva +
-                    remainingTechniqueOriginIdentity.size() >
+            inlineProducerSourceIdentityRva +
+                    inlineProducerSourceIdentity.size() >
                 executableImageSize ||
-            constructionOwnerIdentityRva +
-                    constructionOwnerIdentity.size() >
+            inlineProducerViewIdentityRva +
+                    inlineProducerViewIdentity.size() >
                 executableImageSize ||
-            constructionScaleIdentityRva +
-                    constructionScaleIdentity.size() >
+            inlineProducerOutputIdentityRva +
+                    inlineProducerOutputIdentity.size() >
                 executableImageSize ||
-            constructionMode3SourceIdentityRva +
-                    constructionMode3SourceIdentity.size() >
-                executableImageSize ||
-            constructionMultiplyIdentityRva +
-                    constructionMultiplyIdentity.size() >
-                executableImageSize ||
-            constructionEye0CallsiteRva +
-                    originalConstructionEye0Call.size() >
-                executableImageSize ||
-            constructionEye1CallsiteRva +
-                    originalConstructionEye1Call.size() >
-                executableImageSize ||
-            matrixMultiplyHelperRva >= executableImageSize ||
             activeShadowPacketPathRva +
                     activeShadowPacketPathIdentity.size() >
                 executableImageSize ||
@@ -3414,12 +3131,6 @@ namespace godrays::render
             moduleBase + pixelDepthPacketCallsiteRva;
         const auto expectedPacketResourceStage =
             moduleBase + packetResourceStageRva;
-        const auto constructionEye0Callsite =
-            moduleBase + constructionEye0CallsiteRva;
-        const auto constructionEye1Callsite =
-            moduleBase + constructionEye1CallsiteRva;
-        const auto expectedMatrixMultiply =
-            moduleBase + matrixMultiplyHelperRva;
         const auto exactExecutableIdentity = [image](
                                                   std::uintptr_t rva,
                                                   const auto& identity) {
@@ -3451,23 +3162,17 @@ namespace godrays::render
                 shadowProjectionIdentityRva,
                 shadowProjectionIdentity) ||
             !exactExecutableIdentity(
-                firstTechniqueOriginIdentityRva,
-                firstTechniqueOriginIdentity) ||
+                inlineProducerSelectionIdentityRva,
+                inlineProducerSelectionIdentity) ||
             !exactExecutableIdentity(
-                remainingTechniqueOriginIdentityRva,
-                remainingTechniqueOriginIdentity) ||
+                inlineProducerSourceIdentityRva,
+                inlineProducerSourceIdentity) ||
             !exactExecutableIdentity(
-                constructionOwnerIdentityRva,
-                constructionOwnerIdentity) ||
+                inlineProducerViewIdentityRva,
+                inlineProducerViewIdentity) ||
             !exactExecutableIdentity(
-                constructionScaleIdentityRva,
-                constructionScaleIdentity) ||
-            !exactExecutableIdentity(
-                constructionMode3SourceIdentityRva,
-                constructionMode3SourceIdentity) ||
-            !exactExecutableIdentity(
-                constructionMultiplyIdentityRva,
-                constructionMultiplyIdentity) ||
+                inlineProducerOutputIdentityRva,
+                inlineProducerOutputIdentity) ||
             !exactExecutableIdentity(
                 activeShadowPacketPathRva,
                 activeShadowPacketPathIdentity) ||
@@ -3498,18 +3203,6 @@ namespace godrays::render
             !runtime::callTargets(
                 depthCallsite,
                 expectedPacketResourceStage) ||
-            !runtime::matchesProcessBytes(
-                constructionEye0Callsite,
-                originalConstructionEye0Call) ||
-            !runtime::callTargets(
-                constructionEye0Callsite,
-                expectedMatrixMultiply) ||
-            !runtime::matchesProcessBytes(
-                constructionEye1Callsite,
-                originalConstructionEye1Call) ||
-            !runtime::callTargets(
-                constructionEye1Callsite,
-                expectedMatrixMultiply) ||
             !isReadableRange(
                 image + resourceBindingObjectRva,
                 resourceIdRemapOffset + sizeof(std::int32_t))) {
@@ -3525,8 +3218,6 @@ namespace godrays::render
         originalPixelResourcePacketStage =
             reinterpret_cast<PacketResourceStageFunction>(
                 expectedPacketResourceStage);
-        originalMatrixMultiply = reinterpret_cast<MatrixMultiplyFunction>(
-            expectedMatrixMultiply);
         techniqueSetupCell = techniqueCell;
         pixelShadowPacketCallsite = packetCallsite;
         pixelDepthPacketCallsite = depthCallsite;
@@ -3538,12 +3229,6 @@ namespace godrays::render
         pixelDepthPacketPatch.configure(
             depthCallsite,
             originalPixelDepthPacketCall);
-        constructionEye0CallPatch.configure(
-            constructionEye0Callsite,
-            originalConstructionEye0Call);
-        constructionEye1CallPatch.configure(
-            constructionEye1Callsite,
-            originalConstructionEye1Call);
 
         const auto techniqueOutcome = patchPointerCell(
             techniqueCell,
@@ -3558,7 +3243,6 @@ namespace godrays::render
                 techniqueSetupCell = nullptr;
             }
             originalPixelResourcePacketStage = nullptr;
-            originalMatrixMultiply = nullptr;
             pixelShadowPacketCallsite = 0;
             pixelDepthPacketCallsite = 0;
             logging::critical(
@@ -3570,10 +3254,6 @@ namespace godrays::render
         }
 
         const auto rollbackTransaction = [&]() noexcept {
-            const auto constructionEye1Restored =
-                constructionEye1CallPatch.rollback();
-            const auto constructionEye0Restored =
-                constructionEye0CallPatch.rollback();
             const auto depthCallRestored = pixelDepthPacketPatch.rollback();
             const auto packetCallRestored = pixelShadowPacketPatch.rollback();
             const auto techniqueRollback = patchPointerCell(
@@ -3583,10 +3263,6 @@ namespace godrays::render
             const auto techniqueStillOwned = ownsTechniqueHook();
             const auto packetCallStillOwned = ownsPixelShadowPacketCall();
             const auto depthCallStillOwned = ownsPixelDepthPacketCall();
-            const auto constructionEye0StillOwned =
-                ownsConstructionEye0Call();
-            const auto constructionEye1StillOwned =
-                ownsConstructionEye1Call();
             if (!techniqueStillOwned) {
                 originalTechniqueSetup = nullptr;
                 techniqueSetupCell = nullptr;
@@ -3600,18 +3276,10 @@ namespace godrays::render
             if (!depthCallStillOwned) {
                 pixelDepthPacketCallsite = 0;
             }
-            if (!constructionEye0StillOwned &&
-                !constructionEye1StillOwned) {
-                originalMatrixMultiply = nullptr;
-            }
             protectionRestored.store(false, std::memory_order_release);
             installed.store(false, std::memory_order_release);
             logging::critical(
-                "DFLight packet/construction call patch failed; rollback=[constructionRestored={}/{},constructionStillOwned={}/{},depthCallRestored={},shadowCallRestored={},depthCallStillOwned={},shadowCallStillOwned={},techniqueStillOwned={},techniqueProtectionRestored={},techniqueRolledBack={}].",
-                constructionEye0Restored,
-                constructionEye1Restored,
-                constructionEye0StillOwned,
-                constructionEye1StillOwned,
+                "DFLight packet call patch failed; rollback=[depthCallRestored={},shadowCallRestored={},depthCallStillOwned={},shadowCallStillOwned={},techniqueStillOwned={},techniqueProtectionRestored={},techniqueRolledBack={}].",
                 depthCallRestored,
                 packetCallRestored,
                 depthCallStillOwned,
@@ -3643,55 +3311,32 @@ namespace godrays::render
                 rollbackTransaction();
                 return false;
             }
-            constructionEye0CallPatch.markPotentiallyInstalled();
-            const auto constructionEye0Original =
-                F4SE::GetTrampoline().write_call<5>(
-                    constructionEye0Callsite,
-                    hookConstructionEye0Matrix);
-            const auto constructionEye0Captured =
-                constructionEye0CallPatch.captureInstalledBytes();
-            if (constructionEye0Original != expectedMatrixMultiply ||
-                !constructionEye0Captured) {
-                rollbackTransaction();
-                return false;
-            }
-            constructionEye1CallPatch.markPotentiallyInstalled();
-            const auto constructionEye1Original =
-                F4SE::GetTrampoline().write_call<5>(
-                    constructionEye1Callsite,
-                    hookConstructionEye1Matrix);
-            const auto constructionEye1Captured =
-                constructionEye1CallPatch.captureInstalledBytes();
-            if (constructionEye1Original != expectedMatrixMultiply ||
-                !constructionEye1Captured) {
-                rollbackTransaction();
-                return false;
-            }
         } catch (const std::exception& error) {
             rollbackTransaction();
             logging::critical(
-                "DFLight packet/construction call patch threw an exception: {}",
+                "DFLight packet call patch threw an exception: {}",
                 error.what());
             return false;
         } catch (...) {
             rollbackTransaction();
             logging::critical(
-                "DFLight packet/construction call patch threw an unknown exception.");
+                "DFLight packet call patch threw an unknown exception.");
             return false;
         }
 
         protectionRestored.store(true, std::memory_order_release);
         installed.store(true, std::memory_order_release);
         logging::info(
-            "Installed verified Fallout4VR DFLight shadow diagnostics (slot-2 cell=0x{:X}, slot-3 cell=0x{:X}, packet PS callsites=[t3=0x{:X},t5=0x{:X}], packet stage=0x{:X}, construction calls=[eye0=0x{:X},eye1=0x{:X}], matrixHelper=0x{:X}).",
+            "Installed verified Fallout4VR DFLight shadow diagnostics (slot-2 cell=0x{:X}, slot-3 cell=0x{:X}, packet PS callsites=[t3=0x{:X},t5=0x{:X}], packet stage=0x{:X}, inline producer identities=[selection=0x{:X},source=0x{:X},view=0x{:X},output=0x{:X}]).",
             reinterpret_cast<std::uintptr_t>(packetCell),
             reinterpret_cast<std::uintptr_t>(techniqueCell),
             pixelDepthPacketCallsite,
             pixelShadowPacketCallsite,
             expectedPacketResourceStage,
-            constructionEye0Callsite,
-            constructionEye1Callsite,
-            expectedMatrixMultiply);
+            moduleBase + inlineProducerSelectionIdentityRva,
+            moduleBase + inlineProducerSourceIdentityRva,
+            moduleBase + inlineProducerViewIdentityRva,
+            moduleBase + inlineProducerOutputIdentityRva);
         return true;
     }
 
@@ -3701,8 +3346,7 @@ namespace godrays::render
         // failure must keep the DLL resident while the published vtable entry
         // or any executable callsite still targets plugin code.
         return ownsTechniqueHook() || ownsPixelShadowPacketCall() ||
-            ownsPixelDepthPacketCall() || ownsConstructionEye0Call() ||
-            ownsConstructionEye1Call();
+            ownsPixelDepthPacketCall();
     }
 
     DFLightShadowDiagnosticSnapshot
@@ -3713,8 +3357,6 @@ namespace godrays::render
         result.techniqueVtableOwned = ownsTechniqueHook();
         result.bindingCallOwned = ownsPixelShadowPacketCall();
         result.depthBindingCallOwned = ownsPixelDepthPacketCall();
-        result.constructionEye0CallOwned = ownsConstructionEye0Call();
-        result.constructionEye1CallOwned = ownsConstructionEye1Call();
         result.vtableOwned = result.techniqueVtableOwned;
         result.identityVerified =
             identityVerified.load(std::memory_order_acquire);
@@ -4538,7 +4180,7 @@ namespace godrays::render
                     }
                 }
             }
-            readPublishedConstructionInputs(output.construction);
+            readPublishedInlineProducerInputs(output.producer);
             for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
                 for (std::size_t component = 0; component < 16; ++component) {
                     const auto index = eye * 16 + component;
@@ -4615,19 +4257,15 @@ namespace godrays::render
     {
         const auto snapshot = dFLightShadowDiagnosticSnapshot();
         logging::info(
-            "DFLight shadow snapshot [{}]: installed={}, owned=[all={},techniqueVtable={},t3Call={},t5Call={},construction={}/{}], identity=[technique={},t3Call={},t5Call={},protectionRestored={}], stable={}, invocations={}, directional={}, captures={}, rejected={}, resourcePairingFailures={}, contended={}, activeResourceEntry=0x{:X}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, descriptor=0x{:08X}, metadata=0x{:X}, constantGroup=0x{:X}, staging=0x{:X}, locations=[splitBlend={},splitDistances={},matrices={},projection={},filter={}], valid=[{},{},{},{}], splitBlend=[{},{},{},{}], splitDistances=[{},{},{},{}], projection=[{},{},{},{}]/[{},{},{},{}], filter=[{},{},{},{}].",
+            "DFLight shadow snapshot [{}]: installed={}, owned=[all={},techniqueVtable={},t3Call={},t5Call={}], identity=[technique={},t3Call={},t5Call={},protectionRestored={}], stable={}, invocations={}, directional={}, captures={}, rejected={}, resourcePairingFailures={}, contended={}, activeResourceEntry=0x{:X}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, descriptor=0x{:08X}, metadata=0x{:X}, constantGroup=0x{:X}, staging=0x{:X}, locations=[splitBlend={},splitDistances={},matrices={},projection={},filter={}], valid=[{},{},{},{}], splitBlend=[{},{},{},{}], splitDistances=[{},{},{},{}], projection=[{},{},{},{}]/[{},{},{},{}], filter=[{},{},{},{}].",
             trigger ? trigger : "unknown",
             snapshot.installed,
             snapshot.techniqueVtableOwned &&
                 snapshot.depthBindingCallOwned &&
-                snapshot.bindingCallOwned &&
-                snapshot.constructionEye0CallOwned &&
-                snapshot.constructionEye1CallOwned,
+                snapshot.bindingCallOwned,
             snapshot.techniqueVtableOwned,
             snapshot.depthBindingCallOwned,
             snapshot.bindingCallOwned,
-            snapshot.constructionEye0CallOwned,
-            snapshot.constructionEye1CallOwned,
             snapshot.identityVerified,
             snapshot.depthBindingIdentityVerified,
             snapshot.bindingIdentityVerified,
@@ -4687,92 +4325,38 @@ namespace godrays::render
             snapshot.viewportScale[1],
             snapshot.depthUvScale[0],
             snapshot.depthUvScale[1]);
-        const auto& construction = snapshot.construction;
+        const auto& producer = snapshot.producer;
         logging::info(
-            "DFLight construction source [{}]: valid={}, camera=0x{:X}, mode={}, scale={}, position=[{},{},{},{}], basis=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
+            "DFLight inline producer [{}]: valid={}, viewProvider=0x{:X}, viewDispatch=0x{:X}, sourceVectors=[[{},{},{}],[{},{},{}]].",
             trigger ? trigger : "unknown",
-            construction.valid,
-            construction.camera,
-            construction.cameraMode,
-            construction.cameraScale,
-            construction.cameraPosition[0],
-            construction.cameraPosition[1],
-            construction.cameraPosition[2],
-            construction.cameraPosition[3],
-            construction.cameraBasis[0][0],
-            construction.cameraBasis[0][1],
-            construction.cameraBasis[0][2],
-            construction.cameraBasis[0][3],
-            construction.cameraBasis[1][0],
-            construction.cameraBasis[1][1],
-            construction.cameraBasis[1][2],
-            construction.cameraBasis[1][3],
-            construction.cameraBasis[2][0],
-            construction.cameraBasis[2][1],
-            construction.cameraBasis[2][2],
-            construction.cameraBasis[2][3]);
-        for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
-            const auto& transform = construction.eyeTransform[eye];
-            logging::info(
-                "DFLight construction eye transform [{}]: eye={}, rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
-                trigger ? trigger : "unknown",
-                eye,
-                transform[0],
-                transform[1],
-                transform[2],
-                transform[3],
-                transform[4],
-                transform[5],
-                transform[6],
-                transform[7],
-                transform[8],
-                transform[9],
-                transform[10],
-                transform[11],
-                transform[12],
-                transform[13],
-                transform[14],
-                transform[15]);
-        }
+            producer.valid,
+            producer.viewProvider,
+            producer.viewTransformDispatch,
+            producer.sourceVectors[0][0],
+            producer.sourceVectors[0][1],
+            producer.sourceVectors[0][2],
+            producer.sourceVectors[1][0],
+            producer.sourceVectors[1][1],
+            producer.sourceVectors[1][2]);
         logging::info(
-            "DFLight construction helper capture [{}]: complete={}, attempts={}, rejected={}.",
+            "DFLight inline producer base transform [{}]: rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
             trigger ? trigger : "unknown",
-            construction.call.complete,
-            construction.call.attempts,
-            construction.call.rejected);
-        if (construction.call.complete) {
-            const auto logMatrix = [trigger](
-                                       const char* role,
-                                       std::size_t eye,
-                                       const auto& matrix) {
-                logging::info(
-                    "DFLight construction helper matrix [{}]: eye={}, role={}, rows=[[{},{},{},{}],[{},{},{},{}],[{},{},{},{}],[{},{},{},{}]].",
-                    trigger ? trigger : "unknown",
-                    eye,
-                    role,
-                    matrix[0],
-                    matrix[1],
-                    matrix[2],
-                    matrix[3],
-                    matrix[4],
-                    matrix[5],
-                    matrix[6],
-                    matrix[7],
-                    matrix[8],
-                    matrix[9],
-                    matrix[10],
-                    matrix[11],
-                    matrix[12],
-                    matrix[13],
-                    matrix[14],
-                    matrix[15]);
-            };
-            for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
-                logMatrix("left", eye, construction.call.leftInput[eye]);
-                logMatrix("right", eye, construction.call.rightInput[eye]);
-                logMatrix("output", eye, construction.call.output[eye]);
-            }
-        }
+            producer.baseTransform[0],
+            producer.baseTransform[1],
+            producer.baseTransform[2],
+            producer.baseTransform[3],
+            producer.baseTransform[4],
+            producer.baseTransform[5],
+            producer.baseTransform[6],
+            producer.baseTransform[7],
+            producer.baseTransform[8],
+            producer.baseTransform[9],
+            producer.baseTransform[10],
+            producer.baseTransform[11],
+            producer.baseTransform[12],
+            producer.baseTransform[13],
+            producer.baseTransform[14],
+            producer.baseTransform[15]);
         logging::info(
             "DFLight GPU binding [{}]: stable={}, bindingId={}, observations={}, qualifiedPairs={}, contended={}, verifiedShader=[created={}/{},bound={}/{},object=0x{:X},index={},bytecodeSize={},checksumWords={:08X}/{:08X}/{:08X}/{:08X},verified={}], firstReport=[queued={},completed={},queueFailures={}], context=0x{:X}, views=[t3=0x{:X},t5=0x{:X}], comparisonSampler=0x{:X}, nativeConstantBuffers=[b2=0x{:X}/{} bytes,b8=0x{:X}/{} bytes,b12=0x{:X}/{} bytes], qualified=[t3={},t5={},sampler={},b2={},b8={},b12={}], samplerDesc=[filter={},address={}/{}/{},comparison={}].",
             trigger ? trigger : "unknown",

@@ -311,64 +311,54 @@ expect_dflight_rejection(
   "techniqueOriginOffset")
 
 string(REPLACE
-  "constructionMode3SourceIdentityRva =\n            0x029245DF"
-  "constructionMode3SourceIdentityRva =\n            0x029245E0"
-  wrong_construction_mode_identity_source
+  "inlineProducerSelectionIdentityRva =\n            0x0292377F"
+  "inlineProducerSelectionIdentityRva =\n            0x02923780"
+  wrong_inline_producer_selection_identity_source
   "${valid_source}")
 expect_dflight_rejection(
-  "wrong_dflight_construction_mode_identity"
-  "${wrong_construction_mode_identity_source}"
-  "0x029245DF")
+  "wrong_dflight_inline_producer_selection_identity"
+  "${wrong_inline_producer_selection_identity_source}"
+  "0x0292377F")
 
 string(REPLACE
-  "constructionEye0CallsiteRva = 0x029249AE"
-  "constructionEye0CallsiteRva = 0x029249AF"
-  wrong_construction_eye0_callsite_source
+  "inlineProducerBaseTransformOffset = 0x250"
+  "inlineProducerBaseTransformOffset = 0x258"
+  wrong_inline_producer_base_offset_source
   "${valid_source}")
 expect_dflight_rejection(
-  "wrong_dflight_construction_eye0_callsite"
-  "${wrong_construction_eye0_callsite_source}"
-  "0x029249AE")
+  "wrong_dflight_inline_producer_base_offset"
+  "${wrong_inline_producer_base_offset_source}"
+  "inlineProducerBaseTransformOffset")
 
 string(REPLACE
-  "matrixMultiplyHelperRva = 0x00638660"
-  "matrixMultiplyHelperRva = 0x00638670"
-  wrong_construction_matrix_helper_source
+  "inlineProducerSourceVectorStride = 0x0C"
+  "inlineProducerSourceVectorStride = 0x10"
+  wrong_inline_producer_source_stride_source
   "${valid_source}")
 expect_dflight_rejection(
-  "wrong_dflight_construction_matrix_helper"
-  "${wrong_construction_matrix_helper_source}"
-  "0x00638660")
+  "wrong_dflight_inline_producer_source_stride"
+  "${wrong_inline_producer_source_stride_source}"
+  "inlineProducerSourceVectorStride")
 
 string(REPLACE
-  "techniqueEyeTransformOffset = 0x310"
-  "techniqueEyeTransformOffset = 0x318"
-  wrong_construction_eye_transform_offset_source
+  "captureInlineProducerInputs("
+  "removedInlineProducerInputCapture("
+  missing_inline_producer_capture_source
   "${valid_source}")
 expect_dflight_rejection(
-  "wrong_dflight_construction_eye_transform_offset"
-  "${wrong_construction_eye_transform_offset_source}"
-  "techniqueEyeTransformOffset")
+  "missing_dflight_inline_producer_capture"
+  "${missing_inline_producer_capture_source}"
+  "captureInlineProducerInputs(")
 
 string(REPLACE
-  "captureConstructionInputs("
-  "removedConstructionInputCapture("
-  missing_construction_capture_source
+  "capturedInlineProducerViewDispatch"
+  "removedInlineProducerViewDispatch"
+  missing_inline_producer_publication_source
   "${valid_source}")
 expect_dflight_rejection(
-  "missing_dflight_construction_capture"
-  "${missing_construction_capture_source}"
-  "captureConstructionInputs(")
-
-string(REPLACE
-  "capturedConstructionCallComplete.store("
-  "removedConstructionCallPublication.store("
-  missing_construction_call_publication_source
-  "${valid_source}")
-expect_dflight_rejection(
-  "missing_dflight_construction_call_publication"
-  "${missing_construction_call_publication_source}"
-  "capturedConstructionCallComplete.store(")
+  "missing_dflight_inline_producer_publication"
+  "${missing_inline_producer_publication_source}"
+  "capturedInlineProducerViewDispatch")
 
 string(REPLACE
   "originalTechniqueSetup("
