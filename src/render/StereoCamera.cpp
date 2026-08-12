@@ -21,6 +21,7 @@ namespace godrays::render
         constexpr std::uintptr_t firstOriginOffset = 0x2590;
         constexpr std::uintptr_t recordsPointerOffset = 0x25D0;
         constexpr std::uintptr_t recordStride = 0x210;
+        constexpr std::uintptr_t primaryOffset = 0x50;
         constexpr std::uintptr_t compositeOffset = 0xD0;
         constexpr std::uintptr_t secondCompositeOffset =
             recordStride + compositeOffset;
@@ -42,6 +43,18 @@ namespace godrays::render
             0x75, 0x07,
             0x4C, 0x8D, 0xA9, 0xE0, 0x1E, 0x00, 0x00,
             0x4D, 0x8B, 0xAD, 0xF0, 0x06, 0x00, 0x00
+        };
+
+        // Raw 0x141D93C65 passes first-record +0x50 to the engine's inverse
+        // routine immediately before copying that inverse to shared constant
+        // buffer +0x140 (CB12 registers 20..23). This matrix owns the active
+        // DFLight shader's ordinary-depth reconstruction branch.
+        constexpr std::uintptr_t primaryInverseIdentityRva = 0x1D93C65;
+        constexpr std::array<std::uint8_t, 18> primaryInverseIdentity{
+            0x4D, 0x8D, 0x45, 0x50,
+            0x48, 0x8D, 0x8D, 0xC0, 0x02, 0x00, 0x00,
+            0x33, 0xD2,
+            0xE8, 0x49, 0xD9, 0x3F, 0xFE
         };
 
         struct RootFields
@@ -160,9 +173,12 @@ namespace godrays::render
         rootPointerAddress = moduleBase + runtimeRootPointerRva;
         if (!runtime::matchesProcessBytes(
                 moduleBase + uploadIdentityRva,
-                uploadIdentity)) {
+                uploadIdentity) ||
+            !runtime::matchesProcessBytes(
+                moduleBase + primaryInverseIdentityRva,
+                primaryInverseIdentity)) {
             logging::critical(
-                "FO4VR stereo-camera upload identity gate failed; camera memory will not be read.");
+                "FO4VR stereo-camera upload/matrix identity gate failed; camera memory will not be read.");
             moduleBase = 0;
             rootPointerAddress = 0;
             return false;
@@ -170,9 +186,10 @@ namespace godrays::render
 
         initialized.store(true, std::memory_order_release);
         logging::info(
-            "Initialized exact FO4VR stereo-camera reader: rootCell=0x{:X}, uploadIdentity=0x{:X}.",
+            "Initialized exact FO4VR stereo-camera reader: rootCell=0x{:X}, uploadIdentity=0x{:X}, primaryInverseIdentity=0x{:X}.",
             rootPointerAddress,
-            moduleBase + uploadIdentityRva);
+            moduleBase + uploadIdentityRva,
+            moduleBase + primaryInverseIdentityRva);
         return true;
     }
 
@@ -211,12 +228,19 @@ namespace godrays::render
             return result;
         }
 
+        const auto* primary = reinterpret_cast<const float*>(
+            records.data() + primaryOffset);
         const auto* firstComposite = reinterpret_cast<const float*>(
             records.data() + compositeOffset);
         const auto* secondComposite = reinterpret_cast<const float*>(
             records.data() + secondCompositeOffset);
-        if (!finiteValues(firstComposite, 16) ||
+        if (!finiteValues(primary, 16) ||
+            !finiteValues(firstComposite, 16) ||
             !finiteValues(secondComposite, 16) ||
+            !invertComposite(
+                primary,
+                result.inversePrimary,
+                result.primaryDeterminant) ||
             !invertComposite(
                 firstComposite,
                 result.inverseComposite[0],

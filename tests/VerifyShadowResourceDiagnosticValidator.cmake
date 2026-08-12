@@ -45,6 +45,184 @@ if(validator_result EQUAL 0 OR expected_rejection_at EQUAL -1)
 endif()
 
 string(REPLACE
+  "observeDFLightPixelShaderResourceBinding("
+  "removedDFLightPixelShaderResourceBinding("
+  invalid_pixel_witness_source
+  "${valid_source}")
+if(invalid_pixel_witness_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing pixel-resource witness fixture")
+endif()
+set(unsafe_pixel_witness_fixture
+  "${VALIDATOR_WORK_DIR}/missing_pixel_resource_witness.cpp")
+file(WRITE "${unsafe_pixel_witness_fixture}"
+  "${invalid_pixel_witness_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_pixel_witness_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE pixel_witness_validator_result
+  OUTPUT_VARIABLE pixel_witness_validator_output
+  ERROR_VARIABLE pixel_witness_validator_error)
+string(FIND "${pixel_witness_validator_error}"
+  "observeDFLightPixelShaderResourceBinding("
+  expected_pixel_witness_rejection_at)
+if(pixel_witness_validator_result EQUAL 0 OR
+    expected_pixel_witness_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the pixel-resource witness")
+endif()
+
+string(REPLACE
+  "pixelShaderSetResourcesVtableIndex = 8"
+  "pixelShaderSetResourcesVtableIndex = 9"
+  invalid_pixel_slot_source
+  "${valid_source}")
+if(invalid_pixel_slot_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong pixel-resource vtable-slot fixture")
+endif()
+set(unsafe_pixel_slot_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_pixel_resource_vtable_slot.cpp")
+file(WRITE "${unsafe_pixel_slot_fixture}" "${invalid_pixel_slot_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_pixel_slot_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE pixel_slot_validator_result
+  OUTPUT_VARIABLE pixel_slot_validator_output
+  ERROR_VARIABLE pixel_slot_validator_error)
+string(FIND "${pixel_slot_validator_error}"
+  "pixelShaderSetResourcesVtableIndex = 8"
+  expected_pixel_slot_rejection_at)
+if(pixel_slot_validator_result EQUAL 0 OR
+    expected_pixel_slot_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong pixel-resource vtable slot")
+endif()
+
+string(REPLACE
+  "observeDFLightPixelShaderSamplerBinding("
+  "removedDFLightPixelShaderSamplerBinding("
+  invalid_sampler_witness_source
+  "${valid_source}")
+if(invalid_sampler_witness_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing pixel-sampler witness fixture")
+endif()
+set(unsafe_sampler_witness_fixture
+  "${VALIDATOR_WORK_DIR}/missing_pixel_sampler_witness.cpp")
+file(WRITE "${unsafe_sampler_witness_fixture}"
+  "${invalid_sampler_witness_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_sampler_witness_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE sampler_witness_validator_result
+  OUTPUT_VARIABLE sampler_witness_validator_output
+  ERROR_VARIABLE sampler_witness_validator_error)
+string(FIND "${sampler_witness_validator_error}"
+  "observeDFLightPixelShaderSamplerBinding("
+  expected_sampler_witness_rejection_at)
+if(sampler_witness_validator_result EQUAL 0 OR
+    expected_sampler_witness_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject removal of the pixel-sampler witness")
+endif()
+
+string(REPLACE
+  "pixelShaderSetSamplersVtableIndex = 10"
+  "pixelShaderSetSamplersVtableIndex = 9"
+  invalid_sampler_slot_source
+  "${valid_source}")
+if(invalid_sampler_slot_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong pixel-sampler vtable-slot fixture")
+endif()
+set(unsafe_sampler_slot_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_pixel_sampler_vtable_slot.cpp")
+file(WRITE "${unsafe_sampler_slot_fixture}" "${invalid_sampler_slot_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_sampler_slot_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE sampler_slot_validator_result
+  OUTPUT_VARIABLE sampler_slot_validator_output
+  ERROR_VARIABLE sampler_slot_validator_error)
+string(FIND "${sampler_slot_validator_error}"
+  "pixelShaderSetSamplersVtableIndex = 10"
+  expected_sampler_slot_rejection_at)
+if(sampler_slot_validator_result EQUAL 0 OR
+    expected_sampler_slot_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong pixel-sampler vtable slot")
+endif()
+
+string(REPLACE
+  "createPixelShaderVtableIndex = 15"
+  "createPixelShaderVtableIndex = 16"
+  invalid_create_shader_slot_source
+  "${valid_source}")
+if(invalid_create_shader_slot_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong CreatePixelShader vtable-slot fixture")
+endif()
+set(unsafe_create_shader_slot_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_create_pixel_shader_vtable_slot.cpp")
+file(WRITE "${unsafe_create_shader_slot_fixture}"
+  "${invalid_create_shader_slot_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_create_shader_slot_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE create_shader_slot_validator_result
+  OUTPUT_VARIABLE create_shader_slot_validator_output
+  ERROR_VARIABLE create_shader_slot_validator_error)
+string(FIND "${create_shader_slot_validator_error}"
+  "createPixelShaderVtableIndex = 15"
+  expected_create_shader_slot_rejection_at)
+if(create_shader_slot_validator_result EQUAL 0 OR
+    expected_create_shader_slot_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong CreatePixelShader vtable slot")
+endif()
+
+string(REPLACE
+  "observeDFLightPixelShaderBinding(context, shader);"
+  "removedExactPixelShaderBindingWitness(context, shader);"
+  invalid_shader_bind_witness_source
+  "${valid_source}")
+if(invalid_shader_bind_witness_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing exact pixel-shader binding fixture")
+endif()
+set(unsafe_shader_bind_witness_fixture
+  "${VALIDATOR_WORK_DIR}/missing_exact_pixel_shader_binding.cpp")
+file(WRITE "${unsafe_shader_bind_witness_fixture}"
+  "${invalid_shader_bind_witness_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_shader_bind_witness_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE shader_bind_witness_validator_result
+  OUTPUT_VARIABLE shader_bind_witness_validator_output
+  ERROR_VARIABLE shader_bind_witness_validator_error)
+string(FIND "${shader_bind_witness_validator_error}"
+  "observeDFLightPixelShaderBinding("
+  expected_shader_bind_witness_rejection_at)
+if(shader_bind_witness_validator_result EQUAL 0 OR
+    expected_shader_bind_witness_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not reject removal of the exact pixel-shader binding witness")
+endif()
+
+string(REPLACE
   "captureMinHookPatchIdentity"
   "removedMinHookPatchIdentity"
   invalid_detour_source

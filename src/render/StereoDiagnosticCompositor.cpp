@@ -24,16 +24,21 @@ namespace godrays::render
         struct DepthDiagnosticConstants
         {
             float inverseComposite[2][16]{};
+            float inversePrimary[16]{};
             float origin[2][4]{};
             float parameters[4]{};
-            float shadowRows[dFLightEyeCount * dFLightCascadeCount *
-                dFLightMatrixRowCount][dFLightMatrixColumnCount]{};
-            std::uint32_t shadowState[4]{};
         };
 
-        static_assert(sizeof(DepthDiagnosticConstants) == 576);
+        static_assert(sizeof(DepthDiagnosticConstants) == 240);
         static_assert(sizeof(DepthDiagnosticConstants) % 16 == 0);
 
+        // Explicit diagnostic modes preserve the proven reconstruction-only
+        // probe while the live DFLight coordinate contract is qualified. The
+        // mode selector and grid branch are removed when projection is proven.
+        constexpr float diagnosticModeDFLightProjection = 1.0f;
+        constexpr float diagnosticModeAbsoluteWorldGrid = 2.0f;
+        constexpr float activeDiagnosticMode =
+            diagnosticModeDFLightProjection;
         constexpr std::size_t maximumValidatedShadowResources = 8;
 
         struct Runtime
@@ -266,7 +271,6 @@ namespace godrays::render
             Runtime& state,
             const StereoCameraSnapshot& camera,
             const SceneDepthFrame& depth,
-            const DFLightShadowProjectionSnapshot& shadowProjection,
             bool shadowProjectionReady) noexcept
         {
             D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -294,52 +298,27 @@ namespace godrays::render
                     camera.origin[eye].end(),
                     constants->origin[eye]);
             }
+            std::copy(
+                camera.inversePrimary.begin(),
+                camera.inversePrimary.end(),
+                constants->inversePrimary);
             constants->parameters[0] = static_cast<float>(depth.comparison);
             constants->parameters[1] = static_cast<float>(depth.width);
             constants->parameters[2] = static_cast<float>(depth.height);
-            constants->parameters[3] = shadowProjectionReady ? 1.0f : 0.0f;
-            if (shadowProjectionReady) {
-                for (std::size_t eye = 0; eye < dFLightEyeCount; ++eye) {
-                    for (std::size_t cascade = 0;
-                         cascade < dFLightCascadeCount;
-                         ++cascade) {
-                        const auto matrixIndex =
-                            eye * dFLightCascadeCount + cascade;
-                        for (std::size_t row = 0;
-                             row < dFLightMatrixRowCount;
-                             ++row) {
-                            std::copy(
-                                shadowProjection.matrices[eye][cascade][row]
-                                    .begin(),
-                                shadowProjection.matrices[eye][cascade][row]
-                                    .end(),
-                                constants->shadowRows[
-                                    matrixIndex * dFLightMatrixRowCount + row]);
-                        }
-                    }
-                }
-                constants->shadowState[0] = 1;
-                constants->shadowState[1] =
-                    shadowProjection.matrixFiniteMask;
-                constants->shadowState[2] =
-                    shadowProjection.matrixNonZeroMask;
-                constants->shadowState[3] = shadowProjection.descriptor;
-            }
+            constants->parameters[3] = shadowProjectionReady ?
+                activeDiagnosticMode : 0.0f;
             state.context->Unmap(state.diagnosticConstants.Get(), 0);
             return true;
         }
 
         [[nodiscard]] bool ensureQualifiedShadowResource(
-            Runtime& state) noexcept
+            Runtime& state,
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> candidate) noexcept
         {
-            if (state.shadowResourceRejected) {
+            if (state.shadowResourceRejected || !candidate) {
                 return false;
             }
 
-            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> candidate;
-            if (!acquireQualifiedDFLightShadowResource(candidate)) {
-                return false;
-            }
             if (candidate.Get() == state.shadowResource.Get()) {
                 return true;
             }
@@ -513,16 +492,33 @@ namespace godrays::render
                     "validated current stereo camera is unavailable");
                 return;
             }
-            const auto shadowResourceReady =
-                ensureQualifiedShadowResource(state);
-            DFLightShadowProjectionSnapshot shadowProjection;
-            const auto shadowProjectionReady = shadowResourceReady &&
-                acquireDFLightShadowProjection(shadowProjection);
+            DFLightGpuBindingSnapshot gpuBinding;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>
+                pairedShadowResource;
+            Microsoft::WRL::ComPtr<ID3D11SamplerState>
+                pairedComparisonSampler;
+            Microsoft::WRL::ComPtr<ID3D11Buffer>
+                pairedNativeDFLightConstantBuffer;
+            Microsoft::WRL::ComPtr<ID3D11Buffer>
+                pairedNativeStereoConstantBuffer;
+            Microsoft::WRL::ComPtr<ID3D11Buffer>
+                pairedNativeCameraConstantBuffer;
+            const auto resourceCaptured =
+                acquireDFLightGpuBoundShadowResource(
+                    gpuBinding,
+                    pairedShadowResource,
+                    pairedComparisonSampler,
+                    pairedNativeDFLightConstantBuffer,
+                    pairedNativeStereoConstantBuffer,
+                    pairedNativeCameraConstantBuffer);
+            const auto shadowProjectionReady = resourceCaptured &&
+                ensureQualifiedShadowResource(
+                    state,
+                    std::move(pairedShadowResource));
             if (!uploadDiagnosticConstants(
                     state,
                     camera,
                     depth,
-                    shadowProjection,
                     shadowProjectionReady)) {
                 reportDrawFailure(
                     state,
@@ -552,16 +548,39 @@ namespace godrays::render
                 0,
                 static_cast<UINT>(pixelResources.size()),
                 pixelResources.data());
-            auto* depthSampler = state.depthSampler.Get();
+            const std::array<ID3D11SamplerState*, 2> pixelSamplers{
+                state.depthSampler.Get(),
+                pairedComparisonSampler.Get()
+            };
             state.context->PSSetSamplers(
                 0,
-                1,
-                &depthSampler);
+                static_cast<UINT>(pixelSamplers.size()),
+                pixelSamplers.data());
             auto* constants = state.diagnosticConstants.Get();
             state.context->PSSetConstantBuffers(
                 0,
                 1,
                 &constants);
+            if (shadowProjectionReady) {
+                auto* nativeDFLightConstants =
+                    pairedNativeDFLightConstantBuffer.Get();
+                auto* nativeStereoConstants =
+                    pairedNativeStereoConstantBuffer.Get();
+                auto* nativeCameraConstants =
+                    pairedNativeCameraConstantBuffer.Get();
+                state.context->PSSetConstantBuffers(
+                    2,
+                    1,
+                    &nativeDFLightConstants);
+                state.context->PSSetConstantBuffers(
+                    8,
+                    1,
+                    &nativeStereoConstants);
+                state.context->PSSetConstantBuffers(
+                    12,
+                    1,
+                    &nativeCameraConstants);
+            }
             state.context->GSSetShader(nullptr, nullptr, 0);
             state.context->HSSetShader(nullptr, nullptr, 0);
             state.context->DSSetShader(nullptr, nullptr, 0);
@@ -598,7 +617,12 @@ namespace godrays::render
                     1;
                 if (shadowDraw == 1) {
                     logging::info(
-                        "Issued first stereo world-projection draw using live DFLight matrices and qualified slices 0/1.");
+                        "Issued first GPU-bound stereo shadow draw with native b2/b8/b12 constants and comparison sampler: binding={}, resourceIndex={}, samplerIndex={}, samplerFilter={}, comparison={}, qualified slices=0/1.",
+                        gpuBinding.bindingId,
+                        gpuBinding.qualifiedShadowResourceIndex,
+                        gpuBinding.qualifiedComparisonSamplerIndex,
+                        gpuBinding.comparisonSamplerFilter,
+                        gpuBinding.comparisonFunction);
                 }
             }
             const auto draw = successfulDraws.fetch_add(
@@ -606,7 +630,7 @@ namespace godrays::render
                 std::memory_order_relaxed) + 1;
             if (draw == 1) {
                 logging::info(
-                    "Issued first stereo depth-reconstruction draw: epoch={}, depth={}x{}, comparison={}, determinant=[{},{}].",
+                    "Issued first stereo draw with native DFLight input coordinates and 16-tap comparison filtering: epoch={}, depth={}x{}, comparison={}, determinant=[{},{}].",
                     depth.frameEpoch,
                     depth.width,
                     depth.height,

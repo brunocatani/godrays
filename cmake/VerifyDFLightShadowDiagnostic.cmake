@@ -17,6 +17,8 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "characterDescriptorMask = 0x04000000"
       "activeShadowPacketPathRva = 0x02922582"
       "pixelShadowPacketCallsiteRva = 0x029225F4"
+      "pixelDepthPacketPathRva = 0x02922780"
+      "pixelDepthPacketCallsiteRva = 0x029227AC"
       "packetForwardBoundaryRva = 0x029227B1"
       "packetResourceStageLayoutRva = 0x0292FBD5"
       "packetResourceStageResolutionRva ="
@@ -28,19 +30,48 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "resourceTableRva = 0x0623B960"
       "resourceTableStride = 0x98"
       "packetPixelResourceEntryBaseOffset = 0xAA8"
+      "pixelShaderDepthSlot = 3"
       "pixelShaderShadowSlot = 5"
       "compiledMetadataOffset = 0x78"
       "compiledConstantGroupOffset = 0x160"
       "constantGroupStagingOffset = 0x10"
+      "viewportScaleMetadataOffset = 0x58"
       "splitBlendMetadataOffset = 0x5F"
       "splitDistanceMetadataOffset = 0x60"
       "matrixMetadataOffset = 0x61"
+      "shadowFilterMetadataOffset = 0x62"
       "projectionMetadataOffset = 0x63"
+      "depthUvScaleMetadataOffset = 0x67"
+      "techniqueOriginOffset = 0x390"
+      "viewportScaleIdentityRva = 0x0292286F"
+      "depthUvScaleIdentityRva = 0x02922903"
+      "shadowFilterIdentityRva = 0x02923702"
+      "shadowProjectionIdentityRva = 0x02923AD8"
+      "firstTechniqueOriginIdentityRva = 0x029244B9"
+      "remainingTechniqueOriginIdentityRva ="
+      "0x029244E8"
       "originalPixelShadowPacketCall"
       "0xE8, 0xC7, 0xD5, 0x00, 0x00"
+      "originalPixelDepthPacketCall"
+      "0xE8, 0x0F, 0xD4, 0x00, 0x00"
       "packetSetupIdentity"
       "techniqueSetupIdentity"
+      "viewportScaleIdentity"
+      "depthUvScaleIdentity"
+      "shadowFilterIdentity"
+      "shadowProjectionIdentity"
+      "viewportScaleIdentityRva + viewportScaleIdentity.size()"
+      "depthUvScaleIdentityRva + depthUvScaleIdentity.size()"
+      "shadowFilterIdentityRva + shadowFilterIdentity.size()"
+      "shadowProjectionIdentityRva + shadowProjectionIdentity.size()"
+      "viewportScaleIdentityRva,\n                viewportScaleIdentity"
+      "depthUvScaleIdentityRva,\n                depthUvScaleIdentity"
+      "shadowFilterIdentityRva,\n                shadowFilterIdentity"
+      "shadowProjectionIdentityRva,\n                shadowProjectionIdentity"
+      "firstTechniqueOriginIdentity"
+      "remainingTechniqueOriginIdentity"
       "activeShadowPacketPathIdentity"
+      "pixelDepthPacketPathIdentity"
       "packetForwardBoundaryIdentity"
       "packetResourceStageLayoutIdentity"
       "packetResourceStageResolutionIdentity"
@@ -52,46 +83,175 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "InterlockedCompareExchangePointer("
       "std::memcmp("
       "runtime::ExecutableCallPatch pixelShadowPacketPatch"
+      "runtime::ExecutableCallPatch pixelDepthPacketPatch"
       "runtime::matchesProcessBytes("
       "runtime::callTargets("
       "pixelShadowPacketPatch.configure("
+      "pixelDepthPacketPatch.configure("
       "pixelShadowPacketPatch.markPotentiallyInstalled()"
+      "pixelDepthPacketPatch.markPotentiallyInstalled()"
       "F4SE::GetTrampoline().write_call<5>("
       "pixelShadowPacketPatch.captureInstalledBytes()"
+      "pixelDepthPacketPatch.captureInstalledBytes()"
       "pixelShadowPacketPatch.rollback()"
+      "pixelDepthPacketPatch.rollback()"
       "originalTechniqueSetup("
       "originalPixelResourcePacketStage("
-      "captureDirectionalConstants(pass, compiledProgram)"
+      "captureDirectionalConstants("
+      "captureStereoCameraSnapshot()"
+      "payload.viewportScaleLocation"
+      "payload.depthUvScaleLocation"
+      "payload.shadowFilterLocation"
+      "payload.viewportScale.data()"
+      "payload.depthUvScale.data()"
+      "validNativeScale(payload.viewportScale)"
+      "validNativeScale(payload.depthUvScale)"
+      "validNativeShadowFilter(payload)"
+      "capturedNativeScaleLocations"
+      "capturedViewportScale"
+      "capturedDepthUvScale"
+      "capturedShadowFilter"
+      "capturedProjection"
+      "output.nativeViewportValid"
+      "output.nativeShadowFilterValid"
+      "output.viewportScale[index]"
+      "output.depthUvScale[index]"
+      "payload.reconstructionCamera.valid"
+      "capturedOriginBits"
+      "payload.origin"
+      "output.origin[eye][component]"
       "directionalInvocations.fetch_add(1, std::memory_order_relaxed);"
-      "buildBindingCapture("
+      "resolveBindingCapture("
+      "buildShadowBindingCapture("
+      "buildDepthBindingCapture("
       "publishBindingObservation(payload, failure)"
+      "publishDepthBindingObservation(payload, failure)"
       "ownsTechniqueHook() && ownsPixelShadowPacketCall()"
-      "auxiliary0 != 0 || auxiliary1 != 4 || auxiliary2 != 0"
+      "ownsPixelDepthPacketCall()"
+      "auxiliary0 != expectedAuxiliary0"
+      "auxiliary1 != expectedAuxiliary1"
+      "auxiliary2 != expectedAuxiliary2"
       "payload.packetResourceEntry == payload.resolvedResourceEntry"
       "payload.resolvedShaderResourceView"
       "maximumQualifiedShadowResources = 8"
       "qualifiedShadowResourceOwners"
       "qualifiedShadowResourceCount.store("
-      "currentQualifiedShadowResourceIndex.store("
-      "selectQualifiedShadowResource(shaderResourceView)"
-      "retainQualifiedShadowResource(shaderResourceView)"
+      "std::atomic_uintptr_t activeShadowResourceEntry"
+      "activeShadowResourceEntry.store("
+      "activeShadowResourceEntry.load("
+      "qualifyShadowResource("
+      "qualifyDepthResource("
+      "inspectTextureResource("
+      "D3D11_SRV_DIMENSION_TEXTURE2D"
+      "isFloatDepthViewFormat("
+      "resourcePairingFailures.fetch_add("
+      "confirmedShaderResourceView != currentShaderResourceView"
+      "payload.qualifiedShadowResourceIndex ="
+      "capturedQualifiedShadowResourceIndex.store("
+      "output.qualifiedShadowResourceIndex ="
+      "selectQualifiedShadowResource("
+      "retainQualifiedShadowResource("
       "acquireQualifiedDFLightShadowResource("
-      "output = qualifiedShadowResourceOwners[index]"
+      "output = qualifiedShadowResourceOwners[resourceIndex]"
+      "acquireQualifiedDFLightDepthResource("
+      "output = qualifiedDepthResourceOwners[resourceIndex]"
+      "readGpuBindingSnapshot("
+      "gpuBindingSequence.load(std::memory_order_acquire)"
+      "gpuBindingWriter.test_and_set(std::memory_order_acquire)"
+      "gpuBindingWriter.clear(std::memory_order_release)"
+      "observeDFLightPixelShaderResourceBinding("
+      "observeDFLightPixelShaderSamplerBinding("
+      "observeDFLightPixelShaderCreated("
+      "observeDFLightPixelShaderBinding("
+      "maximumVerifiedVrDFLightPixelShaders = 8"
+      "verifiedVrDFLightPixelShaderBytecodeSize ="
+      "26152"
+      "verifiedVrDFLightPixelShaderChecksum"
+      "std::byte{ 0x12 }, std::byte{ 0x28 }"
+      "std::byte{ 0x51 }, std::byte{ 0xC8 }"
+      "matchesVerifiedVrDFLightPixelShader("
+      "findVerifiedVrDFLightPixelShader("
+      "!findVerifiedVrDFLightPixelShader("
+      "std::memcmp(bytecode, \"DXBC\", 4)"
+      "verifiedVrDFLightPixelShaderOwners[index] = shader"
+      "verifiedVrDFLightPixelShaders[index].store("
+      "state->pixelShader"
+      "verifiedVrDFLightPixelShaderCreations"
+      "verifiedVrDFLightPixelShaderBindings"
+      "gpuBoundPixelShader"
+      "gpuBoundPixelShaderRegistryIndex"
+      "gpuBoundPixelShaderBytecodeLength"
+      "gpuBoundPixelShaderChecksumWords"
+      "queueFirstGpuBindingReport()"
+      "nativeDFLightDepthSlot = 3"
+      "nativeDFLightShadowSlot = 5"
+      "nativeDFLightConstantBufferSlot = 2"
+      "nativeDFLightStereoConstantBufferSlot = 8"
+      "nativeDFLightCameraConstantBufferSlot = 12"
+      "nativeDFLightConstantBufferBytes = 46 * 16"
+      "nativeDFLightStereoConstantBufferBytes = 16"
+      "nativeDFLightCameraConstantBufferBytes ="
+      "51 * 16"
+      "startSlot > nativeDFLightDepthSlot"
+      "endSlot <= nativeDFLightShadowSlot"
+      "selectQualifiedDepthResource(depthView, depthIndex)"
+      "selectQualifiedShadowResource(shadowView, shadowIndex)"
+      "maximumDFLightBindingContexts = 16"
+      "DFLightContextBindingState"
+      "dFLightContextBindingWriter.test_and_set("
+      "contextBindingStateFor(context)"
+      "publishDFLightGpuBinding("
+      "state->comparisonSampler ="
+      "retainQualifiedComparisonSampler("
+      "validNativeConstantBufferDescription("
+      "retainQualifiedNativeConstantBuffer("
+      "maximumQualifiedNativeConstantBuffers = 8"
+      "qualifiedNativeDFLightConstantBufferOwners"
+      "qualifiedNativeStereoConstantBufferOwners"
+      "qualifiedNativeCameraConstantBufferOwners"
+      "context->PSGetConstantBuffers("
+      "nativeDFLightConstantBuffer.Attach(acquiredDFLightConstantBuffer)"
+      "nativeStereoConstantBuffer.Attach(acquiredStereoConstantBuffer)"
+      "nativeCameraConstantBuffer.Attach(acquiredCameraConstantBuffer)"
+      "gpuBoundNativeDFLightConstantBufferIndex"
+      "gpuBoundNativeStereoConstantBufferIndex"
+      "gpuBoundNativeCameraConstantBufferIndex"
+      "D3D11_DECODE_IS_COMPARISON_FILTER"
+      "qualifiedComparisonSamplerOwners"
+      "gpuBoundComparisonSamplerIndex"
+      "gpuQualifiedBindingPairs.fetch_add("
+      "acquireDFLightGpuBoundShadowResource("
+      "Microsoft::WRL::ComPtr<ID3D11SamplerState>& comparisonSampler"
+      "Microsoft::WRL::ComPtr<ID3D11Buffer>& nativeDFLightConstantBuffer"
+      "Microsoft::WRL::ComPtr<ID3D11Buffer>& nativeStereoConstantBuffer"
+      "Microsoft::WRL::ComPtr<ID3D11Buffer>& nativeCameraConstantBuffer"
+      "!readGpuBindingSnapshot(snapshot)"
       "acquireDFLightShadowProjection("
       "DFLightShadowProjectionSnapshot& output"
-      "requiredMatrices"
+      "constexpr std::uint32_t activeCascadeMatrixMask ="
+      "(payload.matrixFiniteMask & activeCascadeMatrixMask)"
+      "(payload.matrixNonZeroMask & activeCascadeMatrixMask)"
+      "(output.matrixFiniteMask & activeCascadeMatrixMask)"
+      "(output.matrixNonZeroMask & activeCascadeMatrixMask)"
       "captureWriter.test_and_set"
       "captureSequence.fetch_add"
       "bindingCaptureWriter.test_and_set"
       "bindingCaptureSequence.fetch_add"
+      "depthBindingCaptureSequence.fetch_add"
       "maximumBindingCaptureAttempts = 16"
       "BindingCaptureFailure"
       "capturedBindingFailureStage.store("
       "queueFirstBindingCaptureReport()"
       "std::array<std::atomic_uint32_t, matrixFloatCount>"
+      "capturedReconstructionInverseBits"
+      "capturedReconstructionPrimaryInverseBits"
+      "capturedReconstructionOriginBits"
+      "capturedReconstructionDeterminantBits"
+      "output.reconstructionCamera.valid = true"
       "QueueUserWorkItem("
       "reportFirstCapture"
       "reportFirstBindingCapture"
+      "reportFirstDepthBindingCapture"
       "D3D11_SRV_DIMENSION_TEXTURE2DARRAY"
       "DXGI_FORMAT_R16_TYPELESS"
       "DXGI_FORMAT_R16_UNORM"
@@ -135,6 +295,13 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "settledCaptureInterval"
       "rejectedCaptureInterval"
       "initialCaptureWindow"
+      "ThreadResourcePairingState"
+      "threadResourcePairingState"
+      "consumedPacketGeneration"
+      "primaryEyeMask"
+      "requiredMatrices"
+      "PSGetSamplers("
+      "PSGetShaderResources("
       "spdlog::")
     string(FIND "${diagnostic_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
@@ -157,9 +324,9 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
     "${diagnostic_source}")
   list(LENGTH binding_original_invocations
     binding_original_invocation_count)
-  if(NOT binding_original_invocation_count EQUAL 1)
+  if(NOT binding_original_invocation_count EQUAL 2)
     message(FATAL_ERROR
-      "DFLight shadow diagnostic contract regression: the native t5 staging function must be invoked exactly once by the hook")
+      "DFLight shadow diagnostic contract regression: the native staging function must be invoked exactly once by each t3/t5 hook")
   endif()
   set(expected_packet_native_call [=[originalPixelResourcePacketStage(
                 packetBuilder,
@@ -180,7 +347,7 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   string(FIND "${diagnostic_source}"
     "originalTechniqueSetup(" original_at REVERSE)
   string(FIND "${diagnostic_source}"
-    "captureDirectionalConstants(pass, compiledProgram)" capture_at REVERSE)
+    "captureDirectionalConstants(" capture_at REVERSE)
   if(hook_at EQUAL -1 OR original_at EQUAL -1 OR capture_at EQUAL -1 OR
       original_at LESS hook_at OR capture_at LESS original_at)
     message(FATAL_ERROR
@@ -190,22 +357,52 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   string(FIND "${diagnostic_source}"
     "void __fastcall hookPixelShadowPacketStage(" binding_hook_at REVERSE)
   string(FIND "${diagnostic_source}"
-    "originalPixelResourcePacketStage(" binding_original_at REVERSE)
-  string(FIND "${diagnostic_source}"
-    "buildBindingCapture(" binding_capture_at REVERSE)
-  string(FIND "${diagnostic_source}"
-    "publishBindingObservation(payload, failure)" binding_publish_at REVERSE)
-  if(binding_hook_at EQUAL -1 OR binding_original_at EQUAL -1 OR
-      binding_capture_at EQUAL -1 OR binding_publish_at EQUAL -1 OR
-      binding_original_at LESS binding_hook_at OR
+    "void __fastcall hookPixelDepthPacketStage(" depth_hook_at REVERSE)
+  if(binding_hook_at EQUAL -1 OR depth_hook_at EQUAL -1 OR
+      depth_hook_at LESS binding_hook_at)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: exact t3/t5 hook boundaries could not be isolated")
+  endif()
+  math(EXPR shadow_hook_length "${depth_hook_at} - ${binding_hook_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${binding_hook_at}" "${shadow_hook_length}" shadow_hook_source)
+  string(FIND "${shadow_hook_source}"
+    "originalPixelResourcePacketStage(" binding_original_at)
+  string(FIND "${shadow_hook_source}"
+    "buildShadowBindingCapture(" binding_capture_at)
+  string(FIND "${shadow_hook_source}"
+    "publishBindingObservation(payload, failure)" binding_publish_at)
+  if(binding_original_at EQUAL -1 OR binding_capture_at EQUAL -1 OR
+      binding_publish_at EQUAL -1 OR
       binding_capture_at LESS binding_original_at OR
       binding_publish_at LESS binding_capture_at)
     message(FATAL_ERROR
       "DFLight shadow diagnostic contract regression: t5 observation must occur only after the exact native staging call returns")
   endif()
 
+  string(SUBSTRING "${diagnostic_source}" "${depth_hook_at}" -1 depth_hook_tail)
+  string(FIND "${depth_hook_tail}" "void readPublishedCapture(" depth_hook_end)
+  if(depth_hook_end EQUAL -1)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: exact t3 hook boundary could not be isolated")
+  endif()
+  string(SUBSTRING "${depth_hook_tail}" 0 "${depth_hook_end}" depth_hook_source)
+  string(FIND "${depth_hook_source}"
+    "originalPixelResourcePacketStage(" depth_original_at)
+  string(FIND "${depth_hook_source}"
+    "buildDepthBindingCapture(" depth_capture_at)
+  string(FIND "${depth_hook_source}"
+    "publishDepthBindingObservation(payload, failure)" depth_publish_at)
+  if(depth_original_at EQUAL -1 OR depth_capture_at EQUAL -1 OR
+      depth_publish_at EQUAL -1 OR
+      depth_capture_at LESS depth_original_at OR
+      depth_publish_at LESS depth_capture_at)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: t3 observation must occur only after the exact native staging call returns")
+  endif()
+
   string(FIND "${diagnostic_source}"
-    "BindingCaptureFailure buildBindingCapture(" binding_builder_at)
+    "BindingCaptureFailure resolveBindingCapture(" binding_builder_at)
   string(FIND "${diagnostic_source}"
     "void publishBindingObservation(" binding_builder_end)
   if(binding_builder_at EQUAL -1 OR binding_builder_end EQUAL -1 OR
@@ -256,6 +453,53 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
   if(NOT binding_log_at EQUAL -1)
     message(FATAL_ERROR
       "DFLight shadow diagnostic contract regression: blocking logging entered the exact t5 renderer hook boundary")
+  endif()
+
+  string(FIND "${diagnostic_source}"
+    "bool acquireDFLightGpuBoundShadowResource(" gpu_acquire_at)
+  string(FIND "${diagnostic_source}"
+    "bool acquireDFLightShadowProjection(" projection_acquire_at)
+  if(gpu_acquire_at EQUAL -1 OR projection_acquire_at EQUAL -1 OR
+      projection_acquire_at LESS gpu_acquire_at)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: GPU-bound shadow acquisition boundary could not be isolated")
+  endif()
+  math(EXPR gpu_acquire_length
+    "${projection_acquire_at} - ${gpu_acquire_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${gpu_acquire_at}" "${gpu_acquire_length}" gpu_acquire_source)
+  foreach(forbidden_gpu_acquire_text IN ITEMS
+      "dFLightShadowDiagnosticSnapshot()"
+      "shadowResourceDiagnosticSnapshot()"
+      "scoped_lock")
+    string(FIND "${gpu_acquire_source}"
+      "${forbidden_gpu_acquire_text}" forbidden_gpu_acquire_at)
+    if(NOT forbidden_gpu_acquire_at EQUAL -1)
+      message(FATAL_ERROR
+        "DFLight shadow diagnostic contract regression: GPU-bound shadow acquisition entered a locking/full-snapshot path: ${forbidden_gpu_acquire_text}")
+    endif()
+  endforeach()
+
+  string(FIND "${diagnostic_source}"
+    "void observeDFLightPixelShaderBinding(" shader_bind_observer_at)
+  string(FIND "${diagnostic_source}"
+    "bool acquireDFLightGpuBoundShadowResource(" shader_bind_observer_end)
+  if(shader_bind_observer_at EQUAL -1 OR
+      shader_bind_observer_end EQUAL -1 OR
+      shader_bind_observer_end LESS shader_bind_observer_at)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: pixel-shader binding observer boundary could not be isolated")
+  endif()
+  math(EXPR shader_bind_observer_length
+    "${shader_bind_observer_end} - ${shader_bind_observer_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${shader_bind_observer_at}" "${shader_bind_observer_length}"
+    shader_bind_observer_source)
+  string(FIND "${shader_bind_observer_source}"
+    "publishDFLightGpuBinding(" shader_only_publication_at)
+  if(NOT shader_only_publication_at EQUAL -1)
+    message(FATAL_ERROR
+      "DFLight shadow diagnostic contract regression: a shader-only bind published stale t3/t5/s5 state")
   endif()
 endfunction()
 

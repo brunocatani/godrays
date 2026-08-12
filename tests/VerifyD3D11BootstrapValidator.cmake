@@ -14,6 +14,9 @@ file(WRITE "${unsafe_fixture}" [=[
 // IMAGE_DIRECTORY_ENTRY_IMPORT GetModuleHandleW(L"d3d11.dll")
 // GetProcAddress currentImport != exportedFunction ReadProcessMemory
 // VirtualProtect FlushInstructionCache captureDevice
+// #include "render/ShadowResourceDiagnostic.h"
+// prepareShadowResourceDiagnostic()
+// Shader creation begins immediately after this creation call
 // deviceCreationImportCell importProtectionRestored
 [[nodiscard]] void* readPointerCell(PointerCell cell) noexcept
 {

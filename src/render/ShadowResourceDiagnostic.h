@@ -9,6 +9,9 @@ namespace godrays::render
     inline constexpr std::size_t maximumDirectionalShadowCascades = 8;
     inline constexpr std::size_t maximumDirectionalShadowResources = 32;
     inline constexpr std::size_t outputMergerDetourCapacity = 2;
+    inline constexpr std::size_t pixelShaderResourceDetourCapacity = 2;
+    inline constexpr std::size_t pixelShaderSamplerDetourCapacity = 2;
+    inline constexpr std::size_t pixelShaderBindDetourCapacity = 2;
     inline constexpr std::size_t directionalShadowSchedulingPathCount = 4;
 
     struct DirectionalShadowExecutorSnapshot
@@ -87,16 +90,41 @@ namespace godrays::render
         bool timedOut{};
         bool outputMergerDetourInstalled{};
         bool outputMergerDetourOwned{};
+        bool pixelShaderResourceDetourInstalled{};
+        bool pixelShaderResourceDetourOwned{};
+        bool pixelShaderSamplerDetourInstalled{};
+        bool pixelShaderSamplerDetourOwned{};
+        bool pixelShaderCreationDetourInstalled{};
+        bool pixelShaderCreationDetourOwned{};
+        bool pixelShaderBindDetourInstalled{};
+        bool pixelShaderBindDetourOwned{};
         bool deferredContextCovered{};
         bool correlationRearmed{};
         bool groupReadable{};
         bool cascadeTransformContractVerified{};
         std::uintptr_t renderTarget{};
         std::uint32_t outputMergerDetourCount{};
+        std::uint32_t pixelShaderResourceDetourCount{};
+        std::uint32_t pixelShaderSamplerDetourCount{};
+        std::uint32_t pixelShaderBindDetourCount{};
+        std::uintptr_t pixelShaderCreationTarget{};
+        std::uintptr_t pixelShaderCreationPatch{};
         std::array<std::uintptr_t, outputMergerDetourCapacity>
             outputMergerTargets{};
         std::array<std::uintptr_t, outputMergerDetourCapacity>
             outputMergerPatches{};
+        std::array<std::uintptr_t, pixelShaderResourceDetourCapacity>
+            pixelShaderResourceTargets{};
+        std::array<std::uintptr_t, pixelShaderResourceDetourCapacity>
+            pixelShaderResourcePatches{};
+        std::array<std::uintptr_t, pixelShaderSamplerDetourCapacity>
+            pixelShaderSamplerTargets{};
+        std::array<std::uintptr_t, pixelShaderSamplerDetourCapacity>
+            pixelShaderSamplerPatches{};
+        std::array<std::uintptr_t, pixelShaderBindDetourCapacity>
+            pixelShaderBindTargets{};
+        std::array<std::uintptr_t, pixelShaderBindDetourCapacity>
+            pixelShaderBindPatches{};
         std::array<std::uintptr_t, directionalShadowCallsiteCount>
             callsites{};
         std::uint64_t hookInvocations{};

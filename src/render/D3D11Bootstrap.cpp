@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "render/D3D11Bootstrap.h"
+#include "render/ShadowResourceDiagnostic.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -510,6 +511,13 @@ namespace godrays::render
                     *immediateContext,
                     swapChainDescription,
                     selectedFeatureLevel);
+                // Shader creation begins immediately after this creation call
+                // returns. Install the exact object-identity witness here so
+                // no native DFLight pixel shader can predate interception.
+                if (!prepareShadowResourceDiagnostic()) {
+                    logging::critical(
+                        "Early D3D11 shadow/pixel-shader witness installation failed; exact DFLight binding correlation remains fail-closed.");
+                }
             } catch (const std::exception& error) {
                 logging::error(
                     "D3D11 device capture failed after successful engine creation: {}",

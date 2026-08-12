@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.0)
+set(VERSION 0.17.26)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -320,6 +320,33 @@ if(BUILD_GODRAYS_TESTS)
       d3d11.lib
       minhook::minhook)
 
+  add_executable(FO4VRGodraysPixelShaderSamplerDetourSmokeTests
+    "${ROOT_DIR}/tests/PixelShaderSamplerDetourSmokeTests.cpp")
+  target_compile_features(
+    FO4VRGodraysPixelShaderSamplerDetourSmokeTests PRIVATE cxx_std_23)
+  target_compile_definitions(
+    FO4VRGodraysPixelShaderSamplerDetourSmokeTests PRIVATE
+      WIN32_LEAN_AND_MEAN
+      NOMINMAX)
+  target_link_libraries(
+    FO4VRGodraysPixelShaderSamplerDetourSmokeTests PRIVATE
+      d3d11.lib
+      minhook::minhook)
+
+  add_executable(FO4VRGodraysPixelShaderIdentityDetourSmokeTests
+    "${ROOT_DIR}/tests/PixelShaderIdentityDetourSmokeTests.cpp")
+  target_compile_features(
+    FO4VRGodraysPixelShaderIdentityDetourSmokeTests PRIVATE cxx_std_23)
+  target_compile_definitions(
+    FO4VRGodraysPixelShaderIdentityDetourSmokeTests PRIVATE
+      WIN32_LEAN_AND_MEAN
+      NOMINMAX)
+  target_link_libraries(
+    FO4VRGodraysPixelShaderIdentityDetourSmokeTests PRIVATE
+      d3d11.lib
+      d3dcompiler.lib
+      minhook::minhook)
+
   add_test(NAME FO4VRGodrays.LoaderSourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DLOADER_SOURCE=${LOADER_SOURCE}"
@@ -426,4 +453,8 @@ if(BUILD_GODRAYS_TESTS)
     COMMAND FO4VRGodraysStereoDiagnosticShaderCompileTests)
   add_test(NAME FO4VRGodrays.OutputMergerDetourSmoke
     COMMAND FO4VRGodraysOutputMergerDetourSmokeTests)
+  add_test(NAME FO4VRGodrays.PixelShaderSamplerDetourSmoke
+    COMMAND FO4VRGodraysPixelShaderSamplerDetourSmokeTests)
+  add_test(NAME FO4VRGodrays.PixelShaderIdentityDetourSmoke
+    COMMAND FO4VRGodraysPixelShaderIdentityDetourSmokeTests)
 endif()

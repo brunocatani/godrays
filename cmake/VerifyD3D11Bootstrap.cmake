@@ -17,6 +17,9 @@ function(godrays_verify_d3d11_bootstrap source_path)
       "VirtualProtect"
       "FlushInstructionCache"
       "captureDevice"
+      "#include \"render/ShadowResourceDiagnostic.h\""
+      "prepareShadowResourceDiagnostic()"
+      "Shader creation begins immediately after this creation call"
       "deviceCreationImportCell"
       "importProtectionRestored")
     string(FIND "${bootstrap_source}" "${required_text}" found_at)

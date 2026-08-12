@@ -51,6 +51,16 @@ expect_dflight_rejection(
   "pixelShadowPacketCallsiteRva")
 
 string(REPLACE
+  "pixelDepthPacketCallsiteRva = 0x029227AC"
+  "pixelDepthPacketCallsiteRva = 0x029227AD"
+  wrong_depth_callsite_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_depth_callsite"
+  "${wrong_depth_callsite_source}"
+  "pixelDepthPacketCallsiteRva")
+
+string(REPLACE
   "resourceBindingObjectRva = 0x038AC010"
   "resourceBindingObjectRva = 0x038AC018"
   wrong_binding_object_source
@@ -81,6 +91,16 @@ expect_dflight_rejection(
   "0xE8, 0xC7")
 
 string(REPLACE
+  "0xE8, 0x0F, 0xD4, 0x00, 0x00"
+  "0xE8, 0x0E, 0xD4, 0x00, 0x00"
+  wrong_depth_call_bytes_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_depth_call_bytes"
+  "${wrong_depth_call_bytes_source}"
+  "0xE8, 0x0F")
+
+string(REPLACE
   "packetPixelResourceEntryBaseOffset = 0xAA8"
   "packetPixelResourceEntryBaseOffset = 0xAA0"
   wrong_packet_entry_source
@@ -91,14 +111,14 @@ expect_dflight_rejection(
   "packetPixelResourceEntryBaseOffset")
 
 string(REPLACE
-  "auxiliary0 != 0 || auxiliary1 != 4 || auxiliary2 != 0"
-  "auxiliary0 != 0 || auxiliary1 != 3 || auxiliary2 != 0"
+  "auxiliary1 != expectedAuxiliary1"
+  "auxiliary1 == expectedAuxiliary1"
   wrong_packet_arguments_source
   "${valid_source}")
 expect_dflight_rejection(
   "wrong_dflight_packet_arguments"
   "${wrong_packet_arguments_source}"
-  "auxiliary0 != 0")
+  "auxiliary1 !=")
 
 string(REPLACE
   "payload.packetResourceEntry == payload.resolvedResourceEntry"
@@ -131,7 +151,7 @@ expect_dflight_rejection(
   "capturedBindingFailureStage.store")
 
 string(REPLACE
-  "retainQualifiedShadowResource(shaderResourceView)"
+  "retainQualifiedShadowResource("
   "removedQualifiedShadowResource(shaderResourceView)"
   missing_qualified_shadow_retention_source
   "${valid_source}")
@@ -151,7 +171,47 @@ expect_dflight_rejection(
   "acquireDFLightShadowProjection")
 
 string(REPLACE
-  "selectQualifiedShadowResource(shaderResourceView)"
+  "captureStereoCameraSnapshot()"
+  "removedStereoCameraSnapshot()"
+  missing_paired_stereo_camera_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_paired_stereo_camera"
+  "${missing_paired_stereo_camera_source}"
+  "captureStereoCameraSnapshot")
+
+string(REPLACE
+  "capturedQualifiedShadowResourceIndex.store("
+  "removedPairedShadowResourceIndex.store("
+  missing_paired_resource_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_paired_resource"
+  "${missing_paired_resource_source}"
+  "capturedQualifiedShadowResourceIndex.store")
+
+string(REPLACE
+  "(payload.matrixNonZeroMask & activeCascadeMatrixMask)"
+  "(payload.matrixNonZeroMask & ((1u << 0) | (1u << dFLightCascadeCount)))"
+  weak_producer_matrix_gate_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "weak_dflight_producer_matrix_gate"
+  "${weak_producer_matrix_gate_source}"
+  "payload.matrixNonZeroMask")
+
+string(REPLACE
+  "activeShadowResourceEntry.store("
+  "removedActiveShadowResourceEntry.store("
+  missing_live_resource_entry_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_live_resource_entry"
+  "${missing_live_resource_entry_source}"
+  "activeShadowResourceEntry.store")
+
+string(REPLACE
+  "selectQualifiedShadowResource("
   "removedQualifiedShadowResourceSelection(shaderResourceView)"
   missing_live_resource_selection_source
   "${valid_source}")
@@ -169,6 +229,86 @@ expect_dflight_rejection(
   "wrong_dflight_matrix_metadata"
   "${wrong_matrix_metadata_source}"
   "matrixMetadataOffset")
+
+string(REPLACE
+  "viewportScaleMetadataOffset = 0x58"
+  "viewportScaleMetadataOffset = 0x57"
+  wrong_viewport_scale_metadata_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_viewport_scale_metadata"
+  "${wrong_viewport_scale_metadata_source}"
+  "viewportScaleMetadataOffset")
+
+string(REPLACE
+  "depthUvScaleMetadataOffset = 0x67"
+  "depthUvScaleMetadataOffset = 0x66"
+  wrong_depth_uv_scale_metadata_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_depth_uv_scale_metadata"
+  "${wrong_depth_uv_scale_metadata_source}"
+  "depthUvScaleMetadataOffset")
+
+string(REPLACE
+  "shadowFilterMetadataOffset = 0x62"
+  "shadowFilterMetadataOffset = 0x61"
+  wrong_shadow_filter_metadata_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_shadow_filter_metadata"
+  "${wrong_shadow_filter_metadata_source}"
+  "shadowFilterMetadataOffset")
+
+string(REPLACE
+  "viewportScaleIdentityRva = 0x0292286F"
+  "viewportScaleIdentityRva = 0x02922870"
+  wrong_viewport_scale_identity_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_viewport_scale_identity"
+  "${wrong_viewport_scale_identity_source}"
+  "viewportScaleIdentityRva")
+
+string(REPLACE
+  "depthUvScaleIdentityRva = 0x02922903"
+  "depthUvScaleIdentityRva = 0x02922904"
+  wrong_depth_uv_scale_identity_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_depth_uv_scale_identity"
+  "${wrong_depth_uv_scale_identity_source}"
+  "depthUvScaleIdentityRva")
+
+string(REPLACE
+  "shadowFilterIdentityRva = 0x02923702"
+  "shadowFilterIdentityRva = 0x02923703"
+  wrong_shadow_filter_identity_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_shadow_filter_identity"
+  "${wrong_shadow_filter_identity_source}"
+  "shadowFilterIdentityRva")
+
+string(REPLACE
+  "shadowProjectionIdentityRva = 0x02923AD8"
+  "shadowProjectionIdentityRva = 0x02923AD9"
+  wrong_shadow_projection_identity_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_shadow_projection_identity"
+  "${wrong_shadow_projection_identity_source}"
+  "shadowProjectionIdentityRva")
+
+string(REPLACE
+  "techniqueOriginOffset = 0x390"
+  "techniqueOriginOffset = 0x394"
+  wrong_technique_origin_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_technique_origin"
+  "${wrong_technique_origin_source}"
+  "techniqueOriginOffset")
 
 string(REPLACE
   "originalTechniqueSetup("
@@ -229,3 +369,133 @@ expect_dflight_rejection(
   "missing_dflight_binding_worker"
   "${missing_binding_worker_source}"
   "reportFirstBindingCapture")
+
+string(REPLACE
+  "selectQualifiedDepthResource(depthView, depthIndex)"
+  "depthView != nullptr"
+  missing_gpu_depth_qualification_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_gpu_depth_qualification"
+  "${missing_gpu_depth_qualification_source}"
+  "selectQualifiedDepthResource(depthView, depthIndex)")
+
+string(REPLACE
+  "contextBindingStateFor(context)"
+  "removedContextBindingStateFor(context)"
+  missing_native_binding_join_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_native_binding_join"
+  "${missing_native_binding_join_source}"
+  "contextBindingStateFor(context)")
+
+string(REPLACE
+  "capturedReconstructionPrimaryInverseBits"
+  "removedCapturedPrimaryInverseBits"
+  missing_captured_primary_inverse_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_captured_primary_inverse"
+  "${missing_captured_primary_inverse_source}"
+  "capturedReconstructionPrimaryInverseBits")
+
+string(REPLACE
+  "!readGpuBindingSnapshot(snapshot)"
+  "!dFLightShadowDiagnosticSnapshot().gpuBinding.stable"
+  locking_gpu_acquire_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "locking_gpu_bound_resource_acquisition"
+  "${locking_gpu_acquire_source}"
+  "!readGpuBindingSnapshot(snapshot)")
+
+string(REPLACE
+  "gpuBindingWriter.test_and_set(std::memory_order_acquire)"
+  "false"
+  missing_gpu_writer_guard_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_gpu_binding_writer_guard"
+  "${missing_gpu_writer_guard_source}"
+  "gpuBindingWriter.test_and_set(std::memory_order_acquire)")
+
+string(REPLACE
+  "verifiedVrDFLightPixelShaderBytecodeSize =\n            26152"
+  "verifiedVrDFLightPixelShaderBytecodeSize =\n            24428"
+  wrong_verified_vr_shader_size_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_verified_vr_shader_size"
+  "${wrong_verified_vr_shader_size_source}"
+  "26152")
+
+string(REPLACE
+  "nativeDFLightConstantBufferSlot = 2"
+  "nativeDFLightConstantBufferSlot = 1"
+  wrong_native_dflight_constant_buffer_slot_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_native_dflight_constant_buffer_slot"
+  "${wrong_native_dflight_constant_buffer_slot_source}"
+  "nativeDFLightConstantBufferSlot = 2")
+
+string(REPLACE
+  "nativeDFLightStereoConstantBufferSlot = 8"
+  "nativeDFLightStereoConstantBufferSlot = 7"
+  wrong_native_stereo_constant_buffer_slot_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_native_stereo_constant_buffer_slot"
+  "${wrong_native_stereo_constant_buffer_slot_source}"
+  "nativeDFLightStereoConstantBufferSlot = 8")
+
+string(REPLACE
+  "nativeDFLightCameraConstantBufferSlot = 12"
+  "nativeDFLightCameraConstantBufferSlot = 11"
+  wrong_native_camera_constant_buffer_slot_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_native_camera_constant_buffer_slot"
+  "${wrong_native_camera_constant_buffer_slot_source}"
+  "nativeDFLightCameraConstantBufferSlot = 12")
+
+string(REPLACE
+  "context->PSGetConstantBuffers("
+  "removedNativeConstantBufferCapture("
+  missing_native_constant_buffer_capture_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_native_constant_buffer_capture"
+  "${missing_native_constant_buffer_capture_source}"
+  "context->PSGetConstantBuffers(")
+
+string(REPLACE
+  "!findVerifiedVrDFLightPixelShader("
+  "false"
+  missing_verified_vr_shader_publication_gate_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_verified_vr_shader_publication_gate"
+  "${missing_verified_vr_shader_publication_gate_source}"
+  "findVerifiedVrDFLightPixelShader")
+
+string(REPLACE
+  "state->pixelShader = verified ? shader : nullptr;"
+  "state->pixelShader = verified ? shader : nullptr;\n            publishDFLightGpuBinding(context, state->pixelShader, state->depthView.Get(), state->shadowView.Get(), state->comparisonSampler.Get());"
+  shader_only_publication_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "shader_only_stale_resource_publication"
+  "${shader_only_publication_source}"
+  "shader-only bind published")
+
+string(REPLACE
+  "qualifiedNativeDFLightConstantBufferOwners"
+  "removedNativeDFLightConstantBufferOwners"
+  missing_native_dflight_buffer_retention_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_native_dflight_buffer_retention"
+  "${missing_native_dflight_buffer_retention_source}"
+  "qualifiedNativeDFLightConstantBufferOwners")

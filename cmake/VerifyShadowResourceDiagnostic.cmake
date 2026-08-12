@@ -82,6 +82,10 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "CreateDeferredContext("
       "#include <MinHook.h>"
       "outputMergerSetRenderTargetsVtableIndex = 33"
+      "pixelShaderSetResourcesVtableIndex = 8"
+      "pixelShaderSetSamplersVtableIndex = 10"
+      "createPixelShaderVtableIndex = 15"
+      "pixelShaderSetShaderVtableIndex = 9"
       "GetModuleHandleW(L\"d3d11.dll\")"
       "addressBelongsToModule"
       "MH_QueueEnableHook"
@@ -93,6 +97,29 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "hookOutputMergerSetRenderTargets"
       "captureDepthBinding("
       "originalOutputMergerFor("
+      "PixelShaderResourceDetour"
+      "readPixelShaderResourceTarget("
+      "hookPixelShaderSetResources("
+      "originalPixelShaderResourceFor("
+      "observeDFLightPixelShaderResourceBinding("
+      "PixelShaderSamplerDetour"
+      "readPixelShaderSamplerTarget("
+      "hookPixelShaderSetSamplers("
+      "originalPixelShaderSamplerFor("
+      "observeDFLightPixelShaderSamplerBinding("
+      "PixelShaderCreationDetour"
+      "PixelShaderBindDetour"
+      "readPixelShaderCreationTarget("
+      "readPixelShaderBindTarget("
+      "hookCreatePixelShader("
+      "hookPixelShaderSetShader("
+      "originalPixelShaderBindFor("
+      "observeDFLightPixelShaderCreated("
+      "observeDFLightPixelShaderBinding("
+      "pixelShaderSamplerPatches"
+      "pixelShaderResourceWitnessEnabled.store("
+      "pixelShaderResourceWitnessEnabled.load("
+      "pixelShaderResourcePatches"
       "D3D11_DEVICE_CONTEXT_IMMEDIATE"
       "D3D11_DEVICE_CONTEXT_DEFERRED"
       "schedulingPathCounts"
@@ -127,13 +154,134 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "REL::Offset("
       "REL::Relocation"
       "cascadeRawField"
-      "OMGetRenderTargets")
+      "OMGetRenderTargets"
+      "PSGetShader(")
     string(FIND "${diagnostic_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
         "Shadow-resource diagnostic contract regression: forbidden dependency '${forbidden_text}' appears in ${source_path}")
     endif()
   endforeach()
+
+  string(FIND "${diagnostic_source}"
+    "void STDMETHODCALLTYPE hookPixelShaderSetResources(" ps_hook_at REVERSE)
+  string(FIND "${diagnostic_source}"
+    "class ScopedDirectionalShadowCapture" ps_hook_end)
+  if(ps_hook_at EQUAL -1 OR ps_hook_end EQUAL -1 OR
+      ps_hook_end LESS ps_hook_at)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: pixel-resource hook boundary could not be isolated")
+  endif()
+  math(EXPR ps_hook_length "${ps_hook_end} - ${ps_hook_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${ps_hook_at}" "${ps_hook_length}" ps_hook_source)
+  string(FIND "${ps_hook_source}"
+    "original(context, startSlot, viewCount, views);" ps_original_at)
+  string(FIND "${ps_hook_source}"
+    "observeDFLightPixelShaderResourceBinding(" ps_observer_at)
+  if(ps_original_at EQUAL -1 OR ps_observer_at EQUAL -1 OR
+      ps_observer_at LESS ps_original_at)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: pixel-resource observation must occur only after the original D3D11 call returns")
+  endif()
+  math(EXPR ps_original_tail_at "${ps_original_at} + 1")
+  string(SUBSTRING "${ps_hook_source}"
+    "${ps_original_tail_at}" -1 ps_original_tail)
+  string(FIND "${ps_original_tail}"
+    "original(context, startSlot, viewCount, views)" ps_second_original_at)
+  if(NOT ps_second_original_at EQUAL -1)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: pixel-resource hook must forward the original D3D11 call exactly once")
+  endif()
+
+  string(FIND "${diagnostic_source}"
+    "void STDMETHODCALLTYPE hookPixelShaderSetSamplers(" ps_sampler_hook_at REVERSE)
+  string(FIND "${diagnostic_source}"
+    "class ScopedDirectionalShadowCapture" ps_sampler_hook_end)
+  if(ps_sampler_hook_at EQUAL -1 OR ps_sampler_hook_end EQUAL -1 OR
+      ps_sampler_hook_end LESS ps_sampler_hook_at)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: pixel-sampler hook boundary could not be isolated")
+  endif()
+  math(EXPR ps_sampler_hook_length
+    "${ps_sampler_hook_end} - ${ps_sampler_hook_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${ps_sampler_hook_at}" "${ps_sampler_hook_length}" ps_sampler_hook_source)
+  string(FIND "${ps_sampler_hook_source}"
+    "original(context, startSlot, samplerCount, samplers);"
+    ps_sampler_original_at)
+  string(FIND "${ps_sampler_hook_source}"
+    "observeDFLightPixelShaderSamplerBinding(" ps_sampler_observer_at)
+  if(ps_sampler_original_at EQUAL -1 OR ps_sampler_observer_at EQUAL -1 OR
+      ps_sampler_observer_at LESS ps_sampler_original_at)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: pixel-sampler observation must occur only after the original D3D11 call returns")
+  endif()
+  math(EXPR ps_sampler_original_tail_at "${ps_sampler_original_at} + 1")
+  string(SUBSTRING "${ps_sampler_hook_source}"
+    "${ps_sampler_original_tail_at}" -1 ps_sampler_original_tail)
+  string(FIND "${ps_sampler_original_tail}"
+    "original(context, startSlot, samplerCount, samplers)"
+    ps_sampler_second_original_at)
+  if(NOT ps_sampler_second_original_at EQUAL -1)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: pixel-sampler hook must forward the original D3D11 call exactly once")
+  endif()
+
+  string(FIND "${diagnostic_source}"
+    "HRESULT STDMETHODCALLTYPE hookCreatePixelShader(" ps_create_hook_at REVERSE)
+  string(FIND "${diagnostic_source}"
+    "void STDMETHODCALLTYPE hookPixelShaderSetShader(" ps_bind_hook_at REVERSE)
+  if(ps_create_hook_at EQUAL -1 OR ps_bind_hook_at EQUAL -1 OR
+      ps_bind_hook_at LESS ps_create_hook_at)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: CreatePixelShader hook boundary could not be isolated")
+  endif()
+  math(EXPR ps_create_hook_length
+    "${ps_bind_hook_at} - ${ps_create_hook_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${ps_create_hook_at}" "${ps_create_hook_length}" ps_create_hook_source)
+  string(FIND "${ps_create_hook_source}"
+    "const auto result = original(" ps_create_original_at)
+  string(FIND "${ps_create_hook_source}"
+    "observeDFLightPixelShaderCreated(" ps_create_observer_at)
+  if(ps_create_original_at EQUAL -1 OR ps_create_observer_at EQUAL -1 OR
+      ps_create_observer_at LESS ps_create_original_at)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: exact shader creation must be observed only after the original D3D11 call returns")
+  endif()
+  string(LENGTH "const auto result = original("
+    ps_create_original_length)
+  math(EXPR ps_create_original_tail_at
+    "${ps_create_original_at} + ${ps_create_original_length}")
+  string(SUBSTRING "${ps_create_hook_source}"
+    "${ps_create_original_tail_at}" -1 ps_create_original_tail)
+  string(FIND "${ps_create_original_tail}"
+    "original(" ps_create_second_original_at)
+  if(NOT ps_create_second_original_at EQUAL -1)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: CreatePixelShader hook must forward the original D3D11 call exactly once")
+  endif()
+
+  string(FIND "${diagnostic_source}"
+    "class ScopedDirectionalShadowCapture" ps_bind_hook_end)
+  if(ps_bind_hook_end EQUAL -1 OR ps_bind_hook_end LESS ps_bind_hook_at)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: PSSetShader hook boundary could not be isolated")
+  endif()
+  math(EXPR ps_bind_hook_length
+    "${ps_bind_hook_end} - ${ps_bind_hook_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${ps_bind_hook_at}" "${ps_bind_hook_length}" ps_bind_hook_source)
+  string(FIND "${ps_bind_hook_source}"
+    "original(" ps_bind_original_at)
+  string(FIND "${ps_bind_hook_source}"
+    "observeDFLightPixelShaderBinding(" ps_bind_observer_at)
+  if(ps_bind_original_at EQUAL -1 OR ps_bind_observer_at EQUAL -1 OR
+      ps_bind_observer_at LESS ps_bind_original_at)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: exact shader binding must be observed only after the original D3D11 call returns")
+  endif()
 endfunction()
 
 if(DEFINED SHADOW_RESOURCE_DIAGNOSTIC_SOURCE AND

@@ -40,3 +40,34 @@ if(validator_result EQUAL 0 OR expected_rejection_at EQUAL -1)
   message(FATAL_ERROR
     "Stereo camera validator did not specifically reject removal of the exact upload-identity gate")
 endif()
+
+string(REPLACE
+  "primaryInverseIdentityRva = 0x1D93C65"
+  "primaryInverseIdentityRva = 0x1D93C66"
+  wrong_primary_identity_source
+  "${valid_source}")
+if(wrong_primary_identity_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong primary-matrix identity fixture")
+endif()
+
+set(wrong_primary_identity_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_primary_matrix_identity.cpp")
+file(WRITE "${wrong_primary_identity_fixture}"
+  "${wrong_primary_identity_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSTEREO_CAMERA_SOURCE=${wrong_primary_identity_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE primary_identity_validator_result
+  OUTPUT_VARIABLE primary_identity_validator_output
+  ERROR_VARIABLE primary_identity_validator_error)
+string(FIND "${primary_identity_validator_error}"
+  "primaryInverseIdentityRva = 0x1D93C65"
+  expected_primary_identity_rejection_at)
+if(primary_identity_validator_result EQUAL 0 OR
+   expected_primary_identity_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Stereo camera validator did not specifically reject the wrong primary-matrix identity address")
+endif()

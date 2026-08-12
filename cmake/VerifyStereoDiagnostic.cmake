@@ -49,10 +49,19 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path shader_path
       "D3D11StateGuard guard(state.context.Get())"
       "acquireDepthForSubmittedTarget("
       "captureStereoCameraSnapshot()"
-      "acquireQualifiedDFLightShadowResource(candidate)"
-      "ensureQualifiedShadowResource(state)"
-      "acquireDFLightShadowProjection(shadowProjection)"
+      "DFLightGpuBindingSnapshot gpuBinding"
+      "acquireDFLightGpuBoundShadowResource("
+      "pairedShadowResource"
+      "ensureQualifiedShadowResource("
       "shadowProjectionReady"
+      "camera.inverseComposite[eye].begin()"
+      "camera.inversePrimary.begin()"
+      "constants->inversePrimary"
+      "camera.origin[eye].begin()"
+      "diagnosticModeDFLightProjection = 1.0f"
+      "diagnosticModeAbsoluteWorldGrid = 2.0f"
+      "activeDiagnosticMode ="
+      "constants->parameters[3] = shadowProjectionReady ?"
       "maximumValidatedShadowResources = 8"
       "validatedShadowResources"
       "description.Format != DXGI_FORMAT_R16_UNORM"
@@ -69,6 +78,15 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path shader_path
       "PSSetSamplers("
       "PSSetConstantBuffers("
       "std::array<ID3D11ShaderResourceView*, 2> pixelResources"
+      "std::array<ID3D11SamplerState*, 2> pixelSamplers"
+      "pairedComparisonSampler"
+      "pairedNativeDFLightConstantBuffer.Get()"
+      "pairedNativeStereoConstantBuffer.Get()"
+      "pairedNativeCameraConstantBuffer.Get()"
+      "state.depthSampler.Get(),\n                pairedComparisonSampler.Get()"
+      "state.context->PSSetConstantBuffers(\n                    2,"
+      "state.context->PSSetConstantBuffers(\n                    8,"
+      "state.context->PSSetConstantBuffers(\n                    12,"
       "std::array<ID3D11ShaderResourceView*, 2>"
       "nullResources{}"
       "shadowSampleDraws.fetch_add("
@@ -83,21 +101,71 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path shader_path
     endif()
   endforeach()
 
+  foreach(forbidden_packet_resource_text IN ITEMS
+      "acquireQualifiedDFLightShadowResource(")
+    string(FIND "${diagnostic_source}"
+      "${forbidden_packet_resource_text}" packet_resource_at)
+    if(NOT packet_resource_at EQUAL -1)
+      message(FATAL_ERROR
+        "Stereo diagnostic contract regression: packet-stage shadow resource fallback re-entered the compositor: ${forbidden_packet_resource_text}")
+    endif()
+  endforeach()
+
   foreach(required_shader_text IN ITEMS
       "Texture2DArray<float> directionalShadow : register(t1)"
-      "float4 shadowRows[24]"
-      "uint4 shadowState"
+      "column_major float4x4 inversePrimary"
+      "cbuffer NativeDFLight : register(b2)"
+      "float4 nativeDFLight[46]"
+      "cbuffer NativeStereo : register(b8)"
+      "float4 nativeStereo[1]"
+      "cbuffer NativeCamera : register(b12)"
+      "float4 nativeCamera[51]"
+      "SamplerComparisonState shadowComparison : register(s1)"
+      "nativeShadowJitter[16]"
+      "sampleNativeShadowCascade("
+      "receiverBiasScale = cascade == 0u ? 0.275f : 1.0f"
+      "nativeDFLight[37].z * 3.0f"
+      "nativeDFLight[38].zw"
+      "nativeDFLight[39].zw"
+      "sampleIndex < 16u"
+      "SampleCmpLevelZero("
+      "visibility * 0.0625f"
+      "const float3 absoluteWorldPosition ="
+      "relativePosition + eyeOrigin[eye].xyz"
+      "worldGridSignal(absoluteWorldPosition)"
+      "if (parameters.w >= 1.5f)"
+      "absoluteWorldPosition / 64.0f"
+      "fwidth(gridCoordinate.x)"
+      "const float3 gridColor = float3(0.15f, 1.0f, 0.25f)"
       "projectShadowPosition("
-      "dot(shadowRows[firstRow + 0u], position)"
-      "insideShadowVolume("
-      "firstMatrixBit = 1u << (eye * 4u)"
+      "const uint shadowEye = eye"
+      "const bool compressedNearDepth = depth <= 0.01f"
+      "depth * 100.0f"
+      "depth * 1.01f - 0.01f"
+      "input.position.xy * nativeDFLight[45].xy * nativeDFLight[0].xy"
+      "input.position.x * nativeDFLight[0].x * 2.0f - 1.0f"
+      "1.0f - input.position.y * nativeDFLight[0].y * 2.0f"
+      "eye == 0u ? 0.5f : -0.5f"
+      "eyeClipOffset * nativeStereo[0].x"
+      "nativeStereo[0].x + 1.0f"
+      "compressedNearDepth ? 40u : 32u"
+      "dot(nativeCamera[nativeCameraRow + 0u], nativeClip)"
+      "dot(nativeCamera[nativeCameraRow + 3u], nativeClip)"
+      "shadowHomogeneous.xyz / shadowW"
+      "dot(nativeDFLight[13], position)"
+      "dot(nativeDFLight[16], position)"
+      "dot(nativeDFLight[25], position)"
+      "dot(nativeDFLight[28], position)"
       "parameters.w <= 0.5f"
-      "directionalShadow.SampleLevel("
-      "float3(shadowCoordinate.xy, (float)cascade)"
-      "firstInside ? 0u : 1u"
-      "shadowCoordinate.xy * 32.0f"
-      "(1.0f - shadowDepth) * 512.0f"
-      "cascade == 0u")
+      "const float splitNear = nativeDFLight[11].x"
+      "const float splitFar = nativeDFLight[12].x"
+      "nativeDepth < splitFar"
+      "nativeDepth > splitNear"
+      "blendLinear * blendLinear"
+      "float3(1.0f, 0.18f, 0.05f)"
+      "float3(0.15f, 0.95f, 0.35f)"
+      "const float3 shadowClassification ="
+      "return float4(shadowClassification, 0.62f)")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -107,11 +175,24 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path shader_path
 
   foreach(forbidden_text IN ITEMS
       "ClearState("
-      "ClearRenderTargetView(")
-    string(FIND "${diagnostic_source}" "${forbidden_text}" found_at)
+      "ClearRenderTargetView("
+      "directionalShadow.SampleLevel("
+      "smoothstep(-0.0015f, 0.0015f, depthDelta)"
+      "insideShadowVolume("
+      "absoluteWorldPosition - shadowOrigin"
+      "nativeWorldGrid"
+      "mul(inverseComposite[eye], nativeClip)"
+      "acquireDFLightShadowProjection(shadowProjection)"
+      "shadowProjection.reconstructionCamera"
+      "constants->nativeViewport"
+      "constants->shadowRows"
+      "constants->shadowFilter"
+      "constants->cascadeDepthRanges")
+    string(FIND "${diagnostic_source}\n${shader_source}"
+      "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
-        "Stereo diagnostic contract regression: destructive context operation '${forbidden_text}' appears in ${diagnostic_path}")
+        "Stereo diagnostic contract regression: forbidden implementation '${forbidden_text}' appears in the compositor sources")
     endif()
   endforeach()
 endfunction()
