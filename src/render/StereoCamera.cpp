@@ -21,12 +21,13 @@ namespace godrays::render
         constexpr std::uintptr_t firstOriginOffset = 0x2590;
         constexpr std::uintptr_t recordsPointerOffset = 0x25D0;
         constexpr std::uintptr_t recordStride = 0x210;
-        constexpr std::uintptr_t primaryOffset = 0x50;
-        constexpr std::uintptr_t compositeOffset = 0xD0;
-        constexpr std::uintptr_t secondCompositeOffset =
-            recordStride + compositeOffset;
+        constexpr std::uintptr_t matrix50Offset = 0x50;
+        constexpr std::uintptr_t matrix90Offset = 0x90;
+        constexpr std::uintptr_t matrixD0Offset = 0xD0;
+        constexpr std::uintptr_t secondMatrixD0Offset =
+            recordStride + matrixD0Offset;
         constexpr std::size_t recordsReadSize =
-            secondCompositeOffset + sizeof(float) * 16;
+            secondMatrixD0Offset + sizeof(float) * 16;
         constexpr float maximumMagnitude = 1.0e8f;
         constexpr float minimumDeterminantMagnitude = 1.0e-12f;
 
@@ -57,6 +58,25 @@ namespace godrays::render
             0xE8, 0x49, 0xD9, 0x3F, 0xFE
         };
 
+        // Raw 0x141D93A7C..0x141D93A89 obtains +0x90 from both 0x210-byte
+        // eye records before transposing and uploading the two matrices.
+        constexpr std::uintptr_t matrix90ReadIdentityRva = 0x1D93A7C;
+        constexpr std::array<std::uint8_t, 14> matrix90ReadIdentity{
+            0x4D, 0x8D, 0xB5, 0x90, 0x00, 0x00, 0x00,
+            0x4C, 0x8D, 0xBF, 0x90, 0x00, 0x00, 0x00
+        };
+
+        // Raw 0x141D93B75..0x141D93B86 obtains first-record +0xD0 and
+        // immediately reads its first and third float4 rows. The same block
+        // advances the already-derived second record by +0xD0.
+        constexpr std::uintptr_t matrixD0ReadIdentityRva = 0x1D93B75;
+        constexpr std::array<std::uint8_t, 18> matrixD0ReadIdentity{
+            0x49, 0x8D, 0x9D, 0xD0, 0x00, 0x00, 0x00,
+            0x0F, 0x28, 0x23,
+            0x0F, 0x28, 0x53, 0x20,
+            0x0F, 0x28, 0xDC
+        };
+
         struct RootFields
         {
             float firstOrigin[4]{};
@@ -71,7 +91,7 @@ namespace godrays::render
             offsetof(RootFields, records) ==
                 recordsPointerOffset - firstOriginOffset);
         static_assert(sizeof(RootFields) == 0x48);
-        static_assert(secondCompositeOffset == 0x2E0);
+        static_assert(secondMatrixD0Offset == 0x2E0);
         static_assert(recordsReadSize == 0x320);
 
         std::mutex lifecycleMutex;
@@ -156,6 +176,47 @@ namespace godrays::render
                 sizeof(inverseStored));
             return finiteValues(output.data(), output.size());
         }
+
+        [[nodiscard]] float matrixProductMaximumAbsoluteError(
+            const std::array<float, 16>& left,
+            const std::array<float, 16>& right,
+            const std::array<float, 16>& expected) noexcept
+        {
+            DirectX::XMFLOAT4X4 leftStored{};
+            DirectX::XMFLOAT4X4 rightStored{};
+            DirectX::XMFLOAT4X4 productStored{};
+            std::memcpy(&leftStored, left.data(), sizeof(leftStored));
+            std::memcpy(&rightStored, right.data(), sizeof(rightStored));
+            const auto product = DirectX::XMMatrixMultiply(
+                DirectX::XMLoadFloat4x4(&leftStored),
+                DirectX::XMLoadFloat4x4(&rightStored));
+            DirectX::XMStoreFloat4x4(&productStored, product);
+
+            const auto* const values =
+                reinterpret_cast<const float*>(&productStored);
+            float maximumError{};
+            for (std::size_t index = 0; index < 16; ++index) {
+                const auto error = std::fabs(values[index] - expected[index]);
+                if (!std::isfinite(error)) {
+                    return std::numeric_limits<float>::infinity();
+                }
+                maximumError = (std::max)(maximumError, error);
+            }
+            return maximumError;
+        }
+
+        [[nodiscard]] float matrixMaximumAbsoluteDifference(
+            const std::array<float, 16>& first,
+            const std::array<float, 16>& second) noexcept
+        {
+            float maximumDifference{};
+            for (std::size_t index = 0; index < 16; ++index) {
+                maximumDifference = (std::max)(
+                    maximumDifference,
+                    std::fabs(first[index] - second[index]));
+            }
+            return maximumDifference;
+        }
     }
 
     bool initializeStereoCameraReader() noexcept
@@ -176,7 +237,13 @@ namespace godrays::render
                 uploadIdentity) ||
             !runtime::matchesProcessBytes(
                 moduleBase + primaryInverseIdentityRva,
-                primaryInverseIdentity)) {
+                primaryInverseIdentity) ||
+            !runtime::matchesProcessBytes(
+                moduleBase + matrix90ReadIdentityRva,
+                matrix90ReadIdentity) ||
+            !runtime::matchesProcessBytes(
+                moduleBase + matrixD0ReadIdentityRva,
+                matrixD0ReadIdentity)) {
             logging::critical(
                 "FO4VR stereo-camera upload/matrix identity gate failed; camera memory will not be read.");
             moduleBase = 0;
@@ -186,10 +253,12 @@ namespace godrays::render
 
         initialized.store(true, std::memory_order_release);
         logging::info(
-            "Initialized exact FO4VR stereo-camera reader: rootCell=0x{:X}, uploadIdentity=0x{:X}, primaryInverseIdentity=0x{:X}.",
+            "Initialized exact FO4VR stereo-camera reader: rootCell=0x{:X}, uploadIdentity=0x{:X}, primaryInverseIdentity=0x{:X}, matrixReadIdentities=[+90=0x{:X},+D0=0x{:X}].",
             rootPointerAddress,
             moduleBase + uploadIdentityRva,
-            moduleBase + primaryInverseIdentityRva);
+            moduleBase + primaryInverseIdentityRva,
+            moduleBase + matrix90ReadIdentityRva,
+            moduleBase + matrixD0ReadIdentityRva);
         return true;
     }
 
@@ -228,25 +297,56 @@ namespace godrays::render
             return result;
         }
 
-        const auto* primary = reinterpret_cast<const float*>(
-            records.data() + primaryOffset);
-        const auto* firstComposite = reinterpret_cast<const float*>(
-            records.data() + compositeOffset);
-        const auto* secondComposite = reinterpret_cast<const float*>(
-            records.data() + secondCompositeOffset);
-        if (!finiteValues(primary, 16) ||
-            !finiteValues(firstComposite, 16) ||
-            !finiteValues(secondComposite, 16) ||
-            !invertComposite(
-                primary,
+        for (std::size_t eye = 0; eye < 2; ++eye) {
+            const auto eyeOffset = eye * recordStride;
+            std::memcpy(
+                result.recordMatrix50[eye].data(),
+                records.data() + eyeOffset + matrix50Offset,
+                sizeof(result.recordMatrix50[eye]));
+            std::memcpy(
+                result.recordMatrix90[eye].data(),
+                records.data() + eyeOffset + matrix90Offset,
+                sizeof(result.recordMatrix90[eye]));
+            std::memcpy(
+                result.recordMatrixD0[eye].data(),
+                records.data() + eyeOffset + matrixD0Offset,
+                sizeof(result.recordMatrixD0[eye]));
+            if (!finiteValues(result.recordMatrix50[eye].data(), 16) ||
+                !finiteValues(result.recordMatrix90[eye].data(), 16) ||
+                !finiteValues(result.recordMatrixD0[eye].data(), 16)) {
+                return {};
+            }
+            result.matrix50Times90Error[eye] =
+                matrixProductMaximumAbsoluteError(
+                    result.recordMatrix50[eye],
+                    result.recordMatrix90[eye],
+                    result.recordMatrixD0[eye]);
+            result.matrix90Times50Error[eye] =
+                matrixProductMaximumAbsoluteError(
+                    result.recordMatrix90[eye],
+                    result.recordMatrix50[eye],
+                    result.recordMatrixD0[eye]);
+        }
+        result.matrix50EyeDifference = matrixMaximumAbsoluteDifference(
+            result.recordMatrix50[0],
+            result.recordMatrix50[1]);
+        result.matrix90EyeDifference = matrixMaximumAbsoluteDifference(
+            result.recordMatrix90[0],
+            result.recordMatrix90[1]);
+        result.matrixD0EyeDifference = matrixMaximumAbsoluteDifference(
+            result.recordMatrixD0[0],
+            result.recordMatrixD0[1]);
+
+        if (!invertComposite(
+                result.recordMatrix50[0].data(),
                 result.inversePrimary,
                 result.primaryDeterminant) ||
             !invertComposite(
-                firstComposite,
+                result.recordMatrixD0[0].data(),
                 result.inverseComposite[0],
                 result.determinant[0]) ||
             !invertComposite(
-                secondComposite,
+                result.recordMatrixD0[1].data(),
                 result.inverseComposite[1],
                 result.determinant[1])) {
             return {};

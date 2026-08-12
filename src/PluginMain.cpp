@@ -158,6 +158,16 @@ namespace
             camera.origin[1][1],
             camera.origin[1][2]);
         godrays::logging::info(
+            "Stereo camera record algebra [{}]: matrix50Times90Error=[{},{}], matrix90Times50Error=[{},{}], eyeDifferences=[matrix50={},matrix90={},matrixD0={}].",
+            trigger ? trigger : "unknown",
+            camera.matrix50Times90Error[0],
+            camera.matrix50Times90Error[1],
+            camera.matrix90Times50Error[0],
+            camera.matrix90Times50Error[1],
+            camera.matrix50EyeDifference,
+            camera.matrix90EyeDifference,
+            camera.matrixD0EyeDifference);
+        godrays::logging::info(
             "Godrays-data snapshot [{}]: status={}, initialized={}, valid={}, cacheFresh={}, source={}, cellOverride={}, defaults={}, sky=0x{:X}, mode={}, flags=0x{:X}, hour={}, weatherBlend={}, boundaries=[{},{},{},{}], slots=[{},{}], timeWeights=[{},{}], TES=0x{:X}, cell=0x{:X}, weather=[0x{:X},0x{:X}], cellGDRY=0x{:X}, weatherGDRY=[0x{:X},0x{:X},0x{:X},0x{:X}], contributionWeights=[{},{},{},{}], resolved={}, defaultContributions={}.",
             trigger ? trigger : "unknown",
             godrays::render::godraysDataStatusName(godraysData.status),
