@@ -468,8 +468,16 @@ namespace godrays::render
         }
 
         try {
+            D3D11_TEXTURE2D_DESC description{};
+            texture->GetDesc(&description);
+            const auto depth = acquireDepthForSubmittedTarget(
+                texture,
+                description);
             (void)runGfsdkResourceProbeOnRendererThread(
-                capturedD3D11Context());
+                capturedD3D11Context(),
+                texture,
+                depth.view.Get(),
+                depth.frameEpoch);
             if (!overlayEnabled.load(std::memory_order_acquire)) {
                 suppressedDraws.fetch_add(1, std::memory_order_relaxed);
                 return;
@@ -482,16 +490,11 @@ namespace godrays::render
                 return;
             }
 
-            D3D11_TEXTURE2D_DESC description{};
-            texture->GetDesc(&description);
             if (!ensureTarget(state, texture, description)) {
                 reportDrawFailure(state, "submitted texture is not a usable render target");
                 return;
             }
 
-            const auto depth = acquireDepthForSubmittedTarget(
-                texture,
-                description);
             if (!depth) {
                 state.lastResult = E_PENDING;
                 reportDrawFailure(

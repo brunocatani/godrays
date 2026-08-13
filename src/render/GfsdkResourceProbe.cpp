@@ -36,6 +36,7 @@ namespace godrays::render
         {
             Microsoft::WRL::ComPtr<ID3D11Texture2D> colorTexture;
             Microsoft::WRL::ComPtr<ID3D11RenderTargetView> colorTarget;
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> inputReadbackTexture;
             Microsoft::WRL::ComPtr<ID3D11Texture2D> readbackTexture;
             Microsoft::WRL::ComPtr<ID3D11Texture2D> depthTexture;
             Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depthTarget;
@@ -44,6 +45,7 @@ namespace godrays::render
             void reset() noexcept
             {
                 readbackTexture.Reset();
+                inputReadbackTexture.Reset();
                 depthSource.Reset();
                 depthTarget.Reset();
                 depthTexture.Reset();
@@ -74,6 +76,9 @@ namespace godrays::render
             std::array<
                 std::array<std::uint32_t, readbackSampleCount>,
                 2> sampledPixels{};
+            std::array<
+                std::array<std::uint32_t, readbackSampleCount>,
+                2> inputSampledPixels{};
             bool activePrepared{};
             bool volumeInputsReady{};
             bool readbackPending{};
@@ -182,6 +187,7 @@ namespace godrays::render
             }
             state.immediateContext.Reset();
             state.sampledPixels = {};
+            state.inputSampledPixels = {};
             state.readbackPending = false;
         }
 
@@ -226,6 +232,13 @@ namespace godrays::render
             readbackDescription.BindFlags = 0;
             readbackDescription.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
             readbackDescription.MiscFlags = 0;
+            result = device->CreateTexture2D(
+                &readbackDescription,
+                nullptr,
+                output.inputReadbackTexture.GetAddressOf());
+            if (FAILED(result)) {
+                return result;
+            }
             result = device->CreateTexture2D(
                 &readbackDescription,
                 nullptr,
@@ -333,6 +346,96 @@ namespace godrays::render
                 description.Format == DXGI_FORMAT_R24G8_TYPELESS &&
                 description.SampleDesc.Count == 1 &&
                 description.BindFlags == expectedBindFlags;
+        }
+
+        [[nodiscard]] GfsdkResourceProbeStatus copySceneInputs(
+            ResourceProbeState& state,
+            ID3D11DeviceContext* context,
+            ID3D11Texture2D* submittedColor,
+            ID3D11ShaderResourceView* submittedDepth,
+            std::uint64_t sceneDepthFrameEpoch) noexcept
+        {
+            if (!submittedColor || !submittedDepth ||
+                sceneDepthFrameEpoch == 0) {
+                return GfsdkResourceProbeStatus::waitingForSceneInputs;
+            }
+
+            D3D11_TEXTURE2D_DESC colorDescription{};
+            submittedColor->GetDesc(&colorDescription);
+            state.snapshot.sceneColorWidth = colorDescription.Width;
+            state.snapshot.sceneColorHeight = colorDescription.Height;
+            state.snapshot.sceneColorFormat = colorDescription.Format;
+            const auto perEyeWidth = state.viewers.perEyeWidth;
+            const auto perEyeHeight = state.viewers.perEyeHeight;
+            if (perEyeWidth == 0 || perEyeHeight == 0 ||
+                colorDescription.Width != perEyeWidth * 2u ||
+                colorDescription.Height != perEyeHeight ||
+                colorDescription.MipLevels != 1 ||
+                colorDescription.ArraySize != 1 ||
+                colorDescription.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
+                colorDescription.SampleDesc.Count != 1) {
+                return GfsdkResourceProbeStatus::sceneColorInvalid;
+            }
+
+            ID3D11Resource* rawDepthResource{};
+            submittedDepth->GetResource(&rawDepthResource);
+            Microsoft::WRL::ComPtr<ID3D11Resource> depthResource;
+            depthResource.Attach(rawDepthResource);
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> depthTexture;
+            if (!depthResource || FAILED(depthResource.As(&depthTexture)) ||
+                !depthTexture) {
+                return GfsdkResourceProbeStatus::sceneDepthInvalid;
+            }
+            D3D11_TEXTURE2D_DESC depthDescription{};
+            depthTexture->GetDesc(&depthDescription);
+            state.snapshot.sceneDepthWidth = depthDescription.Width;
+            state.snapshot.sceneDepthHeight = depthDescription.Height;
+            state.snapshot.sceneDepthFormat = depthDescription.Format;
+            if (depthDescription.Width != colorDescription.Width ||
+                depthDescription.Height != colorDescription.Height ||
+                depthDescription.MipLevels != 1 ||
+                depthDescription.ArraySize != 1 ||
+                depthDescription.Format != DXGI_FORMAT_R24G8_TYPELESS ||
+                depthDescription.SampleDesc.Count != 1) {
+                return GfsdkResourceProbeStatus::sceneDepthInvalid;
+            }
+
+            for (std::size_t eye = 0; eye < state.resources.size(); ++eye) {
+                const auto left = static_cast<UINT>(eye) * perEyeWidth;
+                const D3D11_BOX eyeRegion{
+                    .left = left,
+                    .top = 0,
+                    .front = 0,
+                    .right = left + perEyeWidth,
+                    .bottom = perEyeHeight,
+                    .back = 1
+                };
+                auto& resources = state.resources[eye];
+                context->CopySubresourceRegion(
+                    resources.colorTexture.Get(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    submittedColor,
+                    0,
+                    &eyeRegion);
+                context->CopySubresourceRegion(
+                    resources.depthTexture.Get(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    depthTexture.Get(),
+                    0,
+                    &eyeRegion);
+                context->CopyResource(
+                    resources.inputReadbackTexture.Get(),
+                    resources.colorTexture.Get());
+            }
+            state.snapshot.sceneInputsCopied = true;
+            state.snapshot.sceneDepthFrameEpoch = sceneDepthFrameEpoch;
+            return GfsdkResourceProbeStatus::prepared;
         }
 
         void runEye(
@@ -466,7 +569,10 @@ namespace godrays::render
             GfsdkResourceProbeSnapshot& snapshot,
             const std::array<
                 std::array<std::uint32_t, readbackSampleCount>,
-                2>& samples) noexcept
+                2>& inputSamples,
+            const std::array<
+                std::array<std::uint32_t, readbackSampleCount>,
+                2>& outputSamples) noexcept
         {
             if (snapshot.eyes[0].nonBlackSamples == 0) {
                 return GfsdkResourceProbeStatus::firstOutputEmpty;
@@ -475,10 +581,49 @@ namespace godrays::render
                 return GfsdkResourceProbeStatus::secondOutputEmpty;
             }
 
+            for (std::size_t eye = 0; eye < snapshot.eyes.size(); ++eye) {
+                auto& output = snapshot.eyes[eye];
+                output.changedSamples = 0;
+                output.maximumInputOutputChannelDelta = 0;
+                std::uint64_t absoluteDeltaSum{};
+                for (std::size_t index = 0; index < readbackSampleCount;
+                     ++index) {
+                    const auto input = inputSamples[eye][index];
+                    const auto result = outputSamples[eye][index];
+                    if ((input & 0x00FFFFFFu) !=
+                        (result & 0x00FFFFFFu)) {
+                        ++output.changedSamples;
+                    }
+                    for (std::uint32_t shift = 0; shift < 24u;
+                         shift += 8u) {
+                        const auto inputChannel = (input >> shift) & 0xFFu;
+                        const auto resultChannel =
+                            (result >> shift) & 0xFFu;
+                        const auto delta = inputChannel > resultChannel ?
+                            inputChannel - resultChannel :
+                            resultChannel - inputChannel;
+                        output.maximumInputOutputChannelDelta = std::max(
+                            output.maximumInputOutputChannelDelta,
+                            delta);
+                        absoluteDeltaSum += delta;
+                    }
+                }
+                output.meanAbsoluteInputOutputDelta = static_cast<float>(
+                    static_cast<double>(absoluteDeltaSum) /
+                    static_cast<double>(readbackSampleCount * 3u));
+                if (output.changedSamples == 0) {
+                    return eye == 0 ?
+                        GfsdkResourceProbeStatus::firstOutputUnchanged :
+                        GfsdkResourceProbeStatus::secondOutputUnchanged;
+                }
+            }
+
+            snapshot.differingSamples = 0;
+            snapshot.maximumChannelDelta = 0;
             for (std::size_t index = 0; index < readbackSampleCount;
                  ++index) {
-                const auto first = samples[0][index];
-                const auto second = samples[1][index];
+                const auto first = outputSamples[0][index];
+                const auto second = outputSamples[1][index];
                 if ((first & 0x00FFFFFFu) != (second & 0x00FFFFFFu)) {
                     ++snapshot.differingSamples;
                 }
@@ -565,7 +710,7 @@ namespace godrays::render
                 snapshot = state.snapshot;
             }
             logging::info(
-                "GFSDK dual-context offscreen lighting probe: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], report=[queued={},completed={},failures={}]. Plugin-owned color targets were not submitted.",
+                "GFSDK dual-context offscreen lighting probe: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], report=[queued={},completed={},failures={}]. Plugin-owned color targets were not submitted.",
                 snapshot.staged,
                 snapshot.volumeStaged,
                 snapshot.prepared,
@@ -584,6 +729,14 @@ namespace godrays::render
                 snapshot.closeStatus[0],
                 static_cast<std::uint32_t>(snapshot.resourceCreationResult),
                 snapshot.shadowSource,
+                snapshot.sceneInputsCopied,
+                snapshot.sceneDepthFrameEpoch,
+                snapshot.sceneColorWidth,
+                snapshot.sceneColorHeight,
+                snapshot.sceneColorFormat,
+                snapshot.sceneDepthWidth,
+                snapshot.sceneDepthHeight,
+                snapshot.sceneDepthFormat,
                 snapshot.volumeBlendFactor,
                 snapshot.targetRaySize,
                 snapshot.gridResolution,
@@ -601,13 +754,14 @@ namespace godrays::render
             for (std::size_t eye = 0; eye < snapshot.eyes.size(); ++eye) {
                 const auto& value = snapshot.eyes[eye];
                 logging::info(
-                    "GFSDK offscreen lighting eye {}: calls=[Begin={},GetDepth={},RenderVolume={},End={},ApplyLighting={},Map={}], context=0x{:X}, borrowedDSV=0x{:X}, resource=0x{:X}, valid={}, viewer={}x{}, DSV=[format={},dimension={}], texture=[{}x{},mips={},array={},format={},bind=0x{:X},samples={}], pixels=[sampled={},nonZero={},nonBlack={},hash=0x{:016X},min=[{},{},{},{}],max=[{},{},{},{}],mean=[{},{},{},{}]].",
+                    "GFSDK offscreen lighting eye {}: calls=[Begin={},GetDepth={},RenderVolume={},End={},ApplyLighting={},InputMap={},OutputMap={}], context=0x{:X}, borrowedDSV=0x{:X}, resource=0x{:X}, valid={}, viewer={}x{}, DSV=[format={},dimension={}], texture=[{}x{},mips={},array={},format={},bind=0x{:X},samples={}], pixels=[sampled={},inputHash=0x{:016X},outputHash=0x{:016X},changed={},maxDelta={},meanAbsoluteDelta={},nonZero={},nonBlack={},min=[{},{},{},{}],max=[{},{},{},{}],mean=[{},{},{},{}]].",
                     eye,
                     value.beginStatus,
                     value.getDepthStatus,
                     value.renderVolumeStatus,
                     value.endStatus,
                     value.applyLightingStatus,
+                    value.inputReadbackMapStatus,
                     value.readbackMapStatus,
                     value.context,
                     value.internalDepthView,
@@ -625,9 +779,13 @@ namespace godrays::render
                     value.textureBindFlags,
                     value.textureSampleCount,
                     value.sampledPixels,
+                    value.inputSampleHash,
+                    value.sampleHash,
+                    value.changedSamples,
+                    value.maximumInputOutputChannelDelta,
+                    value.meanAbsoluteInputOutputDelta,
                     value.nonZeroSamples,
                     value.nonBlackSamples,
-                    value.sampleHash,
                     value.minimumChannels[0],
                     value.minimumChannels[1],
                     value.minimumChannels[2],
@@ -664,6 +822,52 @@ namespace godrays::render
             bool allMapped = true;
             for (std::size_t eye = 0; eye < state.resources.size(); ++eye) {
                 auto& output = state.snapshot.eyes[eye];
+                D3D11_MAPPED_SUBRESOURCE inputMapped{};
+                output.inputReadbackMapStatus = context->Map(
+                    state.resources[eye].inputReadbackTexture.Get(),
+                    0,
+                    D3D11_MAP_READ,
+                    D3D11_MAP_FLAG_DO_NOT_WAIT,
+                    &inputMapped);
+                if (output.inputReadbackMapStatus ==
+                    DXGI_ERROR_WAS_STILL_DRAWING) {
+                    allMapped = false;
+                } else if (FAILED(output.inputReadbackMapStatus)) {
+                    state.snapshot.status = eye == 0 ?
+                        GfsdkResourceProbeStatus::firstInputReadbackFailed :
+                        GfsdkResourceProbeStatus::secondInputReadbackFailed;
+                    state.snapshot.completed = true;
+                    releasePreparedState(state, false);
+                    queueResourceProbeReport(state);
+                    return true;
+                } else {
+                    if (!inputMapped.pData ||
+                        inputMapped.RowPitch < output.viewerWidth * 4u) {
+                        context->Unmap(
+                            state.resources[eye].inputReadbackTexture.Get(),
+                            0);
+                        output.inputReadbackMapStatus = E_FAIL;
+                        state.snapshot.status = eye == 0 ?
+                            GfsdkResourceProbeStatus::firstInputReadbackFailed :
+                            GfsdkResourceProbeStatus::secondInputReadbackFailed;
+                        state.snapshot.completed = true;
+                        releasePreparedState(state, false);
+                        queueResourceProbeReport(state);
+                        return true;
+                    }
+                    GfsdkResourceProbeEyeSnapshot inputSummary;
+                    sampleReadback(
+                        inputMapped,
+                        output.viewerWidth,
+                        output.viewerHeight,
+                        inputSummary,
+                        state.inputSampledPixels[eye]);
+                    output.inputSampleHash = inputSummary.sampleHash;
+                    context->Unmap(
+                        state.resources[eye].inputReadbackTexture.Get(),
+                        0);
+                }
+
                 D3D11_MAPPED_SUBRESOURCE mapped{};
                 output.readbackMapStatus = context->Map(
                     state.resources[eye].readbackTexture.Get(),
@@ -725,6 +929,7 @@ namespace godrays::render
             state.snapshot.readbackCompleted = true;
             state.snapshot.status = readbackStatus(
                 state.snapshot,
+                state.inputSampledPixels,
                 state.sampledPixels);
             state.snapshot.succeeded =
                 state.snapshot.status == GfsdkResourceProbeStatus::succeeded;
@@ -937,7 +1142,10 @@ namespace godrays::render
     }
 
     bool runGfsdkResourceProbeOnRendererThread(
-        ID3D11DeviceContext* context) noexcept
+        ID3D11DeviceContext* context,
+        ID3D11Texture2D* submittedColor,
+        ID3D11ShaderResourceView* submittedDepth,
+        std::uint64_t sceneDepthFrameEpoch) noexcept
     {
         auto& state = resourceProbeState();
         std::unique_lock lock(state.mutex, std::try_to_lock);
@@ -960,8 +1168,8 @@ namespace godrays::render
             !state.volumeInputsReady || state.snapshot.attempted) {
             return false;
         }
-        state.snapshot.attempted = true;
         if (!context) {
+            state.snapshot.attempted = true;
             state.snapshot.status =
                 GfsdkResourceProbeStatus::deviceUnavailable;
             state.snapshot.completed = true;
@@ -971,6 +1179,7 @@ namespace godrays::render
         }
         if (context != state.immediateContext.Get() || !state.context1 ||
             !state.isolatedContextState) {
+            state.snapshot.attempted = true;
             state.snapshot.status =
                 GfsdkResourceProbeStatus::stateIsolationUnavailable;
             state.snapshot.completed = true;
@@ -978,6 +1187,26 @@ namespace godrays::render
             queueResourceProbeReport(state);
             return false;
         }
+
+        const auto sceneInputStatus = copySceneInputs(
+            state,
+            context,
+            submittedColor,
+            submittedDepth,
+            sceneDepthFrameEpoch);
+        state.snapshot.status = sceneInputStatus;
+        if (sceneInputStatus ==
+            GfsdkResourceProbeStatus::waitingForSceneInputs) {
+            return false;
+        }
+        if (sceneInputStatus != GfsdkResourceProbeStatus::prepared) {
+            state.snapshot.attempted = true;
+            state.snapshot.completed = true;
+            releasePreparedState(state, true);
+            queueResourceProbeReport(state);
+            return false;
+        }
+        state.snapshot.attempted = true;
 
         bool isolatedRunEntered{};
         {
@@ -988,17 +1217,6 @@ namespace godrays::render
                 state.isolatedContextState);
             if (isolatedState.active()) {
                 isolatedRunEntered = true;
-                constexpr float clearColor[4]{};
-                for (auto& resources : state.resources) {
-                    context->ClearRenderTargetView(
-                        resources.colorTarget.Get(),
-                        clearColor);
-                    context->ClearDepthStencilView(
-                        resources.depthTarget.Get(),
-                        D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL,
-                        1.0F,
-                        0);
-                }
                 runEye(state, context, 0);
                 runEye(state, context, 1);
                 if (completedStatus(state.snapshot) ==
@@ -1076,6 +1294,12 @@ namespace godrays::render
             return "prepared";
         case GfsdkResourceProbeStatus::waitingForVolumeInputs:
             return "waiting-for-volume-inputs";
+        case GfsdkResourceProbeStatus::waitingForSceneInputs:
+            return "waiting-for-scene-inputs";
+        case GfsdkResourceProbeStatus::sceneColorInvalid:
+            return "scene-color-invalid";
+        case GfsdkResourceProbeStatus::sceneDepthInvalid:
+            return "scene-depth-invalid";
         case GfsdkResourceProbeStatus::firstBeginFailed:
             return "first-begin-failed";
         case GfsdkResourceProbeStatus::firstDepthFailed:
@@ -1108,12 +1332,20 @@ namespace godrays::render
             return "first-readback-failed";
         case GfsdkResourceProbeStatus::secondReadbackFailed:
             return "second-readback-failed";
+        case GfsdkResourceProbeStatus::firstInputReadbackFailed:
+            return "first-input-readback-failed";
+        case GfsdkResourceProbeStatus::secondInputReadbackFailed:
+            return "second-input-readback-failed";
         case GfsdkResourceProbeStatus::readbackTimedOut:
             return "readback-timed-out";
         case GfsdkResourceProbeStatus::firstOutputEmpty:
             return "first-output-empty";
         case GfsdkResourceProbeStatus::secondOutputEmpty:
             return "second-output-empty";
+        case GfsdkResourceProbeStatus::firstOutputUnchanged:
+            return "first-output-unchanged";
+        case GfsdkResourceProbeStatus::secondOutputUnchanged:
+            return "second-output-unchanged";
         case GfsdkResourceProbeStatus::outputSamplesIdentical:
             return "output-samples-identical";
         case GfsdkResourceProbeStatus::succeeded:

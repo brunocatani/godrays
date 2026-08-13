@@ -55,6 +55,7 @@ function(godrays_verify_gfsdk_resource_probe
       "api.endAccumulation("
       "api.applyLighting("
       "context->CopyResource("
+      "context->CopySubresourceRegion("
       "context->Map("
       "D3D11_MAP_FLAG_DO_NOT_WAIT"
       "DXGI_ERROR_WAS_STILL_DRAWING"
@@ -62,6 +63,14 @@ function(godrays_verify_gfsdk_resource_probe
       "sampleReadback("
       "readbackStatus("
       "snapshot.differingSamples"
+      "output.changedSamples"
+      "output.maximumInputOutputChannelDelta"
+      "state.inputSampledPixels"
+      "resources.inputReadbackTexture.Get()"
+      "submittedColor"
+      "submittedDepth"
+      "sceneDepthFrameEpoch"
+      "sceneInputsCopied"
       "if (output.internalDepthValid)"
       "output.renderVolumeStatus == gfsdkSuccess &&"
       "output.endStatus == gfsdkSuccess"
@@ -107,7 +116,9 @@ function(godrays_verify_gfsdk_resource_probe
       "std::thread"
       "CreateThread("
       "context->Flush("
-      "D3D11_MAP_FLAG_NONE")
+      "D3D11_MAP_FLAG_NONE"
+      "ClearRenderTargetView("
+      "ClearDepthStencilView(")
     string(FIND "${probe_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
@@ -171,8 +182,15 @@ function(godrays_verify_gfsdk_resource_probe
       "GFSDK resource probe regression: observation suppression must outlive context-state restoration")
   endif()
   string(FIND "${renderer_body}" "context->CopyResource(" copy_at)
+  string(FIND "${renderer_body}" "copySceneInputs(" scene_copy_at)
+  string(FIND "${renderer_body}" "runEye(state, context, 0)" first_eye_at)
   string(FIND "${renderer_body}"
     "releaseGfsdkExecutionState(state, true)" execution_release_at)
+  if(scene_copy_at EQUAL -1 OR first_eye_at EQUAL -1 OR
+      NOT scene_copy_at LESS first_eye_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: live scene inputs must be copied before either GFSDK eye runs")
+  endif()
   if(copy_at EQUAL -1 OR execution_release_at EQUAL -1 OR
       NOT copy_at LESS execution_release_at)
     message(FATAL_ERROR
@@ -201,7 +219,10 @@ function(godrays_verify_gfsdk_resource_probe
 
   foreach(required_text IN ITEMS
       "runGfsdkResourceProbeOnRendererThread("
-      "capturedD3D11Context()")
+      "capturedD3D11Context()"
+      "acquireDepthForSubmittedTarget("
+      "depth.view.Get()"
+      "depth.frameEpoch")
     string(FIND "${compositor_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -212,11 +233,14 @@ function(godrays_verify_gfsdk_resource_probe
   string(FIND "${compositor_source}"
     "runGfsdkResourceProbeOnRendererThread(" renderer_probe_at)
   string(FIND "${compositor_source}"
+    "acquireDepthForSubmittedTarget(" scene_depth_at)
+  string(FIND "${compositor_source}"
     "overlayEnabled.load(std::memory_order_acquire)" overlay_gate_at)
-  if(renderer_probe_at EQUAL -1 OR overlay_gate_at EQUAL -1 OR
+  if(scene_depth_at EQUAL -1 OR renderer_probe_at EQUAL -1 OR
+      overlay_gate_at EQUAL -1 OR NOT scene_depth_at LESS renderer_probe_at OR
       NOT renderer_probe_at LESS overlay_gate_at)
     message(FATAL_ERROR
-      "GFSDK resource probe regression: renderer-thread probe must run before the optional visual-overlay gate")
+      "GFSDK resource probe regression: current scene depth must feed the renderer-thread probe before the optional visual-overlay gate")
   endif()
 
   foreach(required_text IN ITEMS

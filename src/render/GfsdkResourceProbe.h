@@ -9,6 +9,7 @@
 struct ID3D11Device;
 struct ID3D11DeviceContext;
 struct ID3D11ShaderResourceView;
+struct ID3D11Texture2D;
 
 namespace godrays::render
 {
@@ -34,6 +35,9 @@ namespace godrays::render
         stateIsolationUnavailable,
         prepared,
         waitingForVolumeInputs,
+        waitingForSceneInputs,
+        sceneColorInvalid,
+        sceneDepthInvalid,
         firstBeginFailed,
         firstDepthFailed,
         firstVolumeFailed,
@@ -50,9 +54,13 @@ namespace godrays::render
         readbackPending,
         firstReadbackFailed,
         secondReadbackFailed,
+        firstInputReadbackFailed,
+        secondInputReadbackFailed,
         readbackTimedOut,
         firstOutputEmpty,
         secondOutputEmpty,
+        firstOutputUnchanged,
+        secondOutputUnchanged,
         outputSamplesIdentical,
         succeeded
     };
@@ -79,10 +87,15 @@ namespace godrays::render
         std::uint32_t textureBindFlags{};
         std::uint32_t textureSampleCount{};
         std::int32_t readbackMapStatus{ gfsdkProbeCallNotIssued };
+        std::int32_t inputReadbackMapStatus{ gfsdkProbeCallNotIssued };
         std::uint32_t sampledPixels{};
         std::uint32_t nonZeroSamples{};
         std::uint32_t nonBlackSamples{};
         std::uint64_t sampleHash{};
+        std::uint64_t inputSampleHash{};
+        std::uint32_t changedSamples{};
+        std::uint32_t maximumInputOutputChannelDelta{};
+        float meanAbsoluteInputOutputDelta{};
         std::array<std::uint8_t, 4> minimumChannels{};
         std::array<std::uint8_t, 4> maximumChannels{};
         std::array<float, 4> meanChannels{};
@@ -117,6 +130,14 @@ namespace godrays::render
         float shadowBias{};
         std::uint32_t upsampleQuality{};
         float applyBlendFactor{};
+        bool sceneInputsCopied{};
+        std::uint64_t sceneDepthFrameEpoch{};
+        std::uint32_t sceneColorWidth{};
+        std::uint32_t sceneColorHeight{};
+        std::uint32_t sceneColorFormat{};
+        std::uint32_t sceneDepthWidth{};
+        std::uint32_t sceneDepthHeight{};
+        std::uint32_t sceneDepthFormat{};
         bool readbackIssued{};
         bool readbackCompleted{};
         std::uint32_t readbackAttempts{};
@@ -144,7 +165,10 @@ namespace godrays::render
     [[nodiscard]] bool prepareGfsdkResourceProbe(
         ID3D11Device* device) noexcept;
     [[nodiscard]] bool runGfsdkResourceProbeOnRendererThread(
-        ID3D11DeviceContext* context) noexcept;
+        ID3D11DeviceContext* context,
+        ID3D11Texture2D* submittedColor,
+        ID3D11ShaderResourceView* submittedDepth,
+        std::uint64_t sceneDepthFrameEpoch) noexcept;
     [[nodiscard]] GfsdkResourceProbeSnapshot
         gfsdkResourceProbeSnapshot() noexcept;
     [[nodiscard]] const char* gfsdkResourceProbeStatusName(

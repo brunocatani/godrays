@@ -313,6 +313,36 @@ expect_resource_probe_rejection(
   "context->CopyResource(")
 
 string(REPLACE
+  "context->CopySubresourceRegion("
+  "removedCopySubresourceRegion("
+  missing_scene_copy_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "missing_scene_copy"
+  "${missing_scene_copy_source}"
+  "context->CopySubresourceRegion(")
+
+string(REPLACE
+  "depth.view.Get()"
+  "nullptr"
+  missing_scene_depth_compositor
+  "${valid_compositor}")
+expect_compositor_rejection(
+  "missing_scene_depth"
+  "${missing_scene_depth_compositor}"
+  "depth.view.Get()")
+
+string(REPLACE
+  "runEye(state, context, 0);"
+  "context->ClearRenderTargetView(nullptr, nullptr); runEye(state, context, 0);"
+  cleared_scene_input_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "cleared_scene_input"
+  "${cleared_scene_input_source}"
+  "ClearRenderTargetView(")
+
+string(REPLACE
   "stageGfsdkVolumeProbe("
   "removedStageGfsdkVolumeProbe("
   missing_shadow_stage

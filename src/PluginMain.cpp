@@ -150,7 +150,7 @@ namespace
             gfsdkProbe.firstCloseStatus,
             gfsdkProbe.win32Error);
         godrays::logging::info(
-            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], report=[queued={},completed={},failures={}].",
+            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], report=[queued={},completed={},failures={}].",
             trigger ? trigger : "unknown",
             gfsdkResourceProbe.staged,
             gfsdkResourceProbe.volumeStaged,
@@ -174,6 +174,14 @@ namespace
             static_cast<std::uint32_t>(
                 gfsdkResourceProbe.resourceCreationResult),
             gfsdkResourceProbe.shadowSource,
+            gfsdkResourceProbe.sceneInputsCopied,
+            gfsdkResourceProbe.sceneDepthFrameEpoch,
+            gfsdkResourceProbe.sceneColorWidth,
+            gfsdkResourceProbe.sceneColorHeight,
+            gfsdkResourceProbe.sceneColorFormat,
+            gfsdkResourceProbe.sceneDepthWidth,
+            gfsdkResourceProbe.sceneDepthHeight,
+            gfsdkResourceProbe.sceneDepthFormat,
             gfsdkResourceProbe.volumeBlendFactor,
             gfsdkResourceProbe.targetRaySize,
             gfsdkResourceProbe.gridResolution,
