@@ -355,28 +355,48 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
   string(SUBSTRING "${diagnostic_source}"
     "${ps_create_hook_at}" "${ps_create_hook_length}" ps_create_hook_source)
   string(FIND "${ps_create_hook_source}"
-    "const auto result = original(" ps_create_original_at)
+    "auto result = original(" ps_create_original_at)
+  string(FIND "${ps_create_hook_source}"
+    "if (selection.replacementSelected && FAILED(result))"
+    ps_create_fallback_guard_at)
+  if(NOT ps_create_fallback_guard_at EQUAL -1)
+    string(SUBSTRING "${ps_create_hook_source}"
+      "${ps_create_fallback_guard_at}" -1 ps_create_fallback_tail)
+    string(FIND "${ps_create_fallback_tail}"
+      "result = original(" ps_create_fallback_relative_at)
+    if(NOT ps_create_fallback_relative_at EQUAL -1)
+      math(EXPR ps_create_fallback_at
+        "${ps_create_fallback_guard_at} + ${ps_create_fallback_relative_at}")
+    else()
+      set(ps_create_fallback_at -1)
+    endif()
+  else()
+    set(ps_create_fallback_at -1)
+  endif()
   string(FIND "${ps_create_hook_source}"
     "observeDFLightPixelShaderCreated(" ps_create_observer_at)
   string(FIND "${ps_create_hook_source}"
     "!shadowResourceObservationSuppressed" ps_create_suppression_at)
   if(ps_create_original_at EQUAL -1 OR ps_create_observer_at EQUAL -1 OR
+      ps_create_fallback_guard_at EQUAL -1 OR
+      ps_create_fallback_at EQUAL -1 OR
       ps_create_suppression_at EQUAL -1 OR
-      ps_create_observer_at LESS ps_create_original_at)
+      ps_create_fallback_guard_at LESS ps_create_original_at OR
+      ps_create_fallback_at LESS ps_create_fallback_guard_at OR
+      ps_create_observer_at LESS ps_create_fallback_at)
     message(FATAL_ERROR
-      "Shadow-resource diagnostic contract regression: exact shader creation must be observed only after the original D3D11 call returns")
+      "Shadow-resource diagnostic contract regression: exact shader creation must be observed only after the selected D3D11 call and its guarded stock fallback return")
   endif()
-  string(LENGTH "const auto result = original("
-    ps_create_original_length)
+  string(LENGTH "result = original(" ps_create_fallback_length)
   math(EXPR ps_create_original_tail_at
-    "${ps_create_original_at} + ${ps_create_original_length}")
+    "${ps_create_fallback_at} + ${ps_create_fallback_length}")
   string(SUBSTRING "${ps_create_hook_source}"
     "${ps_create_original_tail_at}" -1 ps_create_original_tail)
   string(FIND "${ps_create_original_tail}"
     "original(" ps_create_second_original_at)
   if(NOT ps_create_second_original_at EQUAL -1)
     message(FATAL_ERROR
-      "Shadow-resource diagnostic contract regression: CreatePixelShader hook must forward the original D3D11 call exactly once")
+      "Shadow-resource diagnostic contract regression: CreatePixelShader hook contains an unbounded call beyond its selected creation and guarded stock fallback")
   endif()
 
   string(FIND "${diagnostic_source}"

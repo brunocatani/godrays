@@ -1,0 +1,118 @@
+function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hook_path loader_path)
+  foreach(required_path IN ITEMS
+      "${fix_path}"
+      "${header_path}"
+      "${shader_path}"
+      "${hook_path}"
+      "${loader_path}")
+    if(NOT EXISTS "${required_path}")
+      message(FATAL_ERROR
+        "Retained Sunbeams stereo correction source is missing: ${required_path}")
+    endif()
+  endforeach()
+
+  file(READ "${fix_path}" fix_source)
+  file(READ "${header_path}" header_source)
+  file(READ "${shader_path}" shader_source)
+  file(READ "${hook_path}" hook_source)
+  file(READ "${loader_path}" loader_source)
+
+  foreach(required_fix_text IN ITEMS
+      "stockSunbeamsPixelShaderSize = 984"
+      "0x49DDA6DC"
+      "0x06867B4F"
+      "0xEC9E571F"
+      "0xF250865B"
+      "0x08F64FA7FA0F242A"
+      "std::memcmp(bytes, \"DXBC\", 4)"
+      "fnv1a(bytecode, bytecodeLength) =="
+      "D3DCompile("
+      "D3DCOMPILE_ENABLE_STRICTNESS"
+      "D3DCOMPILE_WARNINGS_ARE_ERRORS"
+      "D3DCOMPILE_OPTIMIZATION_LEVEL3"
+      "replacementReady.store(true, std::memory_order_release)"
+      "selectSunbeamsStereoPixelShader("
+      "recordSunbeamsStereoPixelShaderCreation(")
+    string(FIND "${fix_source}\n${header_source}"
+      "${required_fix_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams exact-identity regression: '${required_fix_text}' is absent")
+    endif()
+  endforeach()
+
+  foreach(required_shader_text IN ITEMS
+      "cbuffer ImageSpaceConstants : register(b2)"
+      "Texture2D Image : register(t0)"
+      "Texture2D Normal : register(t1)"
+      "SamplerState ImageSampler : register(s0)"
+      "SamplerState NormalSampler : register(s1)"
+      "packedUv.x >= 0.5f ? 1.0f : 0.0f"
+      "eyeBase = eyeIndex * 0.5f"
+      "eyeLocalX = saturate((packedUv.x - eyeBase) * 2.0f)"
+      "sunLocalX = saturate(SunParams.x)"
+      "(sunLocalX - eyeLocalX) * 0.5f"
+      "(1.0f - SunParams.y) - packedUv.y"
+      "sampleIndex < 128u"
+      "Normal.SampleLevel("
+      "visibleSamples += mask == 1.0f ? 1.0f : 0.0f"
+      "visibleSamples * GlareColor.x * SunParams.z"
+      "0.0015625f"
+      "float4(imageColor + glare.xxx, 1.0f)")
+    string(FIND "${shader_source}" "${required_shader_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams eye-local shader regression: '${required_shader_text}' is absent from ${shader_path}")
+    endif()
+  endforeach()
+
+  foreach(required_hook_text IN ITEMS
+      "const auto selection = selectSunbeamsStereoPixelShader("
+      "selection.bytecode"
+      "selection.bytecodeLength"
+      "if (selection.replacementSelected && FAILED(result))"
+      "*shader = nullptr"
+      "bytecode,\n                    bytecodeLength"
+      "recordSunbeamsStereoPixelShaderCreation(")
+    string(FIND "${hook_source}" "${required_hook_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams creation/fallback regression: '${required_hook_text}' is absent from ${hook_path}")
+    endif()
+  endforeach()
+
+  string(FIND "${loader_source}"
+    "prepareSunbeamsStereoFix()" prepare_at)
+  string(FIND "${loader_source}"
+    "installEarlyD3D11Bootstrap()" bootstrap_at)
+  if(prepare_at EQUAL -1 OR bootstrap_at EQUAL -1 OR
+      NOT prepare_at LESS bootstrap_at)
+    message(FATAL_ERROR
+      "Retained Sunbeams replacement must be prepared before the early D3D11 bootstrap is installed")
+  endif()
+
+  foreach(forbidden_shader_text IN ITEMS
+      "for (uint sampleIndex = 0u; sampleIndex < 64u"
+      "visibleSamples * 0.5f"
+      "Image.SampleLevel("
+      "discard;")
+    string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams fidelity regression: forbidden shader implementation '${forbidden_shader_text}' appears in ${shader_path}")
+    endif()
+  endforeach()
+endfunction()
+
+if(DEFINED SUNBEAMS_STEREO_FIX_SOURCE AND
+    DEFINED SUNBEAMS_STEREO_FIX_HEADER AND
+    DEFINED SUNBEAMS_STEREO_SHADER_SOURCE AND
+    DEFINED SHADOW_RESOURCE_DIAGNOSTIC_SOURCE AND
+    DEFINED LOADER_SOURCE)
+  godrays_verify_sunbeams_stereo_fix(
+    "${SUNBEAMS_STEREO_FIX_SOURCE}"
+    "${SUNBEAMS_STEREO_FIX_HEADER}"
+    "${SUNBEAMS_STEREO_SHADER_SOURCE}"
+    "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+    "${LOADER_SOURCE}")
+endif()

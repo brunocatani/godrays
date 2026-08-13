@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.51)
+set(VERSION 0.17.52)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -71,6 +71,9 @@ set(GFSDK_DESCRIPTORS_HEADER "${SOURCE_DIR}/render/GfsdkDescriptors.h")
 set(GFSDK_RESOURCE_PROBE_SOURCE "${SOURCE_DIR}/render/GfsdkResourceProbe.cpp")
 set(GFSDK_RESOURCE_PROBE_HEADER "${SOURCE_DIR}/render/GfsdkResourceProbe.h")
 set(SHADOW_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/ShadowResourceDiagnostic.cpp")
+set(SUNBEAMS_STEREO_FIX_SOURCE "${SOURCE_DIR}/render/SunbeamsStereoFix.cpp")
+set(SUNBEAMS_STEREO_FIX_HEADER "${SOURCE_DIR}/render/SunbeamsStereoFix.h")
+set(SUNBEAMS_STEREO_SHADER_SOURCE "${SOURCE_DIR}/render/SunbeamsStereoShaders.h")
 set(DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/DFLightShadowDiagnostic.cpp")
 set(STEREO_CAMERA_SOURCE "${SOURCE_DIR}/render/StereoCamera.cpp")
 set(STEREO_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/StereoDiagnosticCompositor.cpp")
@@ -87,6 +90,7 @@ include("${ROOT_DIR}/cmake/VerifyGfsdkApi.cmake")
 include("${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake")
 include("${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake")
 include("${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake")
+include("${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake")
 include("${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoCamera.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
@@ -118,6 +122,12 @@ godrays_verify_gfsdk_resource_probe(
 godrays_verify_shadow_resource_diagnostic(
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
+godrays_verify_sunbeams_stereo_fix(
+  "${SUNBEAMS_STEREO_FIX_SOURCE}"
+  "${SUNBEAMS_STEREO_FIX_HEADER}"
+  "${SUNBEAMS_STEREO_SHADER_SOURCE}"
+  "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+  "${LOADER_SOURCE}")
 godrays_verify_dflight_shadow_diagnostic(
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}")
 godrays_verify_stereo_camera(
@@ -148,6 +158,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${GFSDK_RESOURCE_PROBE_SOURCE}"
   "${GFSDK_RESOURCE_PROBE_HEADER}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+  "${SUNBEAMS_STEREO_FIX_SOURCE}"
+  "${SUNBEAMS_STEREO_FIX_HEADER}"
+  "${SUNBEAMS_STEREO_SHADER_SOURCE}"
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
   "${STEREO_CAMERA_SOURCE}"
   "${STEREO_DIAGNOSTIC_SOURCE}"
@@ -164,6 +177,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake"
   "${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake"
   "${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake"
+  "${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake"
   "${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoCamera.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
@@ -263,6 +277,16 @@ add_custom_target(VerifyShadowResourceDiagnostic ALL
     -P "${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake"
   COMMENT "Verifying exact FO4VR directional-shadow resource contract"
   VERBATIM)
+add_custom_target(VerifySunbeamsStereoFix ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSUNBEAMS_STEREO_FIX_SOURCE=${SUNBEAMS_STEREO_FIX_SOURCE}"
+    "-DSUNBEAMS_STEREO_FIX_HEADER=${SUNBEAMS_STEREO_FIX_HEADER}"
+    "-DSUNBEAMS_STEREO_SHADER_SOURCE=${SUNBEAMS_STEREO_SHADER_SOURCE}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+    "-DLOADER_SOURCE=${LOADER_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake"
+  COMMENT "Verifying exact retained Sunbeams stereo correction contract"
+  VERBATIM)
 add_custom_target(VerifyDFLightShadowDiagnostic ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
@@ -314,6 +338,9 @@ add_library(${PROJECT_NAME} SHARED
   "${GFSDK_RESOURCE_PROBE_HEADER}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${SOURCE_DIR}/render/ShadowResourceDiagnostic.h"
+  "${SUNBEAMS_STEREO_FIX_SOURCE}"
+  "${SUNBEAMS_STEREO_FIX_HEADER}"
+  "${SUNBEAMS_STEREO_SHADER_SOURCE}"
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
   "${SOURCE_DIR}/render/DFLightShadowDiagnostic.h"
   "${STEREO_CAMERA_SOURCE}"
@@ -338,6 +365,7 @@ add_dependencies(${PROJECT_NAME}
   VerifyGfsdkDescriptors
   VerifyGfsdkResourceProbe
   VerifyShadowResourceDiagnostic
+  VerifySunbeamsStereoFix
   VerifyDFLightShadowDiagnostic
   VerifyStereoCamera
   VerifyStereoDiagnostic
@@ -430,6 +458,20 @@ if(BUILD_GODRAYS_TESTS)
     FO4VRGodraysStereoDiagnosticShaderCompileTests PRIVATE "${SOURCE_DIR}")
   target_link_libraries(
     FO4VRGodraysStereoDiagnosticShaderCompileTests PRIVATE d3dcompiler.lib)
+
+  add_executable(FO4VRGodraysSunbeamsStereoShaderCompileTests
+    "${ROOT_DIR}/tests/SunbeamsStereoShaderCompileTests.cpp"
+    "${SUNBEAMS_STEREO_SHADER_SOURCE}")
+  target_compile_features(
+    FO4VRGodraysSunbeamsStereoShaderCompileTests PRIVATE cxx_std_23)
+  target_compile_definitions(
+    FO4VRGodraysSunbeamsStereoShaderCompileTests PRIVATE
+      WIN32_LEAN_AND_MEAN
+      NOMINMAX)
+  target_include_directories(
+    FO4VRGodraysSunbeamsStereoShaderCompileTests PRIVATE "${SOURCE_DIR}")
+  target_link_libraries(
+    FO4VRGodraysSunbeamsStereoShaderCompileTests PRIVATE d3dcompiler.lib)
 
   add_executable(FO4VRGodraysOutputMergerDetourSmokeTests
     "${ROOT_DIR}/tests/OutputMergerDetourSmokeTests.cpp")
@@ -528,6 +570,14 @@ if(BUILD_GODRAYS_TESTS)
       "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
       "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake")
+  add_test(NAME FO4VRGodrays.SunbeamsStereoFixSourceContract
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSUNBEAMS_STEREO_FIX_SOURCE=${SUNBEAMS_STEREO_FIX_SOURCE}"
+      "-DSUNBEAMS_STEREO_FIX_HEADER=${SUNBEAMS_STEREO_FIX_HEADER}"
+      "-DSUNBEAMS_STEREO_SHADER_SOURCE=${SUNBEAMS_STEREO_SHADER_SOURCE}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+      "-DLOADER_SOURCE=${LOADER_SOURCE}"
+      -P "${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake")
   add_test(NAME FO4VRGodrays.DFLightShadowDiagnosticSourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
@@ -620,6 +670,16 @@ if(BUILD_GODRAYS_TESTS)
       "-DPATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifyShadowResourceDiagnosticValidator.cmake")
+  add_test(NAME FO4VRGodrays.SunbeamsStereoFixValidatorRegression
+    COMMAND "${CMAKE_COMMAND}"
+      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake"
+      "-DSOURCE_UNDER_TEST=${SUNBEAMS_STEREO_FIX_SOURCE}"
+      "-DHEADER_UNDER_TEST=${SUNBEAMS_STEREO_FIX_HEADER}"
+      "-DSHADER_UNDER_TEST=${SUNBEAMS_STEREO_SHADER_SOURCE}"
+      "-DHOOK_UNDER_TEST=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+      "-DLOADER_UNDER_TEST=${LOADER_SOURCE}"
+      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
+      -P "${ROOT_DIR}/tests/VerifySunbeamsStereoFixValidator.cmake")
   add_test(NAME FO4VRGodrays.DFLightShadowDiagnosticValidatorRegression
     COMMAND "${CMAKE_COMMAND}"
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake"
@@ -643,6 +703,8 @@ if(BUILD_GODRAYS_TESTS)
       -P "${ROOT_DIR}/tests/VerifyStereoDiagnosticValidator.cmake")
   add_test(NAME FO4VRGodrays.StereoDiagnosticShadersCompile
     COMMAND FO4VRGodraysStereoDiagnosticShaderCompileTests)
+  add_test(NAME FO4VRGodrays.SunbeamsStereoShaderCompile
+    COMMAND FO4VRGodraysSunbeamsStereoShaderCompileTests)
   add_test(NAME FO4VRGodrays.GfsdkDescriptors
     COMMAND FO4VRGodraysGfsdkDescriptorsTests)
   add_test(NAME FO4VRGodrays.SunbeamsPolicy

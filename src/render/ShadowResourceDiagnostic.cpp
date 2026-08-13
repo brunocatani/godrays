@@ -2,6 +2,8 @@
 
 #include "render/ShadowResourceDiagnostic.h"
 
+#include "render/SunbeamsStereoFix.h"
+
 #include "render/D3D11Bootstrap.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GfsdkDescriptors.h"
@@ -2629,12 +2631,34 @@ namespace godrays::render
                 }
                 return E_UNEXPECTED;
             }
-            const auto result = original(
-                device,
+            const auto selection = selectSunbeamsStereoPixelShader(
                 bytecode,
-                bytecodeLength,
+                bytecodeLength);
+            auto result = original(
+                device,
+                selection.bytecode,
+                selection.bytecodeLength,
                 classLinkage,
                 shader);
+            const auto replacementResult = result;
+            bool stockFallbackAttempted{};
+            if (selection.replacementSelected && FAILED(result)) {
+                stockFallbackAttempted = true;
+                if (shader) {
+                    *shader = nullptr;
+                }
+                result = original(
+                    device,
+                    bytecode,
+                    bytecodeLength,
+                    classLinkage,
+                    shader);
+            }
+            recordSunbeamsStereoPixelShaderCreation(
+                selection,
+                replacementResult,
+                stockFallbackAttempted,
+                result);
             if (!shadowResourceObservationSuppressed &&
                 SUCCEEDED(result) && shader && *shader &&
                 pixelShaderResourceWitnessEnabled.load(

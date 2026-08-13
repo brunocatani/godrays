@@ -9,6 +9,7 @@
 #include "render/GodraysDataDiagnostic.h"
 #include "render/GfsdkContextProbe.h"
 #include "render/ShadowResourceDiagnostic.h"
+#include "render/SunbeamsStereoFix.h"
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticCompositor.h"
 #include "render/StereoSubmission.h"
@@ -57,6 +58,8 @@ namespace
             godrays::render::depthResourceDiagnosticSnapshot();
         const auto shadow =
             godrays::render::shadowResourceDiagnosticSnapshot();
+        const auto sunbeamsStereo =
+            godrays::render::sunbeamsStereoFixSnapshot();
         const auto dFLight =
             godrays::render::dFLightShadowDiagnosticSnapshot();
         const auto camera =
@@ -94,6 +97,19 @@ namespace
             sunbeams.applications,
             sunbeams.acceptedReloads,
             sunbeams.rejectedReloads);
+        godrays::logging::info(
+            "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}.",
+            trigger ? trigger : "unknown",
+            sunbeamsStereo.preparationAttempted,
+            sunbeamsStereo.replacementReady,
+            static_cast<std::uint32_t>(sunbeamsStereo.compileResult),
+            sunbeamsStereo.replacementBytecodeLength,
+            sunbeamsStereo.stockMatches,
+            sunbeamsStereo.replacementAttempts,
+            sunbeamsStereo.replacementCreations,
+            sunbeamsStereo.replacementCreationFailures,
+            sunbeamsStereo.stockFallbacks,
+            sunbeamsStereo.stockFallbackFailures);
         godrays::render::stageGfsdkDirectionalPassInputs(
             viewerDescriptors,
             godraysData.valid,
@@ -753,6 +769,14 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             godrays::runtime::sunbeamsAvailabilitySnapshot()
                 .stereoDiagnosticOverlayRequested);
 
+        if (!godrays::render::prepareSunbeamsStereoFix()) {
+            godrays::runtime::restoreSunbeamsAvailabilityGate();
+            sunbeamsGateStarted = false;
+            godrays::logging::critical(
+                "Retained Sunbeams eye-local stereo shader could not be prepared; refusing to expose an uncorrected availability gate.");
+            return false;
+        }
+
         if (!godrays::render::installEarlyD3D11Bootstrap()) {
             godrays::runtime::restoreSunbeamsAvailabilityGate();
             sunbeamsGateStarted = false;
@@ -807,7 +831,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded in stereo depth reconstruction, stable native DFLight shadow projection, native weather/cell Godrays data, and a bounded non-rendering dual-context GFSDK feasibility probe.");
+            "FO4VR Godrays loaded with an exact-identity retained Sunbeams eye-local correction, stereo depth reconstruction, stable native DFLight shadow projection, native weather/cell Godrays data, and a bounded non-rendering dual-context GFSDK feasibility probe.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());
