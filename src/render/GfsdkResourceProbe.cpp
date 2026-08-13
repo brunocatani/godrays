@@ -3,6 +3,7 @@
 #include "render/GfsdkResourceProbe.h"
 
 #include "render/GfsdkDescriptors.h"
+#include "render/ShadowResourceDiagnostic.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -268,16 +269,23 @@ namespace godrays::render
             output.textureFormat = description.Format;
             output.textureBindFlags = description.BindFlags;
             output.textureSampleCount = description.SampleDesc.Count;
+            const auto expectedBindFlags =
+                D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
             output.internalDepthValid =
-                output.depthViewDimension == D3D11_DSV_DIMENSION_TEXTURE2D &&
-                description.Width > 0 &&
-                description.Width <= output.viewerWidth &&
-                description.Height > 0 &&
-                description.Height <= output.viewerHeight &&
+                output.depthViewFormat == DXGI_FORMAT_D24_UNORM_S8_UINT &&
+                output.depthViewDimension ==
+                    D3D11_DSV_DIMENSION_TEXTURE2DMS &&
+                output.viewerWidth > 0 &&
+                output.viewerWidth % 2 == 0 &&
+                description.Width == output.viewerWidth / 2 &&
+                output.viewerHeight > 0 &&
+                output.viewerHeight % 2 == 0 &&
+                description.Height == output.viewerHeight / 2 &&
                 description.MipLevels == 1 &&
                 description.ArraySize == 1 &&
+                description.Format == DXGI_FORMAT_R24G8_TYPELESS &&
                 description.SampleDesc.Count == 1 &&
-                (description.BindFlags & D3D11_BIND_DEPTH_STENCIL) != 0;
+                description.BindFlags == expectedBindFlags;
         }
 
         void runEye(
@@ -622,6 +630,8 @@ namespace godrays::render
 
         bool isolatedRunEntered{};
         {
+            ScopedShadowResourceObservationSuppression
+                observationSuppression;
             ScopedContextState isolatedState(
                 state.context1.Get(),
                 state.isolatedContextState);

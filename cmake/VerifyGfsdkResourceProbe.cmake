@@ -25,6 +25,7 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
       "DXGI_FORMAT_R24G8_TYPELESS"
       "DXGI_FORMAT_D24_UNORM_S8_UINT"
       "DXGI_FORMAT_R24_UNORM_X8_TYPELESS"
+      "D3D11_DSV_DIMENSION_TEXTURE2DMS"
       "D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE"
       "D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE"
       "ID3D11Device1"
@@ -38,6 +39,11 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
       "api.endAccumulation("
       "internalDepth->GetResource(&rawResource)"
       "resource.Attach(rawResource)"
+      "description.Width == output.viewerWidth / 2"
+      "description.Height == output.viewerHeight / 2"
+      "description.BindFlags == expectedBindFlags"
+      "ScopedShadowResourceObservationSuppression"
+      "observationSuppression"
       "first.internalDepthView == second.internalDepthView"
       "first.internalDepthResource == second.internalDepthResource"
       "closeContextsReverse(state, publishCloseStatus)"
@@ -79,6 +85,15 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
   math(EXPR renderer_length "${renderer_end} - ${renderer_start}")
   string(SUBSTRING "${probe_source}" ${renderer_start} ${renderer_length}
     renderer_body)
+  string(FIND "${renderer_body}"
+    "ScopedShadowResourceObservationSuppression" suppression_at)
+  string(FIND "${renderer_body}"
+    "ScopedContextState isolatedState(" isolated_state_at)
+  if(suppression_at EQUAL -1 OR isolated_state_at EQUAL -1 OR
+      NOT suppression_at LESS isolated_state_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: observation suppression must outlive context-state restoration")
+  endif()
   foreach(forbidden_renderer_text IN ITEMS
       "logging::"
       "std::filesystem"

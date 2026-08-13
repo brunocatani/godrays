@@ -163,6 +163,13 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "hookCreatePixelShader("
       "hookPixelShaderSetShader("
       "originalPixelShaderBindFor("
+      "originalForContext("
+      "context->GetType()"
+      "(detour.contextTypeMask & contextTypeMask) == 0"
+      "matchingOriginal && matchingOriginal != detour.original"
+      "contextTypeDispatchFallbacks.fetch_add("
+      "ScopedShadowResourceObservationSuppression"
+      "shadowResourceObservationSuppressed"
       "observeDFLightPixelShaderCreated("
       "observeDFLightPixelShaderBinding("
       "pixelShaderSamplerPatches"
@@ -197,6 +204,33 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
     endif()
   endforeach()
 
+  string(FIND "${diagnostic_source}"
+    "template <class Detour, std::size_t Capacity>" resolver_start)
+  string(FIND "${diagnostic_source}"
+    "[[nodiscard]] bool readPixelShaderResourceTarget(" resolver_end)
+  if(resolver_start EQUAL -1 OR resolver_end EQUAL -1 OR
+      NOT resolver_start LESS resolver_end)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: context-aware trampoline resolver boundary could not be isolated")
+  endif()
+  math(EXPR resolver_length "${resolver_end} - ${resolver_start}")
+  string(SUBSTRING "${diagnostic_source}"
+    ${resolver_start} ${resolver_length} resolver_source)
+  foreach(required_resolver_text IN ITEMS
+      "detours[index].target == target"
+      "context->GetType()"
+      "const auto contextTypeMask = 1u << contextType"
+      "(detour.contextTypeMask & contextTypeMask) == 0"
+      "matchingOriginal && matchingOriginal != detour.original"
+      "return nullptr"
+      "return matchingOriginal")
+    string(FIND "${resolver_source}" "${required_resolver_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Shadow-resource diagnostic contract regression: fail-closed context fallback '${required_resolver_text}' is absent")
+    endif()
+  endforeach()
+
   foreach(forbidden_text IN ITEMS
       "RE::BSGraphics"
       "REL::ID("
@@ -209,6 +243,30 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
         "Shadow-resource diagnostic contract regression: forbidden dependency '${forbidden_text}' appears in ${source_path}")
+    endif()
+  endforeach()
+
+  string(FIND "${diagnostic_source}"
+    "void STDMETHODCALLTYPE hookOutputMergerSetRenderTargets(" om_hook_at REVERSE)
+  string(FIND "${diagnostic_source}"
+    "void STDMETHODCALLTYPE hookPixelShaderSetResources(" om_hook_end REVERSE)
+  if(om_hook_at EQUAL -1 OR om_hook_end EQUAL -1 OR
+      NOT om_hook_at LESS om_hook_end)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: output-merger hook boundary could not be isolated")
+  endif()
+  math(EXPR om_hook_length "${om_hook_end} - ${om_hook_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    ${om_hook_at} ${om_hook_length} om_hook_source)
+  foreach(required_om_hook_text IN ITEMS
+      "!shadowResourceObservationSuppressed"
+      "captureDepthBinding("
+      "originalOutputMergerFor(context)"
+      "original(")
+    string(FIND "${om_hook_source}" "${required_om_hook_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Shadow-resource diagnostic contract regression: output-merger hook contract '${required_om_hook_text}' is absent")
     endif()
   endforeach()
 
@@ -228,7 +286,10 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
     "original(context, startSlot, viewCount, views);" ps_original_at)
   string(FIND "${ps_hook_source}"
     "observeDFLightPixelShaderResourceBinding(" ps_observer_at)
+  string(FIND "${ps_hook_source}"
+    "!shadowResourceObservationSuppressed" ps_suppression_at)
   if(ps_original_at EQUAL -1 OR ps_observer_at EQUAL -1 OR
+      ps_suppression_at EQUAL -1 OR
       ps_observer_at LESS ps_original_at)
     message(FATAL_ERROR
       "Shadow-resource diagnostic contract regression: pixel-resource observation must occur only after the original D3D11 call returns")
@@ -261,7 +322,10 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
     ps_sampler_original_at)
   string(FIND "${ps_sampler_hook_source}"
     "observeDFLightPixelShaderSamplerBinding(" ps_sampler_observer_at)
+  string(FIND "${ps_sampler_hook_source}"
+    "!shadowResourceObservationSuppressed" ps_sampler_suppression_at)
   if(ps_sampler_original_at EQUAL -1 OR ps_sampler_observer_at EQUAL -1 OR
+      ps_sampler_suppression_at EQUAL -1 OR
       ps_sampler_observer_at LESS ps_sampler_original_at)
     message(FATAL_ERROR
       "Shadow-resource diagnostic contract regression: pixel-sampler observation must occur only after the original D3D11 call returns")
@@ -294,7 +358,10 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
     "const auto result = original(" ps_create_original_at)
   string(FIND "${ps_create_hook_source}"
     "observeDFLightPixelShaderCreated(" ps_create_observer_at)
+  string(FIND "${ps_create_hook_source}"
+    "!shadowResourceObservationSuppressed" ps_create_suppression_at)
   if(ps_create_original_at EQUAL -1 OR ps_create_observer_at EQUAL -1 OR
+      ps_create_suppression_at EQUAL -1 OR
       ps_create_observer_at LESS ps_create_original_at)
     message(FATAL_ERROR
       "Shadow-resource diagnostic contract regression: exact shader creation must be observed only after the original D3D11 call returns")
@@ -326,7 +393,10 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
     "original(" ps_bind_original_at)
   string(FIND "${ps_bind_hook_source}"
     "observeDFLightPixelShaderBinding(" ps_bind_observer_at)
+  string(FIND "${ps_bind_hook_source}"
+    "!shadowResourceObservationSuppressed" ps_bind_suppression_at)
   if(ps_bind_original_at EQUAL -1 OR ps_bind_observer_at EQUAL -1 OR
+      ps_bind_suppression_at EQUAL -1 OR
       ps_bind_observer_at LESS ps_bind_original_at)
     message(FATAL_ERROR
       "Shadow-resource diagnostic contract regression: exact shader binding must be observed only after the original D3D11 call returns")

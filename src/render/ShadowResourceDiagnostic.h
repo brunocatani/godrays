@@ -138,6 +138,7 @@ namespace godrays::render
         std::uint64_t captureAttempts{};
         std::uint64_t successfulCaptures{};
         std::uint64_t scopedCaptures{};
+        std::uint64_t contextTypeDispatchFallbacks{};
         std::uint32_t captureWindowCount{};
         std::uint32_t uniqueResources{};
         std::uint32_t schedulingPathMask{};
@@ -164,6 +165,21 @@ namespace godrays::render
             DirectionalShadowResourceSnapshot,
             maximumDirectionalShadowResources>
             resources{};
+    };
+
+    class ScopedShadowResourceObservationSuppression final
+    {
+    public:
+        ScopedShadowResourceObservationSuppression() noexcept;
+        ~ScopedShadowResourceObservationSuppression() noexcept;
+
+        ScopedShadowResourceObservationSuppression(
+            const ScopedShadowResourceObservationSuppression&) = delete;
+        ScopedShadowResourceObservationSuppression& operator=(
+            const ScopedShadowResourceObservationSuppression&) = delete;
+
+    private:
+        bool previous_{};
     };
 
     [[nodiscard]] bool installShadowResourceDiagnostic() noexcept;

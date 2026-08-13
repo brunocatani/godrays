@@ -430,6 +430,7 @@ namespace godrays::render
         std::atomic<bool> pixelShaderCreationDispatchFailureLogged{};
         std::atomic<bool> pixelShaderBindDetourInstalled{};
         std::atomic<bool> pixelShaderBindDispatchFailureLogged{};
+        std::atomic<std::uint64_t> contextTypeDispatchFallbacks{};
         std::uintptr_t directionalShadowRenderTarget{};
         std::array<std::uintptr_t, directionalShadowCallsiteCount>
             renderCallsites{};
@@ -466,6 +467,7 @@ namespace godrays::render
         bool minHookInitialized{};
         thread_local const ActiveDirectionalShadowScope*
             activeDirectionalShadowScope{};
+        thread_local bool shadowResourceObservationSuppressed{};
 
         [[nodiscard]] bool isExecutableAddress(
             const void* address) noexcept;
@@ -1487,24 +1489,59 @@ namespace godrays::render
                 target;
         }
 
-        [[nodiscard]] OutputMergerSetRenderTargets
-            originalOutputMergerFor(
-                ID3D11DeviceContext* context) noexcept
+        template <class Detour, std::size_t Capacity>
+        [[nodiscard]] auto originalForContext(
+            ID3D11DeviceContext* context,
+            const std::array<Detour, Capacity>& detours,
+            std::size_t detourCount,
+            std::size_t vtableIndex) noexcept -> decltype(Detour::original)
         {
             if (!context) {
                 return nullptr;
             }
             auto** vtable = *reinterpret_cast<void***>(context);
-            auto* target =
-                vtable[outputMergerSetRenderTargetsVtableIndex];
-            for (std::size_t index = 0;
-                 index < outputMergerDetourCount;
-                 ++index) {
-                if (outputMergerDetours[index].target == target) {
-                    return outputMergerDetours[index].original;
+            auto* target = vtable[vtableIndex];
+            for (std::size_t index = 0; index < detourCount; ++index) {
+                if (detours[index].target == target) {
+                    return detours[index].original;
                 }
             }
-            return nullptr;
+
+            const auto contextType = context->GetType();
+            if (contextType != D3D11_DEVICE_CONTEXT_IMMEDIATE &&
+                contextType != D3D11_DEVICE_CONTEXT_DEFERRED) {
+                return nullptr;
+            }
+            const auto contextTypeMask = 1u << contextType;
+            decltype(Detour::original) matchingOriginal{};
+            for (std::size_t index = 0; index < detourCount; ++index) {
+                const auto& detour = detours[index];
+                if ((detour.contextTypeMask & contextTypeMask) == 0 ||
+                    !detour.original) {
+                    continue;
+                }
+                if (matchingOriginal && matchingOriginal != detour.original) {
+                    return nullptr;
+                }
+                matchingOriginal = detour.original;
+            }
+            if (matchingOriginal) {
+                contextTypeDispatchFallbacks.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            return matchingOriginal;
+        }
+
+        [[nodiscard]] OutputMergerSetRenderTargets
+            originalOutputMergerFor(
+                ID3D11DeviceContext* context) noexcept
+        {
+            return originalForContext(
+                context,
+                outputMergerDetours,
+                outputMergerDetourCount,
+                outputMergerSetRenderTargetsVtableIndex);
         }
 
         [[nodiscard]] bool readPixelShaderResourceTarget(
@@ -1529,19 +1566,11 @@ namespace godrays::render
             originalPixelShaderResourceFor(
                 ID3D11DeviceContext* context) noexcept
         {
-            if (!context) {
-                return nullptr;
-            }
-            auto** vtable = *reinterpret_cast<void***>(context);
-            auto* target = vtable[pixelShaderSetResourcesVtableIndex];
-            for (std::size_t index = 0;
-                 index < pixelShaderResourceDetourCount;
-                 ++index) {
-                if (pixelShaderResourceDetours[index].target == target) {
-                    return pixelShaderResourceDetours[index].original;
-                }
-            }
-            return nullptr;
+            return originalForContext(
+                context,
+                pixelShaderResourceDetours,
+                pixelShaderResourceDetourCount,
+                pixelShaderSetResourcesVtableIndex);
         }
 
         [[nodiscard]] bool readPixelShaderSamplerTarget(
@@ -1565,19 +1594,11 @@ namespace godrays::render
         [[nodiscard]] PixelShaderSetSamplers originalPixelShaderSamplerFor(
             ID3D11DeviceContext* context) noexcept
         {
-            if (!context) {
-                return nullptr;
-            }
-            auto** vtable = *reinterpret_cast<void***>(context);
-            auto* target = vtable[pixelShaderSetSamplersVtableIndex];
-            for (std::size_t index = 0;
-                 index < pixelShaderSamplerDetourCount;
-                 ++index) {
-                if (pixelShaderSamplerDetours[index].target == target) {
-                    return pixelShaderSamplerDetours[index].original;
-                }
-            }
-            return nullptr;
+            return originalForContext(
+                context,
+                pixelShaderSamplerDetours,
+                pixelShaderSamplerDetourCount,
+                pixelShaderSetSamplersVtableIndex);
         }
 
         [[nodiscard]] bool readPixelShaderCreationTarget(
@@ -1619,19 +1640,11 @@ namespace godrays::render
         [[nodiscard]] PixelShaderSetShader originalPixelShaderBindFor(
             ID3D11DeviceContext* context) noexcept
         {
-            if (!context) {
-                return nullptr;
-            }
-            auto** vtable = *reinterpret_cast<void***>(context);
-            auto* target = vtable[pixelShaderSetShaderVtableIndex];
-            for (std::size_t index = 0;
-                 index < pixelShaderBindDetourCount;
-                 ++index) {
-                if (pixelShaderBindDetours[index].target == target) {
-                    return pixelShaderBindDetours[index].original;
-                }
-            }
-            return nullptr;
+            return originalForContext(
+                context,
+                pixelShaderBindDetours,
+                pixelShaderBindDetourCount,
+                pixelShaderSetShaderVtableIndex);
         }
 
         [[nodiscard]] bool installOutputMergerDetourIfReady() noexcept
@@ -2514,7 +2527,8 @@ namespace godrays::render
             ID3D11RenderTargetView* const* renderTargetViews,
             ID3D11DepthStencilView* depthStencilView) noexcept
         {
-            if (!outputMergerStrictPassThrough.load(
+            if (!shadowResourceObservationSuppressed &&
+                !outputMergerStrictPassThrough.load(
                     std::memory_order_acquire) &&
                 captureRequested.load(std::memory_order_acquire)) {
                 try {
@@ -2555,7 +2569,8 @@ namespace godrays::render
             const auto original = originalPixelShaderResourceFor(context);
             if (original) {
                 original(context, startSlot, viewCount, views);
-                if (pixelShaderResourceWitnessEnabled.load(
+                if (!shadowResourceObservationSuppressed &&
+                    pixelShaderResourceWitnessEnabled.load(
                         std::memory_order_acquire)) {
                     observeDFLightPixelShaderResourceBinding(
                         context,
@@ -2580,7 +2595,8 @@ namespace godrays::render
             const auto original = originalPixelShaderSamplerFor(context);
             if (original) {
                 original(context, startSlot, samplerCount, samplers);
-                if (pixelShaderResourceWitnessEnabled.load(
+                if (!shadowResourceObservationSuppressed &&
+                    pixelShaderResourceWitnessEnabled.load(
                         std::memory_order_acquire)) {
                     observeDFLightPixelShaderSamplerBinding(
                         context,
@@ -2619,7 +2635,8 @@ namespace godrays::render
                 bytecodeLength,
                 classLinkage,
                 shader);
-            if (SUCCEEDED(result) && shader && *shader &&
+            if (!shadowResourceObservationSuppressed &&
+                SUCCEEDED(result) && shader && *shader &&
                 pixelShaderResourceWitnessEnabled.load(
                     std::memory_order_acquire)) {
                 observeDFLightPixelShaderCreated(
@@ -2643,7 +2660,8 @@ namespace godrays::render
                     shader,
                     classInstances,
                     classInstanceCount);
-                if (pixelShaderResourceWitnessEnabled.load(
+                if (!shadowResourceObservationSuppressed &&
+                    pixelShaderResourceWitnessEnabled.load(
                         std::memory_order_acquire)) {
                     observeDFLightPixelShaderBinding(context, shader);
                 }
@@ -3251,6 +3269,19 @@ namespace godrays::render
         }
     }
 
+    ScopedShadowResourceObservationSuppression::
+        ScopedShadowResourceObservationSuppression() noexcept :
+        previous_(shadowResourceObservationSuppressed)
+    {
+        shadowResourceObservationSuppressed = true;
+    }
+
+    ScopedShadowResourceObservationSuppression::
+        ~ScopedShadowResourceObservationSuppression() noexcept
+    {
+        shadowResourceObservationSuppressed = previous_;
+    }
+
     bool installShadowResourceDiagnostic() noexcept
     {
         std::scoped_lock lock(lifecycleMutex);
@@ -3575,6 +3606,8 @@ namespace godrays::render
             std::memory_order_relaxed);
         result.scopedCaptures = scopedCaptures.load(
             std::memory_order_relaxed);
+        result.contextTypeDispatchFallbacks =
+            contextTypeDispatchFallbacks.load(std::memory_order_relaxed);
         result.captureWindowCount = captureWindowCount.load(
             std::memory_order_relaxed);
         result.schedulingPathMask = schedulingPathMask.load(
