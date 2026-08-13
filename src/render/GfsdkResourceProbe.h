@@ -47,6 +47,13 @@ namespace godrays::render
         internalDepthInvalid,
         internalDepthAliased,
         closeFailed,
+        readbackPending,
+        firstReadbackFailed,
+        secondReadbackFailed,
+        readbackTimedOut,
+        firstOutputEmpty,
+        secondOutputEmpty,
+        outputSamplesIdentical,
         succeeded
     };
 
@@ -71,6 +78,14 @@ namespace godrays::render
         std::uint32_t textureFormat{};
         std::uint32_t textureBindFlags{};
         std::uint32_t textureSampleCount{};
+        std::int32_t readbackMapStatus{ gfsdkProbeCallNotIssued };
+        std::uint32_t sampledPixels{};
+        std::uint32_t nonZeroSamples{};
+        std::uint32_t nonBlackSamples{};
+        std::uint64_t sampleHash{};
+        std::array<std::uint8_t, 4> minimumChannels{};
+        std::array<std::uint8_t, 4> maximumChannels{};
+        std::array<float, 4> meanChannels{};
         bool internalDepthValid{};
     };
 
@@ -102,6 +117,11 @@ namespace godrays::render
         float shadowBias{};
         std::uint32_t upsampleQuality{};
         float applyBlendFactor{};
+        bool readbackIssued{};
+        bool readbackCompleted{};
+        std::uint32_t readbackAttempts{};
+        std::uint32_t differingSamples{};
+        std::uint32_t maximumChannelDelta{};
         std::array<std::int32_t, 2> openStatus{
             gfsdkProbeCallNotIssued,
             gfsdkProbeCallNotIssued

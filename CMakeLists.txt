@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.55)
+set(VERSION 0.17.56)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -265,7 +265,7 @@ add_custom_target(VerifyGfsdkResourceProbe ALL
     "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
     "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake"
-  COMMENT "Verifying isolated GFSDK dual offscreen-lighting probe contract"
+  COMMENT "Verifying isolated GFSDK offscreen readback probe contract"
   VERBATIM)
 add_custom_target(VerifyStereoCamera ALL
   COMMAND "${CMAKE_COMMAND}"

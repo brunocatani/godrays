@@ -283,6 +283,36 @@ expect_resource_probe_rejection(
   "blend-state argument")
 
 string(REPLACE
+  "D3D11_MAP_FLAG_DO_NOT_WAIT"
+  "D3D11_MAP_FLAG_NONE"
+  blocking_readback_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "blocking_readback"
+  "${blocking_readback_source}"
+  "D3D11_MAP_FLAG_DO_NOT_WAIT")
+
+string(REPLACE
+  "readbackAttemptLimit = 120u"
+  "readbackAttemptLimit = 0u"
+  unbounded_readback_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "unbounded_readback"
+  "${unbounded_readback_source}"
+  "readbackAttemptLimit = 120u")
+
+string(REPLACE
+  "context->CopyResource("
+  "removedCopyResource("
+  missing_output_copy_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "missing_output_copy"
+  "${missing_output_copy_source}"
+  "context->CopyResource(")
+
+string(REPLACE
   "stageGfsdkVolumeProbe("
   "removedStageGfsdkVolumeProbe("
   missing_shadow_stage

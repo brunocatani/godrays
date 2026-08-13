@@ -31,6 +31,9 @@ function(godrays_verify_gfsdk_resource_probe
       "probeBufferSize = 1u"
       "probeEnable = true"
       "probeQuality = 1u"
+      "readbackGridWidth = 32u"
+      "readbackGridHeight = 32u"
+      "readbackAttemptLimit = 120u"
       "DXGI_FORMAT_R8G8B8A8_UNORM"
       "DXGI_FORMAT_R24G8_TYPELESS"
       "DXGI_FORMAT_D24_UNORM_S8_UINT"
@@ -38,6 +41,8 @@ function(godrays_verify_gfsdk_resource_probe
       "D3D11_DSV_DIMENSION_TEXTURE2DMS"
       "D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE"
       "D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE"
+      "readbackDescription.Usage = D3D11_USAGE_STAGING"
+      "readbackDescription.CPUAccessFlags = D3D11_CPU_ACCESS_READ"
       "ID3D11Device1"
       "ID3D11DeviceContext1"
       "CreateDeviceContextState("
@@ -49,6 +54,14 @@ function(godrays_verify_gfsdk_resource_probe
       "api.renderVolume("
       "api.endAccumulation("
       "api.applyLighting("
+      "context->CopyResource("
+      "context->Map("
+      "D3D11_MAP_FLAG_DO_NOT_WAIT"
+      "DXGI_ERROR_WAS_STILL_DRAWING"
+      "context->Unmap("
+      "sampleReadback("
+      "readbackStatus("
+      "snapshot.differingSamples"
       "if (output.internalDepthValid)"
       "output.renderVolumeStatus == gfsdkSuccess &&"
       "output.endStatus == gfsdkSuccess"
@@ -76,6 +89,7 @@ function(godrays_verify_gfsdk_resource_probe
       "first.internalDepthView == second.internalDepthView"
       "first.internalDepthResource == second.internalDepthResource"
       "closeContextsReverse(state, publishCloseStatus)"
+      "releaseGfsdkExecutionState(state, true)"
       "QueueUserWorkItem(")
     string(FIND "${probe_contract}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -91,7 +105,9 @@ function(godrays_verify_gfsdk_resource_probe
       "LoadLibraryExW("
       "GetProcAddress("
       "std::thread"
-      "CreateThread(")
+      "CreateThread("
+      "context->Flush("
+      "D3D11_MAP_FLAG_NONE")
     string(FIND "${probe_source}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
@@ -153,6 +169,21 @@ function(godrays_verify_gfsdk_resource_probe
       NOT suppression_at LESS isolated_state_at)
     message(FATAL_ERROR
       "GFSDK resource probe regression: observation suppression must outlive context-state restoration")
+  endif()
+  string(FIND "${renderer_body}" "context->CopyResource(" copy_at)
+  string(FIND "${renderer_body}"
+    "releaseGfsdkExecutionState(state, true)" execution_release_at)
+  if(copy_at EQUAL -1 OR execution_release_at EQUAL -1 OR
+      NOT copy_at LESS execution_release_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: owned output copies must be issued before GFSDK execution state is released")
+  endif()
+  string(FIND "${renderer_body}" "if (state.readbackPending)" poll_at)
+  string(FIND "${renderer_body}" "if (!state.activePrepared" active_gate_at)
+  if(poll_at EQUAL -1 OR active_gate_at EQUAL -1 OR
+      NOT poll_at LESS active_gate_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: deferred readback polling must precede the inactive execution gate")
   endif()
   foreach(forbidden_renderer_text IN ITEMS
       "logging::"

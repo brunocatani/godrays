@@ -150,7 +150,7 @@ namespace
             gfsdkProbe.firstCloseStatus,
             gfsdkProbe.win32Error);
         godrays::logging::info(
-            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], report=[queued={},completed={},failures={}].",
+            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], report=[queued={},completed={},failures={}].",
             trigger ? trigger : "unknown",
             gfsdkResourceProbe.staged,
             gfsdkResourceProbe.volumeStaged,
@@ -180,6 +180,11 @@ namespace
             gfsdkResourceProbe.shadowBias,
             gfsdkResourceProbe.upsampleQuality,
             gfsdkResourceProbe.applyBlendFactor,
+            gfsdkResourceProbe.readbackIssued,
+            gfsdkResourceProbe.readbackCompleted,
+            gfsdkResourceProbe.readbackAttempts,
+            gfsdkResourceProbe.differingSamples,
+            gfsdkResourceProbe.maximumChannelDelta,
             gfsdkResourceProbe.reportQueued,
             gfsdkResourceProbe.reportCompleted,
             gfsdkResourceProbe.reportQueueFailures);
