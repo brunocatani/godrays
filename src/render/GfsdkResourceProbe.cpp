@@ -1188,26 +1188,8 @@ namespace godrays::render
             return false;
         }
 
-        const auto sceneInputStatus = copySceneInputs(
-            state,
-            context,
-            submittedColor,
-            submittedDepth,
-            sceneDepthFrameEpoch);
-        state.snapshot.status = sceneInputStatus;
-        if (sceneInputStatus ==
-            GfsdkResourceProbeStatus::waitingForSceneInputs) {
-            return false;
-        }
-        if (sceneInputStatus != GfsdkResourceProbeStatus::prepared) {
-            state.snapshot.attempted = true;
-            state.snapshot.completed = true;
-            releasePreparedState(state, true);
-            queueResourceProbeReport(state);
-            return false;
-        }
-        state.snapshot.attempted = true;
-
+        auto sceneInputStatus =
+            GfsdkResourceProbeStatus::waitingForSceneInputs;
         bool isolatedRunEntered{};
         {
             ScopedShadowResourceObservationSuppression
@@ -1217,22 +1199,48 @@ namespace godrays::render
                 state.isolatedContextState);
             if (isolatedState.active()) {
                 isolatedRunEntered = true;
-                runEye(state, context, 0);
-                runEye(state, context, 1);
-                if (completedStatus(state.snapshot) ==
-                    GfsdkResourceProbeStatus::succeeded) {
-                    for (auto& resources : state.resources) {
-                        context->CopyResource(
-                            resources.readbackTexture.Get(),
-                            resources.colorTexture.Get());
+                // The submitted atlas can remain bound in the game's saved
+                // output-merger state. Copy only after swapping that state
+                // out so the void D3D11 copy commands cannot be discarded
+                // because the source is still an active render target.
+                sceneInputStatus = copySceneInputs(
+                    state,
+                    context,
+                    submittedColor,
+                    submittedDepth,
+                    sceneDepthFrameEpoch);
+                state.snapshot.status = sceneInputStatus;
+                if (sceneInputStatus ==
+                    GfsdkResourceProbeStatus::prepared) {
+                    state.snapshot.attempted = true;
+                    runEye(state, context, 0);
+                    runEye(state, context, 1);
+                    if (completedStatus(state.snapshot) ==
+                        GfsdkResourceProbeStatus::succeeded) {
+                        for (auto& resources : state.resources) {
+                            context->CopyResource(
+                                resources.readbackTexture.Get(),
+                                resources.colorTexture.Get());
+                        }
+                        state.snapshot.readbackIssued = true;
                     }
-                    state.snapshot.readbackIssued = true;
                 }
             }
         }
         if (!isolatedRunEntered) {
             state.snapshot.status =
                 GfsdkResourceProbeStatus::stateIsolationUnavailable;
+            state.snapshot.completed = true;
+            releasePreparedState(state, true);
+            queueResourceProbeReport(state);
+            return false;
+        }
+        if (sceneInputStatus ==
+            GfsdkResourceProbeStatus::waitingForSceneInputs) {
+            return false;
+        }
+        if (sceneInputStatus != GfsdkResourceProbeStatus::prepared) {
+            state.snapshot.attempted = true;
             state.snapshot.completed = true;
             releasePreparedState(state, true);
             queueResourceProbeReport(state);

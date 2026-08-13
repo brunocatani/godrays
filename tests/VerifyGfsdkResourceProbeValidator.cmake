@@ -243,6 +243,25 @@ expect_resource_probe_rejection(
   "ScopedContextState isolatedState(")
 
 string(REPLACE
+  "sceneInputStatus = copySceneInputs("
+  "sceneInputStatus = copySceneInputsBeforeIsolation("
+  scene_copy_before_isolation_source
+  "${valid_source}")
+string(REPLACE
+  "bool isolatedRunEntered{};"
+  "sceneInputStatus = copySceneInputs(\n            state,\n            context,\n            submittedColor,\n            submittedDepth,\n            sceneDepthFrameEpoch);\n        bool isolatedRunEntered{};"
+  scene_copy_before_isolation_source
+  "${scene_copy_before_isolation_source}")
+if(scene_copy_before_isolation_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the pre-isolation scene-copy fixture")
+endif()
+expect_resource_probe_rejection(
+  "scene_copy_before_isolation"
+  "${scene_copy_before_isolation_source}"
+  "live scene inputs must be copied inside")
+
+string(REPLACE
   "api.renderVolume("
   "removedRenderVolume("
   missing_render_volume_source

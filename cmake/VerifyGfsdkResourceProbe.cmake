@@ -187,9 +187,10 @@ function(godrays_verify_gfsdk_resource_probe
   string(FIND "${renderer_body}"
     "releaseGfsdkExecutionState(state, true)" execution_release_at)
   if(scene_copy_at EQUAL -1 OR first_eye_at EQUAL -1 OR
+      NOT isolated_state_at LESS scene_copy_at OR
       NOT scene_copy_at LESS first_eye_at)
     message(FATAL_ERROR
-      "GFSDK resource probe regression: live scene inputs must be copied before either GFSDK eye runs")
+      "GFSDK resource probe regression: live scene inputs must be copied inside isolated context state before either GFSDK eye runs")
   endif()
   if(copy_at EQUAL -1 OR execution_release_at EQUAL -1 OR
       NOT copy_at LESS execution_release_at)
