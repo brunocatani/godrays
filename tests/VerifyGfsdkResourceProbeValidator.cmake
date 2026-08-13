@@ -5,7 +5,9 @@ foreach(variable IN ITEMS
     SOURCE_UNDER_TEST
     HEADER_UNDER_TEST
     COMPOSITOR_UNDER_TEST
-    LOADER_UNDER_TEST)
+    LOADER_UNDER_TEST
+    SHADOW_UNDER_TEST
+    DFLIGHT_UNDER_TEST)
   if(NOT DEFINED ${variable} OR NOT EXISTS "${${variable}}")
     message(FATAL_ERROR "${variable} must name an existing source")
   endif()
@@ -19,22 +21,30 @@ file(READ "${SOURCE_UNDER_TEST}" valid_source)
 file(READ "${HEADER_UNDER_TEST}" valid_header)
 file(READ "${COMPOSITOR_UNDER_TEST}" valid_compositor)
 file(READ "${LOADER_UNDER_TEST}" valid_loader)
+file(READ "${SHADOW_UNDER_TEST}" valid_shadow)
+file(READ "${DFLIGHT_UNDER_TEST}" valid_dflight)
 
 function(expect_resource_probe_rejection fixture_name source expected_text)
   set(source_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.cpp")
   set(header_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.h")
   set(compositor_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_compositor.cpp")
   set(loader_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_loader.cpp")
+  set(shadow_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_shadow.cpp")
+  set(dflight_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_dflight.cpp")
   file(WRITE "${source_fixture}" "${source}")
   file(WRITE "${header_fixture}" "${valid_header}")
   file(WRITE "${compositor_fixture}" "${valid_compositor}")
   file(WRITE "${loader_fixture}" "${valid_loader}")
+  file(WRITE "${shadow_fixture}" "${valid_shadow}")
+  file(WRITE "${dflight_fixture}" "${valid_dflight}")
   execute_process(
     COMMAND "${CMAKE_COMMAND}"
       "-DGFSDK_RESOURCE_PROBE_SOURCE=${source_fixture}"
       "-DGFSDK_RESOURCE_PROBE_HEADER=${header_fixture}"
       "-DSTEREO_DIAGNOSTIC_SOURCE=${compositor_fixture}"
       "-DLOADER_SOURCE=${loader_fixture}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
+      "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
       -P "${VALIDATOR}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
@@ -51,16 +61,22 @@ function(expect_compositor_rejection fixture_name compositor expected_text)
   set(header_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.h")
   set(compositor_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_compositor.cpp")
   set(loader_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_loader.cpp")
+  set(shadow_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_shadow.cpp")
+  set(dflight_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_dflight.cpp")
   file(WRITE "${source_fixture}" "${valid_source}")
   file(WRITE "${header_fixture}" "${valid_header}")
   file(WRITE "${compositor_fixture}" "${compositor}")
   file(WRITE "${loader_fixture}" "${valid_loader}")
+  file(WRITE "${shadow_fixture}" "${valid_shadow}")
+  file(WRITE "${dflight_fixture}" "${valid_dflight}")
   execute_process(
     COMMAND "${CMAKE_COMMAND}"
       "-DGFSDK_RESOURCE_PROBE_SOURCE=${source_fixture}"
       "-DGFSDK_RESOURCE_PROBE_HEADER=${header_fixture}"
       "-DSTEREO_DIAGNOSTIC_SOURCE=${compositor_fixture}"
       "-DLOADER_SOURCE=${loader_fixture}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
+      "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
       -P "${VALIDATOR}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
@@ -77,16 +93,86 @@ function(expect_loader_rejection fixture_name loader expected_text)
   set(header_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.h")
   set(compositor_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_compositor.cpp")
   set(loader_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_loader.cpp")
+  set(shadow_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_shadow.cpp")
+  set(dflight_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_dflight.cpp")
   file(WRITE "${source_fixture}" "${valid_source}")
   file(WRITE "${header_fixture}" "${valid_header}")
   file(WRITE "${compositor_fixture}" "${valid_compositor}")
   file(WRITE "${loader_fixture}" "${loader}")
+  file(WRITE "${shadow_fixture}" "${valid_shadow}")
+  file(WRITE "${dflight_fixture}" "${valid_dflight}")
   execute_process(
     COMMAND "${CMAKE_COMMAND}"
       "-DGFSDK_RESOURCE_PROBE_SOURCE=${source_fixture}"
       "-DGFSDK_RESOURCE_PROBE_HEADER=${header_fixture}"
       "-DSTEREO_DIAGNOSTIC_SOURCE=${compositor_fixture}"
       "-DLOADER_SOURCE=${loader_fixture}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
+      "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
+      -P "${VALIDATOR}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error)
+  string(FIND "${error}" "${expected_text}" expected_at)
+  if(result EQUAL 0 OR expected_at EQUAL -1)
+    message(FATAL_ERROR
+      "GFSDK resource probe validator did not specifically reject ${fixture_name}")
+  endif()
+endfunction()
+
+function(expect_shadow_rejection fixture_name shadow expected_text)
+  set(source_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.cpp")
+  set(header_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.h")
+  set(compositor_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_compositor.cpp")
+  set(loader_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_loader.cpp")
+  set(shadow_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_shadow.cpp")
+  set(dflight_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_dflight.cpp")
+  file(WRITE "${source_fixture}" "${valid_source}")
+  file(WRITE "${header_fixture}" "${valid_header}")
+  file(WRITE "${compositor_fixture}" "${valid_compositor}")
+  file(WRITE "${loader_fixture}" "${valid_loader}")
+  file(WRITE "${shadow_fixture}" "${shadow}")
+  file(WRITE "${dflight_fixture}" "${valid_dflight}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGFSDK_RESOURCE_PROBE_SOURCE=${source_fixture}"
+      "-DGFSDK_RESOURCE_PROBE_HEADER=${header_fixture}"
+      "-DSTEREO_DIAGNOSTIC_SOURCE=${compositor_fixture}"
+      "-DLOADER_SOURCE=${loader_fixture}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
+      "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
+      -P "${VALIDATOR}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error)
+  string(FIND "${error}" "${expected_text}" expected_at)
+  if(result EQUAL 0 OR expected_at EQUAL -1)
+    message(FATAL_ERROR
+      "GFSDK resource probe validator did not specifically reject ${fixture_name}")
+  endif()
+endfunction()
+
+function(expect_dflight_rejection fixture_name dflight expected_text)
+  set(source_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.cpp")
+  set(header_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.h")
+  set(compositor_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_compositor.cpp")
+  set(loader_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_loader.cpp")
+  set(shadow_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_shadow.cpp")
+  set(dflight_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_dflight.cpp")
+  file(WRITE "${source_fixture}" "${valid_source}")
+  file(WRITE "${header_fixture}" "${valid_header}")
+  file(WRITE "${compositor_fixture}" "${valid_compositor}")
+  file(WRITE "${loader_fixture}" "${valid_loader}")
+  file(WRITE "${shadow_fixture}" "${valid_shadow}")
+  file(WRITE "${dflight_fixture}" "${dflight}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGFSDK_RESOURCE_PROBE_SOURCE=${source_fixture}"
+      "-DGFSDK_RESOURCE_PROBE_HEADER=${header_fixture}"
+      "-DSTEREO_DIAGNOSTIC_SOURCE=${compositor_fixture}"
+      "-DLOADER_SOURCE=${loader_fixture}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
+      "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
       -P "${VALIDATOR}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
@@ -156,8 +242,48 @@ expect_resource_probe_rejection(
   "${missing_state_isolation_source}"
   "ScopedContextState isolatedState(")
 
-set(render_call_source "${valid_source}\n// .renderVolume(")
+string(REPLACE
+  "api.renderVolume("
+  "removedRenderVolume("
+  missing_render_volume_source
+  "${valid_source}")
 expect_resource_probe_rejection(
-  "render_volume_added"
-  "${render_call_source}"
-  ".renderVolume(")
+  "missing_render_volume"
+  "${missing_render_volume_source}"
+  "api.renderVolume(")
+
+string(REPLACE
+  "if (output.internalDepthValid)"
+  "if (true)"
+  missing_internal_depth_gate_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "missing_internal_depth_gate"
+  "${missing_internal_depth_gate_source}"
+  "if (output.internalDepthValid)")
+
+set(apply_call_source "${valid_source}\n// .applyLighting(")
+expect_resource_probe_rejection(
+  "apply_lighting_added"
+  "${apply_call_source}"
+  ".applyLighting(")
+
+string(REPLACE
+  "stageGfsdkVolumeProbe("
+  "removedStageGfsdkVolumeProbe("
+  missing_shadow_stage
+  "${valid_shadow}")
+expect_shadow_rejection(
+  "missing_shadow_stage"
+  "${missing_shadow_stage}"
+  "stageGfsdkVolumeProbe(")
+
+string(REPLACE
+  "acquireGfsdkDirectionalProbeInputs("
+  "removedAcquireGfsdkDirectionalProbeInputs("
+  missing_dflight_acquire
+  "${valid_dflight}")
+expect_dflight_rejection(
+  "missing_dflight_acquire"
+  "${missing_dflight_acquire}"
+  "acquireGfsdkDirectionalProbeInputs(")

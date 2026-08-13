@@ -648,6 +648,57 @@ namespace godrays::render
         // published DFLight constants. Renderer hooks never take this lock.
         std::mutex gfsdkDirectionalPassInputsMutex;
         GfsdkDirectionalPassInputs stagedGfsdkDirectionalPassInputs;
+
+        struct GfsdkDirectionalProbeInputAssembly
+        {
+            bool published{};
+            GfsdkLightDescAssembly light{};
+            GfsdkDirectionalPassAssembly pass{};
+        };
+
+        [[nodiscard]] GfsdkDirectionalProbeInputAssembly
+            assembleGfsdkDirectionalProbeInputs(
+                const DFLightGpuBindingSnapshot::DirectionalLightConstants&
+                    directionalConstants) noexcept
+        {
+            GfsdkDirectionalLightSource directionalLightSource{
+                .valid = directionalConstants.valid
+            };
+            for (std::size_t eye = 0;
+                 eye < directionalLightSource.eyeDirection.size();
+                 ++eye) {
+                std::copy_n(
+                    directionalConstants.direction[eye].begin(),
+                    directionalLightSource.eyeDirection[eye].size(),
+                    directionalLightSource.eyeDirection[eye].begin());
+            }
+            std::copy_n(
+                directionalConstants.color.begin(),
+                directionalLightSource.color.size(),
+                directionalLightSource.color.begin());
+
+            GfsdkDirectionalProbeInputAssembly result{};
+            result.light =
+                assembleGfsdkDirectionalLightDesc(directionalLightSource);
+            GfsdkDirectionalPassInputs directionalPassInputs;
+            {
+                std::scoped_lock lock(gfsdkDirectionalPassInputsMutex);
+                directionalPassInputs = stagedGfsdkDirectionalPassInputs;
+            }
+            result.published = directionalPassInputs.published;
+            directionalPassInputs.source.valid =
+                directionalPassInputs.published &&
+                directionalPassInputs.source.valid &&
+                result.light.valid;
+            if (result.light.valid) {
+                directionalPassInputs.source.fogLight =
+                    result.light.descriptor.lightColor;
+            }
+            result.pass = assembleGfsdkDirectionalPass(
+                directionalPassInputs.viewers,
+                directionalPassInputs.source);
+            return result;
+        }
         TechniqueSetupFunction originalTechniqueSetup{};
         PacketResourceStageFunction originalPixelResourcePacketStage{};
         void** techniqueSetupCell{};
@@ -3246,6 +3297,18 @@ namespace godrays::render
         stagedGfsdkDirectionalPassInputs = inputs;
     }
 
+    bool acquireGfsdkDirectionalProbeInputs(
+        GfsdkLightDescAssembly& light,
+        GfsdkDirectionalPassAssembly& pass) noexcept
+    {
+        const auto snapshot = dFLightShadowDiagnosticSnapshot();
+        const auto inputs = assembleGfsdkDirectionalProbeInputs(
+            snapshot.gpuBinding.directionalLightConstants);
+        light = inputs.light;
+        pass = inputs.pass;
+        return inputs.published && light.valid && pass.valid;
+    }
+
     bool installDFLightShadowDiagnostic() noexcept
     {
         std::scoped_lock lock(lifecycleMutex);
@@ -4865,23 +4928,9 @@ namespace godrays::render
             directionalConstants.color[1],
             directionalConstants.color[2],
             directionalConstants.color[3]);
-        GfsdkDirectionalLightSource directionalLightSource{
-            .valid = directionalConstants.valid
-        };
-        for (std::size_t eye = 0;
-             eye < directionalLightSource.eyeDirection.size();
-             ++eye) {
-            std::copy_n(
-                directionalConstants.direction[eye].begin(),
-                directionalLightSource.eyeDirection[eye].size(),
-                directionalLightSource.eyeDirection[eye].begin());
-        }
-        std::copy_n(
-            directionalConstants.color.begin(),
-            directionalLightSource.color.size(),
-            directionalLightSource.color.begin());
-        const auto directionalLight =
-            assembleGfsdkDirectionalLightDesc(directionalLightSource);
+        const auto directionalProbeInputs =
+            assembleGfsdkDirectionalProbeInputs(directionalConstants);
+        const auto& directionalLight = directionalProbeInputs.light;
         logging::info(
             "GFSDK directional LightDesc assembly [{}]: valid={}, status={}, type={}, direction=[{},{},{}], color=[{},{},{}], sourceNorm=[{},{}], eyeDifference={}, assembledNorm={}, lightToEyeDepth={}.",
             trigger ? trigger : "unknown",
@@ -4899,26 +4948,11 @@ namespace godrays::render
             directionalLight.eyeDirectionDifference,
             directionalLight.assembledDirectionNorm,
             directionalLight.descriptor.lightToEyeDepth);
-        GfsdkDirectionalPassInputs directionalPassInputs;
-        {
-            std::scoped_lock lock(gfsdkDirectionalPassInputsMutex);
-            directionalPassInputs = stagedGfsdkDirectionalPassInputs;
-        }
-        directionalPassInputs.source.valid =
-            directionalPassInputs.published &&
-            directionalPassInputs.source.valid &&
-            directionalLight.valid;
-        if (directionalLight.valid) {
-            directionalPassInputs.source.fogLight =
-                directionalLight.descriptor.lightColor;
-        }
-        const auto directionalPass = assembleGfsdkDirectionalPass(
-            directionalPassInputs.viewers,
-            directionalPassInputs.source);
+        const auto& directionalPass = directionalProbeInputs.pass;
         logging::info(
             "GFSDK directional pass assembly [{}]: staged={}, valid={}, status={}, quality={}, gridDivisor={}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], Apply=[upsampleQuality={},blend={}], PostProcess=[intensity={},fogLight=[{},{},{}],doFog={},ignoreSkyFog={},multiScattering={},historyFactor={},filterThreshold={}], historyRow3=[eye0=[{},{},{},{}],eye1=[{},{},{},{}]].",
             trigger ? trigger : "unknown",
-            directionalPassInputs.published,
+            directionalProbeInputs.published,
             directionalPass.valid,
             gfsdkDirectionalPassStatusName(directionalPass.status),
             directionalPass.qualityIndex,

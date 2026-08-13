@@ -661,11 +661,11 @@ expect_dflight_rejection(
   "directionalPassInputs.source.valid &&")
 
 string(REPLACE
-  "directionalLight.valid;"
+  "result.light.valid;"
   "true;"
   missing_directional_light_gate_source
   "${valid_source}")
 expect_dflight_rejection(
   "missing_gfsdk_directional_pass_light_gate"
   "${missing_directional_light_gate_source}"
-  "directionalLight.valid;")
+  "result.light.valid;")

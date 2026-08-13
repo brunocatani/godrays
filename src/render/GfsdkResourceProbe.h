@@ -8,10 +8,14 @@
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
+struct ID3D11ShaderResourceView;
 
 namespace godrays::render
 {
     struct GfsdkMediumDescAssembly;
+    struct GfsdkDirectionalPassAssembly;
+    struct GfsdkLightDescAssembly;
+    struct GfsdkShadowMapDescAssembly;
     struct GfsdkViewerDescPair;
 
     inline constexpr std::int32_t gfsdkProbeCallNotIssued =
@@ -29,11 +33,14 @@ namespace godrays::render
         resourceCreationFailed,
         stateIsolationUnavailable,
         prepared,
+        waitingForVolumeInputs,
         firstBeginFailed,
         firstDepthFailed,
+        firstVolumeFailed,
         firstEndFailed,
         secondBeginFailed,
         secondDepthFailed,
+        secondVolumeFailed,
         secondEndFailed,
         internalDepthInvalid,
         internalDepthAliased,
@@ -45,6 +52,7 @@ namespace godrays::render
     {
         std::int32_t beginStatus{ gfsdkProbeCallNotIssued };
         std::int32_t getDepthStatus{ gfsdkProbeCallNotIssued };
+        std::int32_t renderVolumeStatus{ gfsdkProbeCallNotIssued };
         std::int32_t endStatus{ gfsdkProbeCallNotIssued };
         std::uintptr_t context{};
         std::uintptr_t internalDepthView{};
@@ -70,6 +78,7 @@ namespace godrays::render
         bool attempted{};
         bool completed{};
         bool succeeded{};
+        bool volumeStaged{};
         bool reportQueued{};
         bool reportCompleted{};
         std::uint64_t reportQueueFailures{};
@@ -83,6 +92,11 @@ namespace godrays::render
         std::int32_t resourceCreationResult{};
         std::int32_t stateIsolationResult{};
         bool stateIsolationReady{};
+        std::uintptr_t shadowSource{};
+        float volumeBlendFactor{};
+        float targetRaySize{};
+        std::uint32_t gridResolution{};
+        float shadowBias{};
         std::array<std::int32_t, 2> openStatus{
             gfsdkProbeCallNotIssued,
             gfsdkProbeCallNotIssued
@@ -97,6 +111,11 @@ namespace godrays::render
     void stageGfsdkResourceProbe(
         const GfsdkViewerDescPair& viewers,
         const GfsdkMediumDescAssembly& medium) noexcept;
+    void stageGfsdkVolumeProbe(
+        const GfsdkShadowMapDescAssembly& shadowMap,
+        ID3D11ShaderResourceView* shadowSource,
+        const GfsdkLightDescAssembly& light,
+        const GfsdkDirectionalPassAssembly& pass) noexcept;
     [[nodiscard]] bool prepareGfsdkResourceProbe(
         ID3D11Device* device) noexcept;
     [[nodiscard]] bool runGfsdkResourceProbeOnRendererThread(

@@ -46,6 +46,10 @@ namespace godrays::render
             GfsdkLibrary library;
             GfsdkViewerDescPair viewers;
             GfsdkMediumDescAssembly medium;
+            GfsdkShadowMapDescAssembly shadowMap;
+            GfsdkLightDescAssembly light;
+            GfsdkDirectionalPassAssembly pass;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadowSource;
             std::array<void*, 2> contexts{};
             std::array<OwnedEyeResources, 2> resources{};
             Microsoft::WRL::ComPtr<ID3D11DeviceContext> immediateContext;
@@ -54,6 +58,7 @@ namespace godrays::render
                 isolatedContextState;
             GfsdkResourceProbeSnapshot snapshot{};
             bool activePrepared{};
+            bool volumeInputsReady{};
         };
 
         class ScopedContextState final
@@ -144,11 +149,13 @@ namespace godrays::render
             for (auto& resources : state.resources) {
                 resources.reset();
             }
+            state.shadowSource.Reset();
             state.isolatedContextState.Reset();
             state.context1.Reset();
             state.immediateContext.Reset();
             state.library.reset();
             state.activePrepared = false;
+            state.volumeInputsReady = false;
         }
 
         ResourceProbeState::~ResourceProbeState() noexcept
@@ -317,6 +324,18 @@ namespace godrays::render
                     &internalDepth);
                 if (output.getDepthStatus == gfsdkSuccess) {
                     captureInternalDepth(internalDepth, output);
+                    if (output.internalDepthValid) {
+                        output.renderVolumeStatus = api.renderVolume(
+                            context,
+                            deviceContext,
+                            &state.shadowMap.descriptor,
+                            state.shadowSource.Get(),
+                            &state.light.descriptor,
+                            state.pass.volumeBlendFactor,
+                            state.pass.targetRaySize,
+                            state.pass.gridResolution,
+                            state.pass.shadowBias);
+                    }
                 }
                 output.endStatus = api.endAccumulation(
                     context,
@@ -336,6 +355,12 @@ namespace godrays::render
                 first.internalDepthView == 0) {
                 return GfsdkResourceProbeStatus::firstDepthFailed;
             }
+            if (!first.internalDepthValid) {
+                return GfsdkResourceProbeStatus::internalDepthInvalid;
+            }
+            if (first.renderVolumeStatus != gfsdkSuccess) {
+                return GfsdkResourceProbeStatus::firstVolumeFailed;
+            }
             if (first.endStatus != gfsdkSuccess) {
                 return GfsdkResourceProbeStatus::firstEndFailed;
             }
@@ -346,11 +371,14 @@ namespace godrays::render
                 second.internalDepthView == 0) {
                 return GfsdkResourceProbeStatus::secondDepthFailed;
             }
+            if (!second.internalDepthValid) {
+                return GfsdkResourceProbeStatus::internalDepthInvalid;
+            }
+            if (second.renderVolumeStatus != gfsdkSuccess) {
+                return GfsdkResourceProbeStatus::secondVolumeFailed;
+            }
             if (second.endStatus != gfsdkSuccess) {
                 return GfsdkResourceProbeStatus::secondEndFailed;
-            }
-            if (!first.internalDepthValid || !second.internalDepthValid) {
-                return GfsdkResourceProbeStatus::internalDepthInvalid;
             }
             if (first.internalDepthView == second.internalDepthView ||
                 first.internalDepthResource == second.internalDepthResource) {
@@ -375,8 +403,9 @@ namespace godrays::render
                 snapshot = state.snapshot;
             }
             logging::info(
-                "GFSDK dual-context internal-depth probe: staged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, report=[queued={},completed={},failures={}]. No RenderVolume or ApplyLighting call was entered.",
+                "GFSDK dual-context offscreen volume probe: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], report=[queued={},completed={},failures={}]. No ApplyLighting call was entered and plugin-owned color targets were not submitted.",
                 snapshot.staged,
+                snapshot.volumeStaged,
                 snapshot.prepared,
                 snapshot.attempted,
                 snapshot.completed,
@@ -392,16 +421,22 @@ namespace godrays::render
                 snapshot.closeStatus[1],
                 snapshot.closeStatus[0],
                 static_cast<std::uint32_t>(snapshot.resourceCreationResult),
+                snapshot.shadowSource,
+                snapshot.volumeBlendFactor,
+                snapshot.targetRaySize,
+                snapshot.gridResolution,
+                snapshot.shadowBias,
                 snapshot.reportQueued,
                 snapshot.reportCompleted,
                 snapshot.reportQueueFailures);
             for (std::size_t eye = 0; eye < snapshot.eyes.size(); ++eye) {
                 const auto& value = snapshot.eyes[eye];
                 logging::info(
-                    "GFSDK internal-depth eye {}: calls=[Begin={},GetDepth={},End={}], context=0x{:X}, borrowedDSV=0x{:X}, resource=0x{:X}, valid={}, viewer={}x{}, DSV=[format={},dimension={}], texture=[{}x{},mips={},array={},format={},bind=0x{:X},samples={}].",
+                    "GFSDK offscreen volume eye {}: calls=[Begin={},GetDepth={},RenderVolume={},End={}], context=0x{:X}, borrowedDSV=0x{:X}, resource=0x{:X}, valid={}, viewer={}x{}, DSV=[format={},dimension={}], texture=[{}x{},mips={},array={},format={},bind=0x{:X},samples={}].",
                     eye,
                     value.beginStatus,
                     value.getDepthStatus,
+                    value.renderVolumeStatus,
                     value.endStatus,
                     value.context,
                     value.internalDepthView,
@@ -452,6 +487,39 @@ namespace godrays::render
             state.snapshot.status =
                 GfsdkResourceProbeStatus::inputsUnavailable;
         }
+    }
+
+    void stageGfsdkVolumeProbe(
+        const GfsdkShadowMapDescAssembly& shadowMap,
+        ID3D11ShaderResourceView* shadowSource,
+        const GfsdkLightDescAssembly& light,
+        const GfsdkDirectionalPassAssembly& pass) noexcept
+    {
+        auto& state = resourceProbeState();
+        std::scoped_lock lock(state.mutex);
+        if (state.snapshot.completed || state.snapshot.attempted ||
+            !state.activePrepared || state.volumeInputsReady) {
+            return;
+        }
+        if (!shadowMap.valid || !shadowSource || !light.valid || !pass.valid) {
+            state.snapshot.status =
+                GfsdkResourceProbeStatus::waitingForVolumeInputs;
+            return;
+        }
+
+        state.shadowMap = shadowMap;
+        state.light = light;
+        state.pass = pass;
+        state.shadowSource = shadowSource;
+        state.volumeInputsReady = true;
+        state.snapshot.volumeStaged = true;
+        state.snapshot.shadowSource = reinterpret_cast<std::uintptr_t>(
+            shadowSource);
+        state.snapshot.volumeBlendFactor = pass.volumeBlendFactor;
+        state.snapshot.targetRaySize = pass.targetRaySize;
+        state.snapshot.gridResolution = pass.gridResolution;
+        state.snapshot.shadowBias = pass.shadowBias;
+        state.snapshot.status = GfsdkResourceProbeStatus::prepared;
     }
 
     bool prepareGfsdkResourceProbe(ID3D11Device* device) noexcept
@@ -585,10 +653,11 @@ namespace godrays::render
             }
         }
         state.snapshot.prepared = true;
-        state.snapshot.status = GfsdkResourceProbeStatus::prepared;
+        state.snapshot.status =
+            GfsdkResourceProbeStatus::waitingForVolumeInputs;
         state.activePrepared = true;
         logging::info(
-            "Prepared isolated GFSDK dual-context internal-depth probe on plugin-owned per-eye resources: dimensions={}x{}, formats=[color={},depth={},DSV={},SRV={}], contexts=[0x{:X},0x{:X}]. Renderer entry remains one-shot and non-blocking.",
+            "Prepared isolated GFSDK dual-context offscreen volume probe on plugin-owned per-eye resources: dimensions={}x{}, formats=[color={},depth={},DSV={},SRV={}], contexts=[0x{:X},0x{:X}]. Renderer entry remains one-shot, non-blocking, and waits for synchronized shadow-volume inputs.",
             state.viewers.perEyeWidth,
             state.viewers.perEyeHeight,
             static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM),
@@ -606,7 +675,7 @@ namespace godrays::render
         auto& state = resourceProbeState();
         std::unique_lock lock(state.mutex, std::try_to_lock);
         if (!lock.owns_lock() || !state.activePrepared ||
-            state.snapshot.attempted) {
+            !state.volumeInputsReady || state.snapshot.attempted) {
             return false;
         }
         state.snapshot.attempted = true;
@@ -706,16 +775,22 @@ namespace godrays::render
             return "state-isolation-unavailable";
         case GfsdkResourceProbeStatus::prepared:
             return "prepared";
+        case GfsdkResourceProbeStatus::waitingForVolumeInputs:
+            return "waiting-for-volume-inputs";
         case GfsdkResourceProbeStatus::firstBeginFailed:
             return "first-begin-failed";
         case GfsdkResourceProbeStatus::firstDepthFailed:
             return "first-depth-failed";
+        case GfsdkResourceProbeStatus::firstVolumeFailed:
+            return "first-volume-failed";
         case GfsdkResourceProbeStatus::firstEndFailed:
             return "first-end-failed";
         case GfsdkResourceProbeStatus::secondBeginFailed:
             return "second-begin-failed";
         case GfsdkResourceProbeStatus::secondDepthFailed:
             return "second-depth-failed";
+        case GfsdkResourceProbeStatus::secondVolumeFailed:
+            return "second-volume-failed";
         case GfsdkResourceProbeStatus::secondEndFailed:
             return "second-end-failed";
         case GfsdkResourceProbeStatus::internalDepthInvalid:

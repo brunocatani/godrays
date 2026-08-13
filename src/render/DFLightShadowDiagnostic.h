@@ -16,6 +16,8 @@ struct ID3D11SamplerState;
 
 namespace godrays::render
 {
+    struct GfsdkDirectionalPassAssembly;
+    struct GfsdkLightDescAssembly;
     struct GfsdkViewerDescPair;
 
     inline constexpr std::size_t dFLightEyeCount = 2;
@@ -304,5 +306,8 @@ namespace godrays::render
         const GfsdkViewerDescPair& viewers,
         bool godraysDataValid,
         float intensity) noexcept;
+    [[nodiscard]] bool acquireGfsdkDirectionalProbeInputs(
+        GfsdkLightDescAssembly& light,
+        GfsdkDirectionalPassAssembly& pass) noexcept;
     void logDFLightShadowDiagnosticSnapshot(const char* trigger) noexcept;
 }

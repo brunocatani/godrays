@@ -7,6 +7,7 @@
 #include "render/D3D11Bootstrap.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GfsdkDescriptors.h"
+#include "render/GfsdkResourceProbe.h"
 #include "runtime/ExecutableCallPatch.h"
 #include "support/Logger.h"
 
@@ -3080,6 +3081,18 @@ namespace godrays::render
                         record.lightProjection[14],
                         record.lightProjection[15]);
                 }
+            }
+            GfsdkLightDescAssembly directionalLight;
+            GfsdkDirectionalPassAssembly directionalPass;
+            if (gfsdkShadowDescriptor.valid && shadowView &&
+                acquireGfsdkDirectionalProbeInputs(
+                    directionalLight,
+                    directionalPass)) {
+                stageGfsdkVolumeProbe(
+                    gfsdkShadowDescriptor,
+                    shadowView.Get(),
+                    directionalLight,
+                    directionalPass);
             }
             const auto pairedCascadeCount = std::min(
                 static_cast<std::size_t>(completedGroup.cascadeCount),

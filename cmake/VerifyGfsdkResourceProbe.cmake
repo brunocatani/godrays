@@ -1,9 +1,17 @@
-function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_path loader_path)
+function(godrays_verify_gfsdk_resource_probe
+    source_path
+    header_path
+    compositor_path
+    loader_path
+    shadow_path
+    dflight_path)
   foreach(path IN ITEMS
       "${source_path}"
       "${header_path}"
       "${compositor_path}"
-      "${loader_path}")
+      "${loader_path}"
+      "${shadow_path}"
+      "${dflight_path}")
     if(NOT EXISTS "${path}")
       message(FATAL_ERROR "GFSDK resource probe input is missing: ${path}")
     endif()
@@ -13,6 +21,8 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
   file(READ "${header_path}" probe_header)
   file(READ "${compositor_path}" compositor_source)
   file(READ "${loader_path}" loader_source)
+  file(READ "${shadow_path}" shadow_source)
+  file(READ "${dflight_path}" dflight_source)
   set(probe_contract "${probe_header}\n${probe_source}")
 
   foreach(required_text IN ITEMS
@@ -36,7 +46,16 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
       "std::unique_lock lock(state.mutex, std::try_to_lock)"
       "api.beginAccumulation("
       "api.getInternalDepth("
+      "api.renderVolume("
       "api.endAccumulation("
+      "if (output.internalDepthValid)"
+      "state.shadowSource.Get()"
+      "stageGfsdkVolumeProbe("
+      "!state.volumeInputsReady"
+      "!shadowMap.valid || !shadowSource || !light.valid || !pass.valid"
+      "state.shadowSource = shadowSource;"
+      "state.shadowSource.Reset()"
+      "state.volumeInputsReady = false"
       "internalDepth->GetResource(&rawResource)"
       "resource.Attach(rawResource)"
       "description.Width == output.viewerWidth / 2"
@@ -48,7 +67,7 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
       "first.internalDepthResource == second.internalDepthResource"
       "closeContextsReverse(state, publishCloseStatus)"
       "QueueUserWorkItem("
-      "No RenderVolume or ApplyLighting call was entered")
+      "No ApplyLighting call was entered")
     string(FIND "${probe_contract}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -60,7 +79,6 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
       "internalDepth->AddRef("
       "internalDepth->Release("
       "Attach(internalDepth)"
-      ".renderVolume("
       ".applyLighting("
       "LoadLibraryExW("
       "GetProcAddress("
@@ -72,6 +90,28 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
         "GFSDK resource probe regression: forbidden renderer/lifetime operation '${forbidden_text}' appears in ${source_path}")
     endif()
   endforeach()
+
+  string(FIND "${probe_source}" "void runEye(" eye_run_start)
+  string(FIND "${probe_source}"
+    "GfsdkResourceProbeStatus completedStatus" eye_run_end)
+  if(eye_run_start EQUAL -1 OR eye_run_end EQUAL -1 OR
+      NOT eye_run_start LESS eye_run_end)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: per-eye call sequence cannot be isolated")
+  endif()
+  math(EXPR eye_run_length "${eye_run_end} - ${eye_run_start}")
+  string(SUBSTRING "${probe_source}" ${eye_run_start} ${eye_run_length}
+    eye_run_body)
+  string(FIND "${eye_run_body}" "api.beginAccumulation(" begin_at)
+  string(FIND "${eye_run_body}" "api.getInternalDepth(" depth_at)
+  string(FIND "${eye_run_body}" "api.renderVolume(" volume_at)
+  string(FIND "${eye_run_body}" "api.endAccumulation(" end_at)
+  if(begin_at EQUAL -1 OR depth_at EQUAL -1 OR volume_at EQUAL -1 OR
+      end_at EQUAL -1 OR NOT begin_at LESS depth_at OR
+      NOT depth_at LESS volume_at OR NOT volume_at LESS end_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: per-eye calls must remain Begin, GetInternalDepth, RenderVolume, End")
+  endif()
 
   string(FIND "${probe_source}"
     "bool runGfsdkResourceProbeOnRendererThread(" renderer_start)
@@ -141,15 +181,41 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
         "GFSDK resource probe regression: staging boundary '${required_text}' is absent from ${loader_path}")
     endif()
   endforeach()
+
+  foreach(required_text IN ITEMS
+      "acquireGfsdkDirectionalProbeInputs("
+      "stageGfsdkVolumeProbe("
+      "shadowView.Get()")
+    string(FIND "${shadow_source}" "${required_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "GFSDK resource probe regression: synchronized shadow boundary '${required_text}' is absent from ${shadow_path}")
+    endif()
+  endforeach()
+
+  foreach(required_text IN ITEMS
+      "assembleGfsdkDirectionalProbeInputs("
+      "acquireGfsdkDirectionalProbeInputs("
+      "std::scoped_lock lock(gfsdkDirectionalPassInputsMutex)")
+    string(FIND "${dflight_source}" "${required_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "GFSDK resource probe regression: directional-input boundary '${required_text}' is absent from ${dflight_path}")
+    endif()
+  endforeach()
 endfunction()
 
 if(DEFINED GFSDK_RESOURCE_PROBE_SOURCE AND
     DEFINED GFSDK_RESOURCE_PROBE_HEADER AND
     DEFINED STEREO_DIAGNOSTIC_SOURCE AND
-    DEFINED LOADER_SOURCE)
+    DEFINED LOADER_SOURCE AND
+    DEFINED SHADOW_RESOURCE_DIAGNOSTIC_SOURCE AND
+    DEFINED DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE)
   godrays_verify_gfsdk_resource_probe(
     "${GFSDK_RESOURCE_PROBE_SOURCE}"
     "${GFSDK_RESOURCE_PROBE_HEADER}"
     "${STEREO_DIAGNOSTIC_SOURCE}"
-    "${LOADER_SOURCE}")
+    "${LOADER_SOURCE}"
+    "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+    "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}")
 endif()
