@@ -2,6 +2,7 @@
 
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GfsdkDescriptors.h"
+#include "render/GfsdkResourceProbe.h"
 #include "render/ShadowResourceDiagnostic.h"
 #include "render/StereoCamera.h"
 
@@ -4003,6 +4004,7 @@ namespace godrays::render
             // The verified registry below owns this object for process
             // lifetime. This is only the current pipeline identity.
             ID3D11PixelShader* pixelShader{};
+            bool packetQualifiedForCurrentShader{};
         };
 
         std::array<DFLightContextBindingState, maximumDFLightBindingContexts>
@@ -4125,7 +4127,7 @@ namespace godrays::render
             return empty;
         }
 
-        void publishDFLightGpuBinding(
+        [[nodiscard]] bool publishDFLightGpuBinding(
             ID3D11DeviceContext* context,
             ID3D11PixelShader* pixelShader,
             ID3D11ShaderResourceView* depthView,
@@ -4140,13 +4142,13 @@ namespace godrays::render
                     pixelShader,
                     shaderRegistryIndex) ||
                 !depthView || !shadowView || !comparisonSampler) {
-                return;
+                return false;
             }
             std::size_t depthIndex{ invalidQualifiedDepthResourceIndex };
             std::size_t shadowIndex{ invalidQualifiedShadowResourceIndex };
             if (!selectQualifiedDepthResource(depthView, depthIndex) ||
                 !selectQualifiedShadowResource(shadowView, shadowIndex)) {
-                return;
+                return false;
             }
 
             D3D11_SAMPLER_DESC comparisonDescription{};
@@ -4158,7 +4160,7 @@ namespace godrays::render
                     comparisonSampler,
                     comparisonDescription,
                     comparisonSamplerIndex)) {
-                return;
+                return false;
             }
 
             Microsoft::WRL::ComPtr<ID3D11Buffer> nativeDFLightConstantBuffer;
@@ -4185,7 +4187,7 @@ namespace godrays::render
             if (!nativeDFLightConstantBuffer ||
                 !nativeStereoConstantBuffer ||
                 !nativeCameraConstantBuffer) {
-                return;
+                return false;
             }
             D3D11_BUFFER_DESC nativeDFLightDescription{};
             D3D11_BUFFER_DESC nativeStereoDescription{};
@@ -4202,7 +4204,7 @@ namespace godrays::render
                 !validNativeConstantBufferDescription(
                     nativeCameraDescription,
                     nativeDFLightCameraConstantBufferBytes)) {
-                return;
+                return false;
             }
             advanceDirectionalLightConstantCapture(
                 context,
@@ -4213,7 +4215,7 @@ namespace godrays::render
                 gpuBindingContendedPublications.fetch_add(
                     1,
                     std::memory_order_relaxed);
-                return;
+                return false;
             }
             std::size_t nativeDFLightConstantBufferIndex{
                 invalidQualifiedNativeConstantBufferIndex
@@ -4246,7 +4248,7 @@ namespace godrays::render
                     qualifiedNativeCameraConstantBufferCount,
                     nativeCameraConstantBufferIndex)) {
                 gpuBindingWriter.clear(std::memory_order_release);
-                return;
+                return false;
             }
 
             gpuBindingSequence.fetch_add(1, std::memory_order_acq_rel);
@@ -4327,6 +4329,7 @@ namespace godrays::render
             if (isFirstBinding) {
                 queueFirstGpuBindingReport();
             }
+            return true;
         }
     }
 
@@ -4366,12 +4369,14 @@ namespace godrays::render
             if (state->shadowView.Get() != shadowView) {
                 state->shadowView = shadowView;
             }
-            publishDFLightGpuBinding(
-                context,
-                state->pixelShader,
-                state->depthView.Get(),
-                state->shadowView.Get(),
-                state->comparisonSampler.Get());
+            state->packetQualifiedForCurrentShader =
+                publishDFLightGpuBinding(
+                    context,
+                    state->pixelShader,
+                    state->depthView.Get(),
+                    state->shadowView.Get(),
+                    state->comparisonSampler.Get()) ||
+                state->packetQualifiedForCurrentShader;
         }
         dFLightContextBindingWriter.clear(std::memory_order_release);
     }
@@ -4408,12 +4413,14 @@ namespace godrays::render
             if (state->comparisonSampler.Get() != comparisonSampler) {
                 state->comparisonSampler = comparisonSampler;
             }
-            publishDFLightGpuBinding(
-                context,
-                state->pixelShader,
-                state->depthView.Get(),
-                state->shadowView.Get(),
-                state->comparisonSampler.Get());
+            state->packetQualifiedForCurrentShader =
+                publishDFLightGpuBinding(
+                    context,
+                    state->pixelShader,
+                    state->depthView.Get(),
+                    state->shadowView.Get(),
+                    state->comparisonSampler.Get()) ||
+                state->packetQualifiedForCurrentShader;
         }
         dFLightContextBindingWriter.clear(std::memory_order_release);
     }
@@ -4489,6 +4496,7 @@ namespace godrays::render
                 1,
                 std::memory_order_relaxed);
         }
+        bool completedVerifiedDFLightPass{};
         if (dFLightContextBindingWriter.test_and_set(
                 std::memory_order_acquire)) {
             gpuBindingContendedPublications.fetch_add(
@@ -4501,9 +4509,16 @@ namespace godrays::render
             // A shader bind alone cannot qualify a packet: t3/t5/s5 can be
             // stale from an earlier pass. Resource or sampler publication
             // below must observe the shader that is current at that call.
+            completedVerifiedDFLightPass =
+                state->pixelShader != nullptr &&
+                state->packetQualifiedForCurrentShader && !verified;
             state->pixelShader = verified ? shader : nullptr;
+            state->packetQualifiedForCurrentShader = false;
         }
         dFLightContextBindingWriter.clear(std::memory_order_release);
+        if (completedVerifiedDFLightPass) {
+            observeGfsdkDFLightPassCompletion(context);
+        }
     }
 
     bool acquireDFLightGpuBoundShadowResource(

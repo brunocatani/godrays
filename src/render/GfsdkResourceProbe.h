@@ -102,6 +102,35 @@ namespace godrays::render
         bool internalDepthValid{};
     };
 
+    struct GfsdkSceneTargetSnapshot
+    {
+        bool captured{};
+        bool readbackCompleted{};
+        std::int32_t resourceCreationResult{ gfsdkProbeCallNotIssued };
+        std::int32_t readbackMapStatus{ gfsdkProbeCallNotIssued };
+        std::uintptr_t context{};
+        std::uintptr_t renderTargetView{};
+        std::uintptr_t resource{};
+        std::uint32_t renderTargetIndex{};
+        std::uint32_t viewFormat{};
+        std::uint32_t viewDimension{};
+        std::uint32_t textureWidth{};
+        std::uint32_t textureHeight{};
+        std::uint32_t textureMipLevels{};
+        std::uint32_t textureArraySize{};
+        std::uint32_t textureFormat{};
+        std::uint32_t textureBindFlags{};
+        std::uint32_t textureSampleCount{};
+        std::uint32_t bytesPerPixel{};
+        std::uint32_t sampledPixels{};
+        std::uint32_t nonZeroSamples{};
+        std::uint32_t nonBlackSamples{};
+        std::uint64_t sampleHash{};
+        std::array<std::uint8_t, 4> minimumChannels{};
+        std::array<std::uint8_t, 4> maximumChannels{};
+        std::array<float, 4> meanChannels{};
+    };
+
     struct GfsdkResourceProbeSnapshot
     {
         bool staged{};
@@ -131,6 +160,11 @@ namespace godrays::render
         std::uint32_t upsampleQuality{};
         float applyBlendFactor{};
         bool sceneInputsCopied{};
+        bool dflightSceneCaptureAttempted{};
+        bool dflightSceneCaptureIssued{};
+        bool dflightSceneCaptureCompleted{};
+        std::uint32_t dflightSceneCaptureAttempts{};
+        std::uint32_t dflightSceneTargetCount{};
         std::uint64_t sceneDepthFrameEpoch{};
         std::uint32_t sceneColorWidth{};
         std::uint32_t sceneColorHeight{};
@@ -152,6 +186,7 @@ namespace godrays::render
             gfsdkProbeCallNotIssued
         };
         std::array<GfsdkResourceProbeEyeSnapshot, 2> eyes{};
+        std::array<GfsdkSceneTargetSnapshot, 2> dflightSceneTargets{};
     };
 
     void stageGfsdkResourceProbe(
@@ -164,6 +199,8 @@ namespace godrays::render
         const GfsdkDirectionalPassAssembly& pass) noexcept;
     [[nodiscard]] bool prepareGfsdkResourceProbe(
         ID3D11Device* device) noexcept;
+    void observeGfsdkDFLightPassCompletion(
+        ID3D11DeviceContext* context) noexcept;
     [[nodiscard]] bool runGfsdkResourceProbeOnRendererThread(
         ID3D11DeviceContext* context,
         ID3D11Texture2D* submittedColor,

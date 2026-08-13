@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 
 namespace godrays::render
@@ -54,6 +55,16 @@ namespace godrays::render
             }
         };
 
+        struct DFLightSceneTargetResources
+        {
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> readbackTexture;
+
+            void reset() noexcept
+            {
+                readbackTexture.Reset();
+            }
+        };
+
         struct ResourceProbeState
         {
             ~ResourceProbeState() noexcept;
@@ -68,6 +79,8 @@ namespace godrays::render
             Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadowSource;
             std::array<void*, 2> contexts{};
             std::array<OwnedEyeResources, 2> resources{};
+            std::array<DFLightSceneTargetResources, 2>
+                dflightSceneTargetResources{};
             Microsoft::WRL::ComPtr<ID3D11DeviceContext> immediateContext;
             Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context1;
             Microsoft::WRL::ComPtr<ID3DDeviceContextState>
@@ -79,9 +92,14 @@ namespace godrays::render
             std::array<
                 std::array<std::uint32_t, readbackSampleCount>,
                 2> inputSampledPixels{};
+            std::array<
+                std::array<std::uint32_t, readbackSampleCount>,
+                2> dflightSceneTargetSampledPixels{};
+            std::atomic_bool dflightSceneCaptureTerminal{};
             bool activePrepared{};
             bool volumeInputsReady{};
             bool readbackPending{};
+            bool dflightSceneReadbackPending{};
         };
 
         class ScopedContextState final
@@ -188,6 +206,14 @@ namespace godrays::render
             state.immediateContext.Reset();
             state.sampledPixels = {};
             state.inputSampledPixels = {};
+            for (auto& resources : state.dflightSceneTargetResources) {
+                resources.reset();
+            }
+            state.dflightSceneTargetSampledPixels = {};
+            state.dflightSceneCaptureTerminal.store(
+                false,
+                std::memory_order_release);
+            state.dflightSceneReadbackPending = false;
             state.readbackPending = false;
         }
 
@@ -565,6 +591,191 @@ namespace godrays::render
             }
         }
 
+        [[nodiscard]] std::uint32_t sceneTargetBytesPerPixel(
+            DXGI_FORMAT format) noexcept
+        {
+            switch (format) {
+            case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+            case DXGI_FORMAT_R32G32B32A32_FLOAT:
+            case DXGI_FORMAT_R32G32B32A32_UINT:
+            case DXGI_FORMAT_R32G32B32A32_SINT:
+                return 16;
+            case DXGI_FORMAT_R32G32B32_TYPELESS:
+            case DXGI_FORMAT_R32G32B32_FLOAT:
+            case DXGI_FORMAT_R32G32B32_UINT:
+            case DXGI_FORMAT_R32G32B32_SINT:
+                return 12;
+            case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+            case DXGI_FORMAT_R16G16B16A16_FLOAT:
+            case DXGI_FORMAT_R16G16B16A16_UNORM:
+            case DXGI_FORMAT_R16G16B16A16_UINT:
+            case DXGI_FORMAT_R16G16B16A16_SNORM:
+            case DXGI_FORMAT_R16G16B16A16_SINT:
+            case DXGI_FORMAT_R32G32_TYPELESS:
+            case DXGI_FORMAT_R32G32_FLOAT:
+            case DXGI_FORMAT_R32G32_UINT:
+            case DXGI_FORMAT_R32G32_SINT:
+                return 8;
+            case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+            case DXGI_FORMAT_R10G10B10A2_UNORM:
+            case DXGI_FORMAT_R10G10B10A2_UINT:
+            case DXGI_FORMAT_R11G11B10_FLOAT:
+            case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+            case DXGI_FORMAT_R8G8B8A8_UNORM:
+            case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+            case DXGI_FORMAT_R8G8B8A8_UINT:
+            case DXGI_FORMAT_R8G8B8A8_SNORM:
+            case DXGI_FORMAT_R8G8B8A8_SINT:
+            case DXGI_FORMAT_R16G16_TYPELESS:
+            case DXGI_FORMAT_R16G16_FLOAT:
+            case DXGI_FORMAT_R16G16_UNORM:
+            case DXGI_FORMAT_R16G16_UINT:
+            case DXGI_FORMAT_R16G16_SNORM:
+            case DXGI_FORMAT_R16G16_SINT:
+            case DXGI_FORMAT_R32_TYPELESS:
+            case DXGI_FORMAT_D32_FLOAT:
+            case DXGI_FORMAT_R32_FLOAT:
+            case DXGI_FORMAT_R32_UINT:
+            case DXGI_FORMAT_R32_SINT:
+            case DXGI_FORMAT_B8G8R8A8_UNORM:
+            case DXGI_FORMAT_B8G8R8X8_UNORM:
+            case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+            case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+            case DXGI_FORMAT_B8G8R8X8_TYPELESS:
+            case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+                return 4;
+            default:
+                return 0;
+            }
+        }
+
+        void sampleSceneTargetReadback(
+            const D3D11_MAPPED_SUBRESOURCE& mapped,
+            GfsdkSceneTargetSnapshot& output,
+            std::array<std::uint32_t, readbackSampleCount>& samples) noexcept
+        {
+            output.sampledPixels = 0;
+            output.nonZeroSamples = 0;
+            output.nonBlackSamples = 0;
+            output.sampleHash = 0;
+            output.minimumChannels.fill(255u);
+            output.maximumChannels.fill(0u);
+            std::array<std::uint64_t, 4> channelSums{};
+            auto hash = readbackHashOffset;
+            std::uint32_t sampleIndex{};
+            for (std::uint32_t gridY = 0; gridY < readbackGridHeight;
+                 ++gridY) {
+                const auto y = static_cast<std::uint32_t>(
+                    (static_cast<std::uint64_t>(gridY * 2u + 1u) *
+                        output.textureHeight) /
+                    (readbackGridHeight * 2u));
+                const auto* const row =
+                    static_cast<const std::uint8_t*>(mapped.pData) +
+                    static_cast<std::size_t>(y) * mapped.RowPitch;
+                for (std::uint32_t gridX = 0; gridX < readbackGridWidth;
+                     ++gridX) {
+                    const auto x = static_cast<std::uint32_t>(
+                        (static_cast<std::uint64_t>(gridX * 2u + 1u) *
+                            output.textureWidth) /
+                        (readbackGridWidth * 2u));
+                    const auto* const pixel = row +
+                        static_cast<std::size_t>(x) * output.bytesPerPixel;
+                    const auto packed =
+                        static_cast<std::uint32_t>(pixel[0]) |
+                        (static_cast<std::uint32_t>(pixel[1]) << 8u) |
+                        (static_cast<std::uint32_t>(pixel[2]) << 16u) |
+                        (static_cast<std::uint32_t>(pixel[3]) << 24u);
+                    samples[sampleIndex++] = packed;
+                    hash ^= packed;
+                    hash *= readbackHashPrime;
+                    if (packed != 0) {
+                        ++output.nonZeroSamples;
+                    }
+                    if (pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0) {
+                        ++output.nonBlackSamples;
+                    }
+                    for (std::size_t channel = 0; channel < 4; ++channel) {
+                        output.minimumChannels[channel] = std::min(
+                            output.minimumChannels[channel],
+                            pixel[channel]);
+                        output.maximumChannels[channel] = std::max(
+                            output.maximumChannels[channel],
+                            pixel[channel]);
+                        channelSums[channel] += pixel[channel];
+                    }
+                }
+            }
+            output.sampledPixels = sampleIndex;
+            output.sampleHash = hash;
+            for (std::size_t channel = 0; channel < 4; ++channel) {
+                output.meanChannels[channel] = static_cast<float>(
+                    static_cast<double>(channelSums[channel]) /
+                    static_cast<double>(sampleIndex));
+            }
+        }
+
+        [[nodiscard]] bool finishDFLightSceneTargetReadback(
+            ResourceProbeState& state,
+            ID3D11DeviceContext* context) noexcept
+        {
+            if (!state.dflightSceneReadbackPending) {
+                return true;
+            }
+            ++state.snapshot.dflightSceneCaptureAttempts;
+            bool allMapped = true;
+            for (std::size_t targetIndex = 0;
+                 targetIndex < state.snapshot.dflightSceneTargetCount;
+                 ++targetIndex) {
+                auto& output = state.snapshot.dflightSceneTargets[targetIndex];
+                D3D11_MAPPED_SUBRESOURCE mapped{};
+                output.readbackMapStatus = context->Map(
+                    state.dflightSceneTargetResources[targetIndex]
+                        .readbackTexture.Get(),
+                    0,
+                    D3D11_MAP_READ,
+                    D3D11_MAP_FLAG_DO_NOT_WAIT,
+                    &mapped);
+                if (output.readbackMapStatus ==
+                    DXGI_ERROR_WAS_STILL_DRAWING) {
+                    allMapped = false;
+                    continue;
+                }
+                if (FAILED(output.readbackMapStatus) || !mapped.pData ||
+                    mapped.RowPitch <
+                        output.textureWidth * output.bytesPerPixel) {
+                    if (SUCCEEDED(output.readbackMapStatus)) {
+                        context->Unmap(
+                            state.dflightSceneTargetResources[targetIndex]
+                                .readbackTexture.Get(),
+                            0);
+                        output.readbackMapStatus = E_FAIL;
+                    }
+                    state.dflightSceneReadbackPending = false;
+                    return true;
+                }
+                sampleSceneTargetReadback(
+                    mapped,
+                    output,
+                    state.dflightSceneTargetSampledPixels[targetIndex]);
+                context->Unmap(
+                    state.dflightSceneTargetResources[targetIndex]
+                        .readbackTexture.Get(),
+                    0);
+                output.readbackCompleted = true;
+            }
+            if (!allMapped) {
+                if (state.snapshot.dflightSceneCaptureAttempts <
+                    readbackAttemptLimit) {
+                    return false;
+                }
+                state.dflightSceneReadbackPending = false;
+                return true;
+            }
+            state.snapshot.dflightSceneCaptureCompleted = true;
+            state.dflightSceneReadbackPending = false;
+            return true;
+        }
+
         [[nodiscard]] GfsdkResourceProbeStatus readbackStatus(
             GfsdkResourceProbeSnapshot& snapshot,
             const std::array<
@@ -751,6 +962,56 @@ namespace godrays::render
                 snapshot.reportQueued,
                 snapshot.reportCompleted,
                 snapshot.reportQueueFailures);
+            logging::info(
+                "DFLight scene-target capture: attempted={}, issued={}, completed={}, mapAttempts={}, targets={}.",
+                snapshot.dflightSceneCaptureAttempted,
+                snapshot.dflightSceneCaptureIssued,
+                snapshot.dflightSceneCaptureCompleted,
+                snapshot.dflightSceneCaptureAttempts,
+                snapshot.dflightSceneTargetCount);
+            for (std::size_t targetIndex = 0;
+                 targetIndex < snapshot.dflightSceneTargetCount;
+                 ++targetIndex) {
+                const auto& value =
+                    snapshot.dflightSceneTargets[targetIndex];
+                logging::info(
+                    "DFLight scene target {}: captured={}, readback={}, context=0x{:X}, RTV=0x{:X}, resource=0x{:X}, create=0x{:08X}, map=0x{:08X}, view=[format={},dimension={}], texture=[{}x{},mips={},array={},format={},bind=0x{:X},samples={},bytesPerPixel={}], pixels=[sampled={},hash=0x{:016X},nonZero={},nonBlack={},min=[{},{},{},{}],max=[{},{},{},{}],mean=[{},{},{},{}]].",
+                    value.renderTargetIndex,
+                    value.captured,
+                    value.readbackCompleted,
+                    value.context,
+                    value.renderTargetView,
+                    value.resource,
+                    static_cast<std::uint32_t>(
+                        value.resourceCreationResult),
+                    static_cast<std::uint32_t>(value.readbackMapStatus),
+                    value.viewFormat,
+                    value.viewDimension,
+                    value.textureWidth,
+                    value.textureHeight,
+                    value.textureMipLevels,
+                    value.textureArraySize,
+                    value.textureFormat,
+                    value.textureBindFlags,
+                    value.textureSampleCount,
+                    value.bytesPerPixel,
+                    value.sampledPixels,
+                    value.sampleHash,
+                    value.nonZeroSamples,
+                    value.nonBlackSamples,
+                    value.minimumChannels[0],
+                    value.minimumChannels[1],
+                    value.minimumChannels[2],
+                    value.minimumChannels[3],
+                    value.maximumChannels[0],
+                    value.maximumChannels[1],
+                    value.maximumChannels[2],
+                    value.maximumChannels[3],
+                    value.meanChannels[0],
+                    value.meanChannels[1],
+                    value.meanChannels[2],
+                    value.meanChannels[3]);
+            }
             for (std::size_t eye = 0; eye < snapshot.eyes.size(); ++eye) {
                 const auto& value = snapshot.eyes[eye];
                 logging::info(
@@ -1141,6 +1402,129 @@ namespace godrays::render
         return true;
     }
 
+    void observeGfsdkDFLightPassCompletion(
+        ID3D11DeviceContext* context) noexcept
+    {
+        auto& state = resourceProbeState();
+        if (!context || state.dflightSceneCaptureTerminal.load(
+                            std::memory_order_acquire)) {
+            return;
+        }
+        std::unique_lock lock(state.mutex, std::try_to_lock);
+        if (!lock.owns_lock() || !state.activePrepared ||
+            state.snapshot.attempted ||
+            context != state.immediateContext.Get() ||
+            state.dflightSceneCaptureTerminal.load(
+                std::memory_order_relaxed)) {
+            return;
+        }
+
+        state.snapshot.dflightSceneCaptureAttempted = true;
+        state.snapshot.dflightSceneTargetCount =
+            static_cast<std::uint32_t>(
+                state.dflightSceneTargetResources.size());
+        std::array<ID3D11RenderTargetView*, 2> rawTargets{};
+        context->OMGetRenderTargets(
+            static_cast<UINT>(rawTargets.size()),
+            rawTargets.data(),
+            nullptr);
+        std::array<Microsoft::WRL::ComPtr<ID3D11RenderTargetView>, 2>
+            targets{};
+        std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, 2>
+            sourceTextures{};
+        Microsoft::WRL::ComPtr<ID3D11Device> device;
+        context->GetDevice(device.GetAddressOf());
+        bool valid = device != nullptr;
+        // This is a bounded one-shot qualification, not a recurring render
+        // path. Allocate both staging owners together so a partial MRT pair
+        // can never be mistaken for a stereo scene-color contract.
+        for (std::size_t targetIndex = 0;
+             targetIndex < rawTargets.size();
+             ++targetIndex) {
+            targets[targetIndex].Attach(rawTargets[targetIndex]);
+            auto& output = state.snapshot.dflightSceneTargets[targetIndex];
+            output = {};
+            output.context = reinterpret_cast<std::uintptr_t>(context);
+            output.renderTargetIndex =
+                static_cast<std::uint32_t>(targetIndex);
+            output.renderTargetView = reinterpret_cast<std::uintptr_t>(
+                targets[targetIndex].Get());
+            if (!targets[targetIndex]) {
+                output.resourceCreationResult = E_POINTER;
+                valid = false;
+                continue;
+            }
+
+            D3D11_RENDER_TARGET_VIEW_DESC viewDescription{};
+            targets[targetIndex]->GetDesc(&viewDescription);
+            output.viewFormat = viewDescription.Format;
+            output.viewDimension = viewDescription.ViewDimension;
+            ID3D11Resource* rawResource{};
+            targets[targetIndex]->GetResource(&rawResource);
+            Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+            resource.Attach(rawResource);
+            output.resource = reinterpret_cast<std::uintptr_t>(rawResource);
+            if (!resource || FAILED(resource.As(&sourceTextures[targetIndex])) ||
+                !sourceTextures[targetIndex]) {
+                output.resourceCreationResult = E_NOINTERFACE;
+                valid = false;
+                continue;
+            }
+
+            D3D11_TEXTURE2D_DESC description{};
+            sourceTextures[targetIndex]->GetDesc(&description);
+            output.textureWidth = description.Width;
+            output.textureHeight = description.Height;
+            output.textureMipLevels = description.MipLevels;
+            output.textureArraySize = description.ArraySize;
+            output.textureFormat = description.Format;
+            output.textureBindFlags = description.BindFlags;
+            output.textureSampleCount = description.SampleDesc.Count;
+            output.bytesPerPixel = sceneTargetBytesPerPixel(
+                description.Format);
+            if (description.Width == 0 || description.Height == 0 ||
+                description.MipLevels != 1 || description.ArraySize != 1 ||
+                description.SampleDesc.Count != 1 ||
+                output.bytesPerPixel < 4) {
+                output.resourceCreationResult = E_NOTIMPL;
+                valid = false;
+                continue;
+            }
+
+            auto readbackDescription = description;
+            readbackDescription.Usage = D3D11_USAGE_STAGING;
+            readbackDescription.BindFlags = 0;
+            readbackDescription.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            readbackDescription.MiscFlags = 0;
+            output.resourceCreationResult = device->CreateTexture2D(
+                &readbackDescription,
+                nullptr,
+                state.dflightSceneTargetResources[targetIndex]
+                    .readbackTexture.ReleaseAndGetAddressOf());
+            if (FAILED(output.resourceCreationResult)) {
+                valid = false;
+            }
+        }
+
+        if (valid) {
+            for (std::size_t targetIndex = 0;
+                 targetIndex < sourceTextures.size();
+                 ++targetIndex) {
+                context->CopyResource(
+                    state.dflightSceneTargetResources[targetIndex]
+                        .readbackTexture.Get(),
+                    sourceTextures[targetIndex].Get());
+                state.snapshot.dflightSceneTargets[targetIndex].captured =
+                    true;
+            }
+            state.snapshot.dflightSceneCaptureIssued = true;
+            state.dflightSceneReadbackPending = true;
+        }
+        state.dflightSceneCaptureTerminal.store(
+            true,
+            std::memory_order_release);
+    }
+
     bool runGfsdkResourceProbeOnRendererThread(
         ID3D11DeviceContext* context,
         ID3D11Texture2D* submittedColor,
@@ -1150,6 +1534,10 @@ namespace godrays::render
         auto& state = resourceProbeState();
         std::unique_lock lock(state.mutex, std::try_to_lock);
         if (!lock.owns_lock()) {
+            return false;
+        }
+        if (state.dflightSceneReadbackPending && context &&
+            !finishDFLightSceneTargetReadback(state, context)) {
             return false;
         }
         if (state.readbackPending) {

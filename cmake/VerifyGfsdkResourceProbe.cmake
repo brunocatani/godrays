@@ -61,6 +61,8 @@ function(godrays_verify_gfsdk_resource_probe
       "DXGI_ERROR_WAS_STILL_DRAWING"
       "context->Unmap("
       "sampleReadback("
+      "sampleSceneTargetReadback("
+      "finishDFLightSceneTargetReadback("
       "readbackStatus("
       "snapshot.differingSamples"
       "output.changedSamples"
@@ -71,6 +73,11 @@ function(godrays_verify_gfsdk_resource_probe
       "submittedDepth"
       "sceneDepthFrameEpoch"
       "sceneInputsCopied"
+      "observeGfsdkDFLightPassCompletion("
+      "context->OMGetRenderTargets("
+      "state.dflightSceneReadbackPending"
+      "dflightSceneCaptureCompleted"
+      "DFLight scene-target capture:"
       "if (output.internalDepthValid)"
       "output.renderVolumeStatus == gfsdkSuccess &&"
       "output.endStatus == gfsdkSuccess"
@@ -272,6 +279,10 @@ function(godrays_verify_gfsdk_resource_probe
   foreach(required_text IN ITEMS
       "assembleGfsdkDirectionalProbeInputs("
       "acquireGfsdkDirectionalProbeInputs("
+      "completedVerifiedDFLightPass"
+      "state->packetQualifiedForCurrentShader && !verified"
+      "state->packetQualifiedForCurrentShader = false"
+      "observeGfsdkDFLightPassCompletion(context)"
       "std::scoped_lock lock(gfsdkDirectionalPassInputsMutex)")
     string(FIND "${dflight_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -279,6 +290,39 @@ function(godrays_verify_gfsdk_resource_probe
         "GFSDK resource probe regression: directional-input boundary '${required_text}' is absent from ${dflight_path}")
     endif()
   endforeach()
+
+  string(FIND "${dflight_source}"
+    "void observeDFLightPixelShaderBinding(" dflight_binding_start)
+  string(FIND "${dflight_source}"
+    "bool acquireDFLightGpuBoundShadowResource(" dflight_binding_end)
+  if(dflight_binding_start EQUAL -1 OR dflight_binding_end EQUAL -1 OR
+      NOT dflight_binding_start LESS dflight_binding_end)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: DFLight shader-binding boundary cannot be isolated")
+  endif()
+  math(EXPR dflight_binding_length
+    "${dflight_binding_end} - ${dflight_binding_start}")
+  string(SUBSTRING "${dflight_source}" ${dflight_binding_start}
+    ${dflight_binding_length} dflight_binding_body)
+  string(FIND "${dflight_binding_body}"
+    "completedVerifiedDFLightPass =" dflight_transition_at)
+  string(FIND "${dflight_binding_body}"
+    "state->pixelShader = verified ? shader : nullptr;"
+    dflight_state_publish_at)
+  string(FIND "${dflight_binding_body}"
+    "dFLightContextBindingWriter.clear(std::memory_order_release);"
+    dflight_writer_release_at)
+  string(FIND "${dflight_binding_body}"
+    "observeGfsdkDFLightPassCompletion(context);"
+    dflight_capture_at)
+  if(dflight_transition_at EQUAL -1 OR dflight_state_publish_at EQUAL -1 OR
+      dflight_writer_release_at EQUAL -1 OR dflight_capture_at EQUAL -1 OR
+      NOT dflight_transition_at LESS dflight_state_publish_at OR
+      NOT dflight_state_publish_at LESS dflight_writer_release_at OR
+      NOT dflight_writer_release_at LESS dflight_capture_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: DFLight scene capture must detect the verified-shader transition and run after binding-state publication")
+  endif()
 endfunction()
 
 if(DEFINED GFSDK_RESOURCE_PROBE_SOURCE AND
