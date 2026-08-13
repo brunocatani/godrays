@@ -71,6 +71,68 @@ if(medium_validator_result EQUAL 0 OR
 endif()
 
 string(REPLACE
+  "constexpr float directionalLightToEyeDepth = 5000.0f"
+  "constexpr float directionalLightToEyeDepth = 1.0f"
+  invalid_light_depth_source
+  "${valid_source}")
+if(invalid_light_depth_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the invalid GFSDK light-depth fixture")
+endif()
+
+set(invalid_light_depth_fixture
+  "${VALIDATOR_WORK_DIR}/invalid_gfsdk_light_depth.cpp")
+file(WRITE
+  "${invalid_light_depth_fixture}"
+  "${invalid_light_depth_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DGFSDK_DESCRIPTORS_SOURCE=${invalid_light_depth_fixture}"
+    "-DGFSDK_DESCRIPTORS_HEADER=${HEADER_UNDER_TEST}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE light_depth_validator_result
+  ERROR_VARIABLE light_depth_validator_error)
+string(FIND "${light_depth_validator_error}"
+  "directionalLightToEyeDepth"
+  expected_light_depth_rejection_at)
+if(light_depth_validator_result EQUAL 0 OR
+    expected_light_depth_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "GFSDK descriptor validator did not specifically reject a changed directional light depth")
+endif()
+
+string(REPLACE
+  "meanDirection[component] / meanNorm"
+  "-meanDirection[component] / meanNorm"
+  invalid_light_sign_source
+  "${valid_source}")
+if(invalid_light_sign_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the invalid GFSDK directional-sign fixture")
+endif()
+
+set(invalid_light_sign_fixture
+  "${VALIDATOR_WORK_DIR}/invalid_gfsdk_light_sign.cpp")
+file(WRITE
+  "${invalid_light_sign_fixture}"
+  "${invalid_light_sign_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DGFSDK_DESCRIPTORS_SOURCE=${invalid_light_sign_fixture}"
+    "-DGFSDK_DESCRIPTORS_HEADER=${HEADER_UNDER_TEST}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE light_sign_validator_result
+  ERROR_VARIABLE light_sign_validator_error)
+string(FIND "${light_sign_validator_error}"
+  "meanDirection[component] / meanNorm"
+  expected_light_sign_rejection_at)
+if(light_sign_validator_result EQUAL 0 OR
+    expected_light_sign_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "GFSDK descriptor validator did not specifically reject a negated directional light")
+endif()
+
+string(REPLACE
   "-1.0f, -1.0f, 0.0f, 1.0f"
   "0.0f, 0.0f, 0.0f, 1.0f"
   invalid_shadow_bias_source

@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "render/DFLightShadowDiagnostic.h"
+#include "render/GfsdkDescriptors.h"
 #include "render/ShadowResourceDiagnostic.h"
 #include "render/StereoCamera.h"
 
@@ -10,6 +11,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -4831,6 +4833,40 @@ namespace godrays::render
             directionalConstants.color[1],
             directionalConstants.color[2],
             directionalConstants.color[3]);
+        GfsdkDirectionalLightSource directionalLightSource{
+            .valid = directionalConstants.valid
+        };
+        for (std::size_t eye = 0;
+             eye < directionalLightSource.eyeDirection.size();
+             ++eye) {
+            std::copy_n(
+                directionalConstants.direction[eye].begin(),
+                directionalLightSource.eyeDirection[eye].size(),
+                directionalLightSource.eyeDirection[eye].begin());
+        }
+        std::copy_n(
+            directionalConstants.color.begin(),
+            directionalLightSource.color.size(),
+            directionalLightSource.color.begin());
+        const auto directionalLight =
+            assembleGfsdkDirectionalLightDesc(directionalLightSource);
+        logging::info(
+            "GFSDK directional LightDesc assembly [{}]: valid={}, status={}, type={}, direction=[{},{},{}], color=[{},{},{}], sourceNorm=[{},{}], eyeDifference={}, assembledNorm={}, lightToEyeDepth={}.",
+            trigger ? trigger : "unknown",
+            directionalLight.valid,
+            gfsdkLightDescStatusName(directionalLight.status),
+            directionalLight.descriptor.type,
+            directionalLight.descriptor.lightDirection[0],
+            directionalLight.descriptor.lightDirection[1],
+            directionalLight.descriptor.lightDirection[2],
+            directionalLight.descriptor.lightColor[0],
+            directionalLight.descriptor.lightColor[1],
+            directionalLight.descriptor.lightColor[2],
+            directionalLight.sourceDirectionNorm[0],
+            directionalLight.sourceDirectionNorm[1],
+            directionalLight.eyeDirectionDifference,
+            directionalLight.assembledDirectionNorm,
+            directionalLight.descriptor.lightToEyeDepth);
         logging::info(
             "DFLight t5 packet [{}]: stable={}, packetCallInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, failure=[{},{}], packetBuilder=0x{:X}, slot={}, auxiliary=[{},{},{}], resourceId={}, remapped={}, resolvedEntry=0x{:X}, packetEntry=0x{:X}, packetEntryMatches={}, srv=0x{:X}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
             trigger ? trigger : "unknown",

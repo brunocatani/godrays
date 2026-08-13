@@ -15,6 +15,10 @@ namespace godrays::render
         constexpr float relativeTolerance = 1.0e-6f;
         constexpr float mediumUnitScale = 0.0001f;
         constexpr float beginDistanceScale = 1.0f;
+        constexpr std::uint32_t directionalLightType = 0u;
+        constexpr float directionalLightToEyeDepth = 5000.0f;
+        constexpr float directionNormalizationTolerance = 1.0e-4f;
+        constexpr float stereoDirectionTolerance = 1.0e-5f;
         constexpr std::uint32_t directionalArrayLayoutBase = 4u;
         constexpr std::array<float, 16> clipToTextureBias{
             0.5f, 0.0f, 0.0f, 0.0f,
@@ -319,6 +323,150 @@ namespace godrays::render
         case GfsdkMediumDescStatus::sourceValuesInvalid:
             return "source-values-invalid";
         case GfsdkMediumDescStatus::convertedValuesInvalid:
+            return "converted-values-invalid";
+        default:
+            return "unknown";
+        }
+    }
+
+    GfsdkLightDescAssembly assembleGfsdkDirectionalLightDesc(
+        const GfsdkDirectionalLightSource& source) noexcept
+    {
+        GfsdkLightDescAssembly result{};
+        if (!source.valid) {
+            result.status = GfsdkLightDescStatus::sourceInvalid;
+            return result;
+        }
+        for (const auto& eyeDirection : source.eyeDirection) {
+            if (!finiteValues(
+                    eyeDirection.data(),
+                    eyeDirection.size())) {
+                result.status = GfsdkLightDescStatus::sourceValuesInvalid;
+                return result;
+            }
+        }
+        if (!finiteValues(source.color.data(), source.color.size()) ||
+            std::ranges::any_of(
+                source.color,
+                [](float component) noexcept { return component < 0.0f; })) {
+            result.status = GfsdkLightDescStatus::colorInvalid;
+            return result;
+        }
+
+        for (std::size_t eye = 0;
+             eye < source.eyeDirection.size();
+             ++eye) {
+            float normSquared{};
+            for (const auto component : source.eyeDirection[eye]) {
+                normSquared += component * component;
+            }
+            result.sourceDirectionNorm[eye] = std::sqrt(normSquared);
+            if (!std::isfinite(result.sourceDirectionNorm[eye]) ||
+                std::fabs(result.sourceDirectionNorm[eye] - 1.0f) >
+                    directionNormalizationTolerance) {
+                result.status =
+                    GfsdkLightDescStatus::sourceDirectionNotNormalized;
+                return result;
+            }
+        }
+
+        float differenceSquared{};
+        std::array<float, 3> meanDirection{};
+        for (std::size_t component = 0;
+             component < meanDirection.size();
+             ++component) {
+            const auto difference =
+                source.eyeDirection[0][component] -
+                source.eyeDirection[1][component];
+            differenceSquared += difference * difference;
+            meanDirection[component] =
+                (source.eyeDirection[0][component] +
+                    source.eyeDirection[1][component]) *
+                0.5f;
+        }
+        result.eyeDirectionDifference = std::sqrt(differenceSquared);
+        if (!std::isfinite(result.eyeDirectionDifference) ||
+            result.eyeDirectionDifference > stereoDirectionTolerance) {
+            result.status = GfsdkLightDescStatus::stereoDirectionMismatch;
+            return result;
+        }
+
+        float meanNormSquared{};
+        for (const auto component : meanDirection) {
+            meanNormSquared += component * component;
+        }
+        const auto meanNorm = std::sqrt(meanNormSquared);
+        if (!std::isfinite(meanNorm) ||
+            meanNorm <= std::numeric_limits<float>::epsilon()) {
+            result.status = GfsdkLightDescStatus::convertedValuesInvalid;
+            return result;
+        }
+
+        // Flat Godrays 0x142878FE0 writes directional type zero, copies the
+        // cascade-camera direction to +0x50 unchanged, and stores the exact
+        // 5000.0f constant at +0x5C. Exact FO4VR DFLight DXBC establishes
+        // that the captured per-eye vectors are surface-to-light vectors;
+        // GFSDK's directional phase shader applies the required negative dot
+        // internally, so the normalized stereo mean must keep the same sign.
+        result.descriptor.type = directionalLightType;
+        result.descriptor.lightToWorld.fill(0.0f);
+        result.descriptor.lightColor = source.color;
+        for (std::size_t component = 0;
+             component < meanDirection.size();
+             ++component) {
+            result.descriptor.lightDirection[component] =
+                meanDirection[component] / meanNorm;
+        }
+        result.descriptor.lightToEyeDepth = directionalLightToEyeDepth;
+        result.descriptor.typeTail.fill(0.0f);
+
+        float assembledNormSquared{};
+        for (const auto component : result.descriptor.lightDirection) {
+            assembledNormSquared += component * component;
+        }
+        result.assembledDirectionNorm = std::sqrt(assembledNormSquared);
+        if (!finiteValues(
+                result.descriptor.lightToWorld.data(),
+                result.descriptor.lightToWorld.size()) ||
+            !finiteValues(
+                result.descriptor.lightColor.data(),
+                result.descriptor.lightColor.size()) ||
+            !finiteValues(
+                result.descriptor.lightDirection.data(),
+                result.descriptor.lightDirection.size()) ||
+            !finiteValues(&result.descriptor.lightToEyeDepth, 1) ||
+            !finiteValues(
+                result.descriptor.typeTail.data(),
+                result.descriptor.typeTail.size()) ||
+            !std::isfinite(result.assembledDirectionNorm) ||
+            std::fabs(result.assembledDirectionNorm - 1.0f) >
+                directionNormalizationTolerance) {
+            result.status = GfsdkLightDescStatus::convertedValuesInvalid;
+            return result;
+        }
+
+        result.status = GfsdkLightDescStatus::valid;
+        result.valid = true;
+        return result;
+    }
+
+    const char* gfsdkLightDescStatusName(
+        GfsdkLightDescStatus status) noexcept
+    {
+        switch (status) {
+        case GfsdkLightDescStatus::valid:
+            return "valid";
+        case GfsdkLightDescStatus::sourceInvalid:
+            return "source-invalid";
+        case GfsdkLightDescStatus::sourceValuesInvalid:
+            return "source-values-invalid";
+        case GfsdkLightDescStatus::stereoDirectionMismatch:
+            return "stereo-direction-mismatch";
+        case GfsdkLightDescStatus::sourceDirectionNotNormalized:
+            return "source-direction-not-normalized";
+        case GfsdkLightDescStatus::colorInvalid:
+            return "color-invalid";
+        case GfsdkLightDescStatus::convertedValuesInvalid:
             return "converted-values-invalid";
         default:
             return "unknown";

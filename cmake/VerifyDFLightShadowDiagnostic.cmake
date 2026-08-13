@@ -336,6 +336,8 @@ function(godrays_verify_dflight_shadow_diagnostic source_path)
       "shadowResourceDiagnosticSnapshot()"
       "DFLight inline producer [{}]"
       "DFLight inline producer base transform [{}]"
+      "assembleGfsdkDirectionalLightDesc(directionalLightSource)"
+      "GFSDK directional LightDesc assembly [{}]"
       "logDFLightShadowDiagnosticSnapshot("
       "installDFLightShadowDiagnostic()"
       "ownsDFLightShadowDiagnosticHook()"

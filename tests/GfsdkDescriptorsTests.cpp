@@ -223,6 +223,78 @@ int main()
         return 13;
     }
 
+    GfsdkDirectionalLightSource lightSource{};
+    lightSource.valid = true;
+    lightSource.eyeDirection[0] = { 0.0f, 0.6f, 0.8f };
+    lightSource.eyeDirection[1] = lightSource.eyeDirection[0];
+    lightSource.color = { 2.0f, 3.0f, 4.0f };
+    const auto lightDescriptor =
+        assembleGfsdkDirectionalLightDesc(lightSource);
+    if (!lightDescriptor.valid ||
+        lightDescriptor.status != GfsdkLightDescStatus::valid ||
+        lightDescriptor.descriptor.type != 0 ||
+        lightDescriptor.descriptor.lightColor != lightSource.color ||
+        lightDescriptor.descriptor.lightToEyeDepth != 5000.0f ||
+        !nearlyEqual(lightDescriptor.sourceDirectionNorm[0], 1.0f) ||
+        !nearlyEqual(lightDescriptor.sourceDirectionNorm[1], 1.0f) ||
+        lightDescriptor.eyeDirectionDifference != 0.0f ||
+        !nearlyEqual(lightDescriptor.assembledDirectionNorm, 1.0f)) {
+        return 30;
+    }
+    for (std::size_t component = 0; component < 3; ++component) {
+        if (!nearlyEqual(
+                lightDescriptor.descriptor.lightDirection[component],
+                lightSource.eyeDirection[0][component])) {
+            return 31;
+        }
+    }
+    if (std::ranges::any_of(
+            lightDescriptor.descriptor.lightToWorld,
+            [](float value) noexcept { return value != 0.0f; }) ||
+        std::ranges::any_of(
+            lightDescriptor.descriptor.typeTail,
+            [](float value) noexcept { return value != 0.0f; })) {
+        return 32;
+    }
+
+    auto invalidLightSource = lightSource;
+    invalidLightSource.valid = false;
+    if (assembleGfsdkDirectionalLightDesc(invalidLightSource).status !=
+        GfsdkLightDescStatus::sourceInvalid) {
+        return 33;
+    }
+
+    auto nonfiniteLightSource = lightSource;
+    nonfiniteLightSource.eyeDirection[0][1] =
+        (std::numeric_limits<float>::quiet_NaN)();
+    if (assembleGfsdkDirectionalLightDesc(nonfiniteLightSource).status !=
+        GfsdkLightDescStatus::sourceValuesInvalid) {
+        return 34;
+    }
+
+    auto mismatchedLightSource = lightSource;
+    mismatchedLightSource.eyeDirection[1] = { 0.0f, -0.6f, 0.8f };
+    if (assembleGfsdkDirectionalLightDesc(mismatchedLightSource).status !=
+        GfsdkLightDescStatus::stereoDirectionMismatch) {
+        return 35;
+    }
+
+    auto nonnormalizedLightSource = lightSource;
+    nonnormalizedLightSource.eyeDirection[0] = { 0.0f, 6.0f, 8.0f };
+    nonnormalizedLightSource.eyeDirection[1] =
+        nonnormalizedLightSource.eyeDirection[0];
+    if (assembleGfsdkDirectionalLightDesc(nonnormalizedLightSource).status !=
+        GfsdkLightDescStatus::sourceDirectionNotNormalized) {
+        return 36;
+    }
+
+    auto invalidColorSource = lightSource;
+    invalidColorSource.color[1] = -1.0f;
+    if (assembleGfsdkDirectionalLightDesc(invalidColorSource).status !=
+        GfsdkLightDescStatus::colorInvalid) {
+        return 37;
+    }
+
     GfsdkDirectionalShadowSource shadowSource{};
     shadowSource.valid = true;
     shadowSource.resourceContractValid = true;

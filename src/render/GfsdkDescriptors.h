@@ -48,6 +48,26 @@ namespace godrays::render
     static_assert(offsetof(GfsdkMediumDesc, sigmaAbsorption) == 0x2C);
     static_assert(sizeof(GfsdkMediumDesc) == 0x38);
 
+    struct GfsdkLightDesc
+    {
+        std::uint32_t type{};
+        std::array<float, 16> lightToWorld{};
+        std::array<float, 3> lightColor{};
+        std::array<float, 3> lightDirection{};
+        float lightToEyeDepth{};
+        std::array<float, 8> typeTail{};
+    };
+
+    static_assert(std::is_standard_layout_v<GfsdkLightDesc>);
+    static_assert(std::is_trivially_copyable_v<GfsdkLightDesc>);
+    static_assert(offsetof(GfsdkLightDesc, type) == 0x00);
+    static_assert(offsetof(GfsdkLightDesc, lightToWorld) == 0x04);
+    static_assert(offsetof(GfsdkLightDesc, lightColor) == 0x44);
+    static_assert(offsetof(GfsdkLightDesc, lightDirection) == 0x50);
+    static_assert(offsetof(GfsdkLightDesc, lightToEyeDepth) == 0x5C);
+    static_assert(offsetof(GfsdkLightDesc, typeTail) == 0x60);
+    static_assert(sizeof(GfsdkLightDesc) == 0x80);
+
     struct GfsdkShadowMapRecord
     {
         std::uint32_t viewportX{};
@@ -130,6 +150,36 @@ namespace godrays::render
         float sourceIntensity{};
     };
 
+    struct GfsdkDirectionalLightSource
+    {
+        bool valid{};
+        std::array<std::array<float, 3>, 2> eyeDirection{};
+        std::array<float, 3> color{};
+    };
+
+    enum class GfsdkLightDescStatus : std::uint32_t
+    {
+        valid,
+        sourceInvalid,
+        sourceValuesInvalid,
+        stereoDirectionMismatch,
+        sourceDirectionNotNormalized,
+        colorInvalid,
+        convertedValuesInvalid
+    };
+
+    struct GfsdkLightDescAssembly
+    {
+        bool valid{};
+        GfsdkLightDescStatus status{
+            GfsdkLightDescStatus::sourceInvalid
+        };
+        GfsdkLightDesc descriptor{};
+        std::array<float, 2> sourceDirectionNorm{};
+        float eyeDirectionDifference{};
+        float assembledDirectionNorm{};
+    };
+
     struct GfsdkDirectionalShadowSource
     {
         bool valid{};
@@ -184,6 +234,12 @@ namespace godrays::render
 
     [[nodiscard]] const char* gfsdkMediumDescStatusName(
         GfsdkMediumDescStatus status) noexcept;
+
+    [[nodiscard]] GfsdkLightDescAssembly assembleGfsdkDirectionalLightDesc(
+        const GfsdkDirectionalLightSource& source) noexcept;
+
+    [[nodiscard]] const char* gfsdkLightDescStatusName(
+        GfsdkLightDescStatus status) noexcept;
 
     [[nodiscard]] GfsdkShadowMapDescAssembly assembleGfsdkShadowMapDesc(
         const GfsdkDirectionalShadowSource& source) noexcept;
