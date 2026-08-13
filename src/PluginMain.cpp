@@ -12,6 +12,7 @@
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticCompositor.h"
 #include "render/StereoSubmission.h"
+#include "runtime/SunbeamsAvailabilityGate.h"
 #include "support/Logger.h"
 
 extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData F4SEPlugin_Version = []() noexcept {
@@ -45,6 +46,8 @@ namespace
 
     void logRendererSnapshot(const char* trigger) noexcept
     {
+        const auto sunbeams =
+            godrays::runtime::sunbeamsAvailabilitySnapshot();
         const auto bootstrap = godrays::render::d3d11BootstrapSnapshot();
         const auto submission =
             godrays::render::stereoSubmissionSnapshot();
@@ -78,6 +81,18 @@ namespace
             godrays::render::capturedD3D11Device());
         const auto gfsdkResourceProbe =
             godrays::render::gfsdkResourceProbeSnapshot();
+        godrays::logging::info(
+            "Sunbeams availability snapshot [{}]: started={}, contract={}, configResolved={}, requested={}, settingRecord={}, availability={}, applications={}, reloads=[accepted={},rejected={}].",
+            trigger ? trigger : "unknown",
+            sunbeams.started,
+            sunbeams.contractValid,
+            sunbeams.configResolved,
+            sunbeams.requested,
+            sunbeams.settingValue,
+            sunbeams.availabilityValue,
+            sunbeams.applications,
+            sunbeams.acceptedReloads,
+            sunbeams.rejectedReloads);
         godrays::render::stageGfsdkDirectionalPassInputs(
             viewerDescriptors,
             godraysData.valid,
@@ -612,6 +627,7 @@ namespace
         if (message->type == F4SE::MessagingInterface::kGameDataReady ||
             message->type == F4SE::MessagingInterface::kPostLoadGame ||
             message->type == F4SE::MessagingInterface::kNewGame) {
+            godrays::runtime::refreshSunbeamsAvailabilityGate();
             (void)godrays::render::prepareShadowResourceDiagnostic();
             (void)godrays::render::runGfsdkContextProbe();
         }
@@ -700,6 +716,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
     const F4SE::LoadInterface* a_f4se) noexcept
 {
     bool listenerRegistered{};
+    bool sunbeamsGateStarted{};
     try {
         if (!a_f4se) {
             return false;
@@ -718,7 +735,17 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
 
+        sunbeamsGateStarted =
+            godrays::runtime::startSunbeamsAvailabilityGate();
+        if (!sunbeamsGateStarted) {
+            godrays::logging::critical(
+                "Verified FO4VR sunbeams availability ownership could not be acquired; refusing to install renderer hooks.");
+            return false;
+        }
+
         if (!godrays::render::installEarlyD3D11Bootstrap()) {
+            godrays::runtime::restoreSunbeamsAvailabilityGate();
+            sunbeamsGateStarted = false;
             godrays::logging::critical(
                 "Verified D3D11 creation-import ownership could not be acquired; refusing a diagnostic-only partial load.");
             return false;
@@ -780,10 +807,15 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
 
     // F4SEVR does not expose listener unregistration. Never let the loader
     // unload a registered callback, an owned IAT hook, or a patched callsite.
-    return listenerRegistered ||
+    const auto residentHooksOwned =
         godrays::render::ownsD3D11CreationImport() ||
         godrays::render::ownsStereoSubmissionHooks() ||
         godrays::render::ownsDepthResourceDiagnosticHook() ||
         godrays::render::ownsShadowResourceDiagnosticHooks() ||
         godrays::render::ownsDFLightShadowDiagnosticHook();
+    if (sunbeamsGateStarted && !listenerRegistered &&
+        !residentHooksOwned) {
+        godrays::runtime::restoreSunbeamsAvailabilityGate();
+    }
+    return listenerRegistered || residentHooksOwned;
 }

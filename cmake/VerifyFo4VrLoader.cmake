@@ -33,7 +33,12 @@ function(godrays_verify_fo4vr_loader source_path)
 
   foreach(required_text IN ITEMS
       "F4SEPlugin_Load"
+      "F4SE::Init(a_f4se, false)"
+      "initializeGodraysDataDiagnostic()"
       "initializeStereoCameraReader()"
+      "startSunbeamsAvailabilityGate()"
+      "restoreSunbeamsAvailabilityGate()"
+      "refreshSunbeamsAvailabilityGate()"
       "installEarlyD3D11Bootstrap()"
       "F4SE::AllocTrampoline(256)"
       "installStereoSubmissionHooks()"
@@ -65,7 +70,13 @@ function(godrays_verify_fo4vr_loader source_path)
 
   string(SUBSTRING "${loader_source}" "${load_start}" -1 load_source)
   string(FIND "${load_source}"
+    "F4SE::Init(a_f4se, false)" init_at)
+  string(FIND "${load_source}"
+    "initializeGodraysDataDiagnostic()" godrays_data_at)
+  string(FIND "${load_source}"
     "initializeStereoCameraReader()" camera_at)
+  string(FIND "${load_source}"
+    "startSunbeamsAvailabilityGate()" sunbeams_at)
   string(FIND "${load_source}"
     "installEarlyD3D11Bootstrap()" bootstrap_at)
   string(FIND "${load_source}"
@@ -80,12 +91,17 @@ function(godrays_verify_fo4vr_loader source_path)
     "installDFLightShadowDiagnostic()" dflight_at)
   string(FIND "${load_source}"
     "RegisterListener(onF4SEMessage)" listener_at)
-  if(camera_at EQUAL -1 OR bootstrap_at EQUAL -1 OR
+  if(init_at EQUAL -1 OR godrays_data_at EQUAL -1 OR
+      camera_at EQUAL -1 OR sunbeams_at EQUAL -1 OR
+      bootstrap_at EQUAL -1 OR
       trampoline_at EQUAL -1 OR
       submission_at EQUAL -1 OR depth_at EQUAL -1 OR
       shadow_at EQUAL -1 OR dflight_at EQUAL -1 OR
       listener_at EQUAL -1 OR
-      bootstrap_at LESS camera_at OR
+      godrays_data_at LESS init_at OR
+      camera_at LESS godrays_data_at OR
+      sunbeams_at LESS camera_at OR
+      bootstrap_at LESS sunbeams_at OR
       trampoline_at LESS bootstrap_at OR
       submission_at LESS trampoline_at OR
       depth_at LESS submission_at OR
@@ -93,7 +109,7 @@ function(godrays_verify_fo4vr_loader source_path)
       dflight_at LESS shadow_at OR
       listener_at LESS dflight_at)
     message(FATAL_ERROR
-      "FO4VR Load contract regression: stereo camera identity, D3D bootstrap, trampoline allocation, stereo hook installation, depth hook installation, shadow hook installation, DFLight hook installation, and listener registration are no longer in their required lifetime-safe order.")
+      "FO4VR Load contract regression: F4SE initialization, Godrays data identity, stereo camera identity, sunbeams gate ownership, D3D bootstrap, trampoline allocation, renderer-hook installation, and listener registration are no longer in their required lifetime-safe order.")
   endif()
 
   if(query_source MATCHES

@@ -19,7 +19,12 @@ bool F4SEPlugin_Query(const Query* a_f4se) {
 set(load_contract [=[
 }
 bool F4SEPlugin_Load() {
+  F4SE::Init(a_f4se, false);
+  initializeGodraysDataDiagnostic();
   initializeStereoCameraReader();
+  startSunbeamsAvailabilityGate();
+  restoreSunbeamsAvailabilityGate();
+  refreshSunbeamsAvailabilityGate();
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
@@ -71,7 +76,12 @@ bool F4SEPlugin_Query(const Query* a_f4se) {
 bool F4SEPlugin_Load() {
   a_f4se->IsEditor();
   REL::Module::IsVR();
+  F4SE::Init(a_f4se, false);
+  initializeGodraysDataDiagnostic();
   initializeStereoCameraReader();
+  startSunbeamsAvailabilityGate();
+  restoreSunbeamsAvailabilityGate();
+  refreshSunbeamsAvailabilityGate();
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
@@ -113,7 +123,12 @@ bool F4SEPlugin_Query(const Query* a_f4se) {
 }
 bool F4SEPlugin_Load() {
   RegisterListener(onF4SEMessage);
+  F4SE::Init(a_f4se, false);
+  initializeGodraysDataDiagnostic();
   initializeStereoCameraReader();
+  startSunbeamsAvailabilityGate();
+  restoreSunbeamsAvailabilityGate();
+  refreshSunbeamsAvailabilityGate();
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installStereoSubmissionHooks();
@@ -140,6 +155,27 @@ execute_process(
 if(listener_order_result EQUAL 0)
   message(FATAL_ERROR
     "Loader validator accepted listener registration before bootstrap ownership")
+endif()
+
+string(REPLACE
+  "  startSunbeamsAvailabilityGate();\n  restoreSunbeamsAvailabilityGate();\n  refreshSunbeamsAvailabilityGate();\n  installEarlyD3D11Bootstrap();"
+  "  installEarlyD3D11Bootstrap();\n  startSunbeamsAvailabilityGate();\n  restoreSunbeamsAvailabilityGate();\n  refreshSunbeamsAvailabilityGate();"
+  sunbeams_order_contract
+  "${load_contract}")
+set(sunbeams_order_fixture
+  "${VALIDATOR_WORK_DIR}/sunbeams_order.cpp")
+file(WRITE "${sunbeams_order_fixture}"
+  "${query_contract}${sunbeams_order_contract}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DLOADER_SOURCE=${sunbeams_order_fixture}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE sunbeams_order_result
+  OUTPUT_VARIABLE sunbeams_order_output
+  ERROR_VARIABLE sunbeams_order_error)
+if(sunbeams_order_result EQUAL 0)
+  message(FATAL_ERROR
+    "Loader validator accepted sunbeams gate ownership after renderer interception")
 endif()
 
 string(REPLACE
