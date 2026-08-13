@@ -82,12 +82,13 @@ namespace
         const auto gfsdkResourceProbe =
             godrays::render::gfsdkResourceProbeSnapshot();
         godrays::logging::info(
-            "Sunbeams availability snapshot [{}]: started={}, contract={}, configResolved={}, requested={}, settingRecord={}, availability={}, applications={}, reloads=[accepted={},rejected={}].",
+            "Sunbeams availability snapshot [{}]: started={}, contract={}, configResolved={}, requested={}, stereoDiagnosticOverlay={}, settingRecord={}, availability={}, applications={}, reloads=[accepted={},rejected={}].",
             trigger ? trigger : "unknown",
             sunbeams.started,
             sunbeams.contractValid,
             sunbeams.configResolved,
             sunbeams.requested,
+            sunbeams.stereoDiagnosticOverlayRequested,
             sunbeams.settingValue,
             sunbeams.availabilityValue,
             sunbeams.applications,
@@ -159,7 +160,7 @@ namespace
             gfsdkResourceProbe.reportCompleted,
             gfsdkResourceProbe.reportQueueFailures);
         godrays::logging::info(
-            "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}; diagnostic initialized={}, initFailed={}, attempts={}, draws={}, failures={}, shadow=[ready={},draws={}], target={}x{}, format={}, result=0x{:08X}.",
+            "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}; diagnostic enabled={}, initialized={}, initFailed={}, attempts={}, suppressed={}, draws={}, failures={}, shadow=[ready={},draws={}], target={}x{}, format={}, result=0x{:08X}.",
             trigger ? trigger : "unknown",
             submission.installed,
             submission.fullCallOwned,
@@ -168,9 +169,11 @@ namespace
             submission.fullCallsite,
             submission.specialCallsite,
             submission.submitTarget,
+            diagnostic.enabled,
             diagnostic.initialized,
             diagnostic.initializationFailed,
             diagnostic.renderAttempts,
+            diagnostic.suppressedDraws,
             diagnostic.successfulDraws,
             diagnostic.failedDraws,
             diagnostic.shadowResourceReady,
@@ -628,6 +631,10 @@ namespace
             message->type == F4SE::MessagingInterface::kPostLoadGame ||
             message->type == F4SE::MessagingInterface::kNewGame) {
             godrays::runtime::refreshSunbeamsAvailabilityGate();
+            const auto sunbeams =
+                godrays::runtime::sunbeamsAvailabilitySnapshot();
+            godrays::render::setStereoDiagnosticOverlayEnabled(
+                sunbeams.stereoDiagnosticOverlayRequested);
             (void)godrays::render::prepareShadowResourceDiagnostic();
             (void)godrays::render::runGfsdkContextProbe();
         }
@@ -742,6 +749,9 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 "Verified FO4VR sunbeams availability ownership could not be acquired; refusing to install renderer hooks.");
             return false;
         }
+        godrays::render::setStereoDiagnosticOverlayEnabled(
+            godrays::runtime::sunbeamsAvailabilitySnapshot()
+                .stereoDiagnosticOverlayRequested);
 
         if (!godrays::render::installEarlyD3D11Bootstrap()) {
             godrays::runtime::restoreSunbeamsAvailabilityGate();

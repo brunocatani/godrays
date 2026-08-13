@@ -42,6 +42,8 @@ function(godrays_verify_sunbeams_availability_gate
       "moduleBase_ + sunbeamsSettingRecordRva + 8"
       "moduleBase_ + sunbeamsAvailabilityRva"
       "activePolicy_.enabled"
+      "activePolicy_.stereoDiagnosticOverlay"
+      "bShowStereoDiagnosticOverlay"
       "FOLDERID_Documents"
       "L\"My Games\" / L\"Fallout4VR\""
       "L\"FO4VRGodrays.ini\""
@@ -97,14 +99,27 @@ function(godrays_verify_sunbeams_availability_gate
       "Sunbeams availability contract regression: startup capability must be preserved before requested availability is applied")
   endif()
 
-  string(FIND "${loader}" "F4SE::Init(a_f4se, false)" init_at)
   string(FIND "${loader}"
-    "startSunbeamsAvailabilityGate()" gate_at)
-  string(FIND "${loader}" "installEarlyD3D11Bootstrap()" bootstrap_at)
-  if(init_at EQUAL -1 OR gate_at EQUAL -1 OR bootstrap_at EQUAL -1 OR
-      NOT init_at LESS gate_at OR NOT gate_at LESS bootstrap_at)
+    "extern \"C\" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load("
+    load_at)
+  if(load_at EQUAL -1)
     message(FATAL_ERROR
-      "Sunbeams availability contract regression: gate must start after F4SE initialization and before renderer interception")
+      "Sunbeams availability contract regression: F4SEPlugin_Load could not be isolated")
+  endif()
+  string(SUBSTRING "${loader}" ${load_at} -1 load_source)
+  string(FIND "${load_source}" "F4SE::Init(a_f4se, false)" init_at)
+  string(FIND "${load_source}"
+    "startSunbeamsAvailabilityGate()" gate_at)
+  string(FIND "${load_source}"
+    "setStereoDiagnosticOverlayEnabled(" overlay_policy_at)
+  string(FIND "${load_source}"
+    "installEarlyD3D11Bootstrap()" bootstrap_at)
+  if(init_at EQUAL -1 OR gate_at EQUAL -1 OR overlay_policy_at EQUAL -1 OR
+      bootstrap_at EQUAL -1 OR NOT init_at LESS gate_at OR
+      NOT gate_at LESS overlay_policy_at OR
+      NOT overlay_policy_at LESS bootstrap_at)
+    message(FATAL_ERROR
+      "Sunbeams availability contract regression: gate and diagnostic policy must publish after F4SE initialization and before renderer interception")
   endif()
 endfunction()
 

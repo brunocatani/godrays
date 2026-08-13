@@ -66,7 +66,8 @@ namespace godrays::config
         try {
             SunbeamsPolicy policy;
             std::string section;
-            bool assigned{};
+            bool sunbeamsAssigned{};
+            bool stereoOverlayAssigned{};
             std::size_t lineNumber{};
             std::size_t cursor{};
 
@@ -115,26 +116,39 @@ namespace godrays::config
                 if (key.empty() || value.empty()) {
                     return reject(lineNumber, "empty key or value");
                 }
-                if (section != "display") {
+                if (section != "display" && section != "diagnostics") {
                     continue;
                 }
-                if (key != "busesunbeams") {
+                const auto sunbeamsKey = section == "display" &&
+                    key == "busesunbeams";
+                const auto stereoOverlayKey = section == "diagnostics" &&
+                    key == "bshowstereodiagnosticoverlay";
+                if (!sunbeamsKey && !stereoOverlayKey) {
                     return reject(
                         lineNumber,
-                        "unknown managed key 'display." + key + "'");
+                        "unknown managed key '" + section + "." + key + "'");
                 }
+                auto& assigned = sunbeamsKey ? sunbeamsAssigned :
+                    stereoOverlayAssigned;
                 if (assigned) {
                     return reject(
                         lineNumber,
-                        "duplicate managed key 'display.busesunbeams'");
+                        "duplicate managed key '" + section + "." + key + "'");
                 }
                 const auto parsed = parseBoolean(value);
                 if (!parsed) {
                     return reject(
                         lineNumber,
-                        "bUseSunbeams must be 0/1, true/false, yes/no, or on/off");
+                        (sunbeamsKey ? "bUseSunbeams" :
+                            "bShowStereoDiagnosticOverlay") +
+                            std::string{
+                                " must be 0/1, true/false, yes/no, or on/off" });
                 }
-                policy.enabled = *parsed;
+                if (sunbeamsKey) {
+                    policy.enabled = *parsed;
+                } else {
+                    policy.stereoDiagnosticOverlay = *parsed;
+                }
                 assigned = true;
             }
 
@@ -154,6 +168,11 @@ namespace godrays::config
 
 [Display]
 bUseSunbeams=1
+
+[Diagnostics]
+# Draws the red/green stereo classification over the submitted VR image.
+# Keep disabled while evaluating native Godrays.
+bShowStereoDiagnosticOverlay=0
 )ini";
     }
 }

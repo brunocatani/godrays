@@ -8,9 +8,11 @@ namespace godrays::render
 {
     struct StereoDiagnosticSnapshot
     {
+        bool enabled{};
         bool initialized{};
         bool initializationFailed{};
         std::uint64_t renderAttempts{};
+        std::uint64_t suppressedDraws{};
         std::uint64_t successfulDraws{};
         std::uint64_t failedDraws{};
         std::uint64_t shadowSampleDraws{};
@@ -21,6 +23,7 @@ namespace godrays::render
         std::int32_t lastResult{};
     };
 
+    void setStereoDiagnosticOverlayEnabled(bool enabled) noexcept;
     void renderStereoDiagnostic(ID3D11Texture2D* texture) noexcept;
     [[nodiscard]] StereoDiagnosticSnapshot stereoDiagnosticSnapshot() noexcept;
 }

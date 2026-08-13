@@ -110,13 +110,23 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
 
   foreach(required_text IN ITEMS
       "runGfsdkResourceProbeOnRendererThread("
-      "state.context.Get()")
+      "capturedD3D11Context()")
     string(FIND "${compositor_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "GFSDK resource probe regression: compositor boundary '${required_text}' is absent from ${compositor_path}")
     endif()
   endforeach()
+
+  string(FIND "${compositor_source}"
+    "runGfsdkResourceProbeOnRendererThread(" renderer_probe_at)
+  string(FIND "${compositor_source}"
+    "overlayEnabled.load(std::memory_order_acquire)" overlay_gate_at)
+  if(renderer_probe_at EQUAL -1 OR overlay_gate_at EQUAL -1 OR
+      NOT renderer_probe_at LESS overlay_gate_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: renderer-thread probe must run before the optional visual-overlay gate")
+  endif()
 
   foreach(required_text IN ITEMS
       "stageGfsdkResourceProbe("

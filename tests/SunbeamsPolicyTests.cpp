@@ -16,6 +16,7 @@ namespace
         const auto parsed = godrays::config::parseSunbeamsPolicy("");
         require(parsed.policy.has_value());
         require(parsed.policy->enabled);
+        require(!parsed.policy->stereoDiagnosticOverlay);
     }
 
     void testTemplateRoundTrips()
@@ -24,6 +25,26 @@ namespace
             godrays::config::sunbeamsPolicyTemplate());
         require(parsed.policy.has_value());
         require(parsed.policy->enabled);
+        require(!parsed.policy->stereoDiagnosticOverlay);
+    }
+
+    void testStereoDiagnosticOverlayIsIndependent()
+    {
+        const auto enabled = godrays::config::parseSunbeamsPolicy(
+            "[Display]\nbUseSunbeams=0\n"
+            "[Diagnostics]\nbShowStereoDiagnosticOverlay=ON\n");
+        require(enabled.policy.has_value());
+        require(!enabled.policy->enabled);
+        require(enabled.policy->stereoDiagnosticOverlay);
+
+        const auto duplicate = godrays::config::parseSunbeamsPolicy(
+            "[Diagnostics]\nbShowStereoDiagnosticOverlay=0\n"
+            "bShowStereoDiagnosticOverlay=1\n");
+        require(!duplicate.policy.has_value());
+
+        const auto invalid = godrays::config::parseSunbeamsPolicy(
+            "[Diagnostics]\nbShowStereoDiagnosticOverlay=maybe\n");
+        require(!invalid.policy.has_value());
     }
 
     void testBooleanFormsAndCaseAreAccepted()
@@ -58,7 +79,7 @@ namespace
     void testUnrelatedSectionsAreIgnored()
     {
         const auto parsed = godrays::config::parseSunbeamsPolicy(
-            "[Diagnostics]\nLogLevel=trace\n[Display]\nbUseSunbeams=1\n");
+            "[Unrelated]\nLogLevel=trace\n[Display]\nbUseSunbeams=1\n");
         require(parsed.policy.has_value());
         require(parsed.policy->enabled);
     }
@@ -69,6 +90,7 @@ int main()
     testDefaultIsEnabled();
     testTemplateRoundTrips();
     testBooleanFormsAndCaseAreAccepted();
+    testStereoDiagnosticOverlayIsIndependent();
     testInvalidManagedValuesAreRejectedTransactionally();
     testUnrelatedSectionsAreIgnored();
     return EXIT_SUCCESS;

@@ -41,6 +41,11 @@ function(godrays_verify_stereo_diagnostic guard_path diagnostic_path shader_path
   endforeach()
 
   foreach(required_text IN ITEMS
+      "std::atomic<bool> overlayEnabled{}"
+      "setStereoDiagnosticOverlayEnabled("
+      "overlayEnabled.store(enabled, std::memory_order_release)"
+      "overlayEnabled.load(std::memory_order_acquire)"
+      "suppressedDraws.fetch_add(1, std::memory_order_relaxed)"
       "releaseClassInstances"
       "d3d11BootstrapSnapshot()"
       "bootstrap.deviceCaptured"

@@ -9,6 +9,7 @@ namespace godrays::config
     struct SunbeamsPolicy final
     {
         bool enabled{ true };
+        bool stereoDiagnosticOverlay{};
 
         [[nodiscard]] bool operator==(
             const SunbeamsPolicy&) const noexcept = default;

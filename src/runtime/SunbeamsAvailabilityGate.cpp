@@ -149,6 +149,8 @@ namespace godrays::runtime
                     .contractValid = contractValid_,
                     .configResolved = !configPath_.empty(),
                     .requested = activePolicy_.enabled,
+                    .stereoDiagnosticOverlayRequested =
+                        activePolicy_.stereoDiagnosticOverlay,
                     .applications = applications_,
                     .acceptedReloads = acceptedReloads_,
                     .rejectedReloads = rejectedReloads_,
@@ -384,8 +386,9 @@ namespace godrays::runtime
                     ++acceptedReloads_;
                     if (force || changed) {
                         logging::info(
-                            "Accepted FO4VRGodrays.ini sunbeams policy: bUseSunbeams={}.",
-                            activePolicy_.enabled);
+                            "Accepted FO4VRGodrays.ini policy: bUseSunbeams={}, bShowStereoDiagnosticOverlay={}.",
+                            activePolicy_.enabled,
+                            activePolicy_.stereoDiagnosticOverlay);
                     }
                 } catch (const std::exception& error) {
                     publishRejection(error.what());

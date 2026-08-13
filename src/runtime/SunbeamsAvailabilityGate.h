@@ -10,6 +10,7 @@ namespace godrays::runtime
         bool contractValid{};
         bool configResolved{};
         bool requested{};
+        bool stereoDiagnosticOverlayRequested{};
         bool settingValue{};
         bool availabilityValue{};
         std::uint64_t applications{};

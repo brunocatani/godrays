@@ -76,9 +76,11 @@ namespace godrays::render
         }
 
         std::atomic<std::uint64_t> renderAttempts{};
+        std::atomic<std::uint64_t> suppressedDraws{};
         std::atomic<std::uint64_t> successfulDraws{};
         std::atomic<std::uint64_t> failedDraws{};
         std::atomic<std::uint64_t> shadowSampleDraws{};
+        std::atomic<bool> overlayEnabled{};
 
         [[nodiscard]] DXGI_FORMAT renderTargetFormat(
             DXGI_FORMAT format) noexcept
@@ -452,6 +454,11 @@ namespace godrays::render
         }
     }
 
+    void setStereoDiagnosticOverlayEnabled(const bool enabled) noexcept
+    {
+        overlayEnabled.store(enabled, std::memory_order_release);
+    }
+
     void renderStereoDiagnostic(ID3D11Texture2D* texture) noexcept
     {
         renderAttempts.fetch_add(1, std::memory_order_relaxed);
@@ -461,6 +468,13 @@ namespace godrays::render
         }
 
         try {
+            (void)runGfsdkResourceProbeOnRendererThread(
+                capturedD3D11Context());
+            if (!overlayEnabled.load(std::memory_order_acquire)) {
+                suppressedDraws.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
+
             auto& state = runtime();
             std::scoped_lock lock(state.mutex);
             if (!initialize(state, texture)) {
@@ -474,9 +488,6 @@ namespace godrays::render
                 reportDrawFailure(state, "submitted texture is not a usable render target");
                 return;
             }
-
-            (void)runGfsdkResourceProbeOnRendererThread(
-                state.context.Get());
 
             const auto depth = acquireDepthForSubmittedTarget(
                 texture,
@@ -659,9 +670,12 @@ namespace godrays::render
         auto& state = runtime();
         std::scoped_lock lock(state.mutex);
         return {
+            .enabled = overlayEnabled.load(std::memory_order_acquire),
             .initialized = state.initialized,
             .initializationFailed = state.initializationFailed,
             .renderAttempts = renderAttempts.load(std::memory_order_relaxed),
+            .suppressedDraws = suppressedDraws.load(
+                std::memory_order_relaxed),
             .successfulDraws = successfulDraws.load(std::memory_order_relaxed),
             .failedDraws = failedDraws.load(std::memory_order_relaxed),
             .shadowSampleDraws = shadowSampleDraws.load(

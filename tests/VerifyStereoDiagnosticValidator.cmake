@@ -19,6 +19,37 @@ file(READ "${DIAGNOSTIC_SOURCE}" valid_source)
 file(READ "${SHADER_SOURCE}" valid_shader_source)
 
 string(REPLACE
+  "overlayEnabled.load(std::memory_order_acquire)"
+  "true"
+  missing_overlay_gate_source
+  "${valid_source}")
+if(missing_overlay_gate_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing stereo-overlay gate fixture")
+endif()
+set(missing_overlay_gate_fixture
+  "${VALIDATOR_WORK_DIR}/missing_stereo_overlay_gate.cpp")
+file(WRITE "${missing_overlay_gate_fixture}"
+  "${missing_overlay_gate_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DD3D11_STATE_GUARD_SOURCE=${GUARD_SOURCE}"
+    "-DSTEREO_DIAGNOSTIC_SOURCE=${missing_overlay_gate_fixture}"
+    "-DSTEREO_DIAGNOSTIC_SHADER_SOURCE=${SHADER_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE overlay_gate_validator_result
+  OUTPUT_VARIABLE overlay_gate_validator_output
+  ERROR_VARIABLE overlay_gate_validator_error)
+string(FIND "${overlay_gate_validator_error}"
+  "overlayEnabled.load(std::memory_order_acquire)"
+  expected_overlay_gate_rejection_at)
+if(overlay_gate_validator_result EQUAL 0 OR
+    expected_overlay_gate_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Stereo diagnostic validator did not reject removal of its runtime overlay gate")
+endif()
+
+string(REPLACE
   "acquireDFLightGpuBoundShadowResource("
   "acquireQualifiedDFLightShadowResource("
   packet_resource_fallback_source
