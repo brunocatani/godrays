@@ -6,6 +6,7 @@
 #include "render/D3D11StateGuard.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/DepthResourceDiagnostic.h"
+#include "render/GfsdkResourceProbe.h"
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticShaders.h"
 #include "support/Logger.h"
@@ -473,6 +474,9 @@ namespace godrays::render
                 reportDrawFailure(state, "submitted texture is not a usable render target");
                 return;
             }
+
+            (void)runGfsdkResourceProbeOnRendererThread(
+                state.context.Get());
 
             const auto depth = acquireDepthForSubmittedTarget(
                 texture,

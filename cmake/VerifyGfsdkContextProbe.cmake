@@ -5,24 +5,16 @@ function(godrays_verify_gfsdk_context_probe source_path)
 
   file(READ "${source_path}" probe_source)
   foreach(required_text IN ITEMS
-      "expectedLibraryVersion = 0x00010002"
-      "expectedLibraryBytes = 348160"
-      "GFSDK_GodraysLib.x64.dll"
-      "GFSDK_GodraysLib_GetVersion"
-      "GFSDK_GodraysLib_OpenDX"
-      "GFSDK_GodraysLib_Close"
-      "GetModuleFileNameW("
-      ".parent_path()"
-      "std::filesystem::file_size("
-      "LoadLibraryExW("
-      "LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR"
-      "LOAD_LIBRARY_SEARCH_DEFAULT_DIRS"
+      "GfsdkLibrary library;"
+      "if (!library.load())"
+      "gfsdkExpectedLibraryBytes"
+      "const auto& api = library.api()"
       "capturedD3D11Device()"
-      "const auto firstOpenStatus = openDx("
-      "const auto secondOpenStatus = openDx("
+      "const auto firstOpenStatus = api.openDx("
+      "const auto secondOpenStatus = api.openDx("
       "firstContext == secondContext"
-      "const auto secondCloseStatus = close(secondContext)"
-      "close(firstContext)"
+      "const auto secondCloseStatus = api.close(secondContext)"
+      "api.close(firstContext)"
       "No accumulation or frame rendering was entered")
     string(FIND "${probe_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -32,11 +24,13 @@ function(godrays_verify_gfsdk_context_probe source_path)
   endforeach()
 
   foreach(forbidden_text IN ITEMS
-      "GFSDK_GodraysLib_BeginAccumulation"
-      "GFSDK_GodraysLib_GetInternalDepth"
-      "GFSDK_GodraysLib_RenderVolume"
-      "GFSDK_GodraysLib_EndAccumulation"
-      "GFSDK_GodraysLib_ApplyLighting"
+      ".beginAccumulation("
+      ".getInternalDepth("
+      ".renderVolume("
+      ".endAccumulation("
+      ".applyLighting("
+      "LoadLibraryExW("
+      "GetProcAddress("
       "CreateThread("
       "std::thread")
     string(FIND "${probe_source}" "${forbidden_text}" found_at)

@@ -5,6 +5,7 @@
 #include "render/DepthResourceDiagnostic.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GfsdkDescriptors.h"
+#include "render/GfsdkResourceProbe.h"
 #include "render/GodraysDataDiagnostic.h"
 #include "render/GfsdkContextProbe.h"
 #include "render/ShadowResourceDiagnostic.h"
@@ -70,6 +71,13 @@ namespace
                 diagnostic.targetHeight);
         const auto mediumDescriptor =
             godrays::render::assembleGfsdkMediumDesc(godraysData);
+        godrays::render::stageGfsdkResourceProbe(
+            viewerDescriptors,
+            mediumDescriptor);
+        (void)godrays::render::prepareGfsdkResourceProbe(
+            godrays::render::capturedD3D11Device());
+        const auto gfsdkResourceProbe =
+            godrays::render::gfsdkResourceProbeSnapshot();
         godrays::render::stageGfsdkDirectionalPassInputs(
             viewerDescriptors,
             godraysData.valid,
@@ -109,6 +117,32 @@ namespace
             gfsdkProbe.secondCloseStatus,
             gfsdkProbe.firstCloseStatus,
             gfsdkProbe.win32Error);
+        godrays::logging::info(
+            "GFSDK internal-depth probe snapshot [{}]: staged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, report=[queued={},completed={},failures={}].",
+            trigger ? trigger : "unknown",
+            gfsdkResourceProbe.staged,
+            gfsdkResourceProbe.prepared,
+            gfsdkResourceProbe.attempted,
+            gfsdkResourceProbe.completed,
+            gfsdkResourceProbe.succeeded,
+            godrays::render::gfsdkResourceProbeStatusName(
+                gfsdkResourceProbe.status),
+            godrays::render::gfsdkLibraryStatusName(
+                gfsdkResourceProbe.libraryStatus),
+            gfsdkResourceProbe.libraryVersion,
+            gfsdkResourceProbe.libraryVersionStatus,
+            gfsdkResourceProbe.stateIsolationReady,
+            static_cast<std::uint32_t>(
+                gfsdkResourceProbe.stateIsolationResult),
+            gfsdkResourceProbe.openStatus[0],
+            gfsdkResourceProbe.openStatus[1],
+            gfsdkResourceProbe.closeStatus[1],
+            gfsdkResourceProbe.closeStatus[0],
+            static_cast<std::uint32_t>(
+                gfsdkResourceProbe.resourceCreationResult),
+            gfsdkResourceProbe.reportQueued,
+            gfsdkResourceProbe.reportCompleted,
+            gfsdkResourceProbe.reportQueueFailures);
         godrays::logging::info(
             "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}; diagnostic initialized={}, initFailed={}, attempts={}, draws={}, failures={}, shadow=[ready={},draws={}], target={}x{}, format={}, result=0x{:08X}.",
             trigger ? trigger : "unknown",

@@ -3,53 +3,15 @@
 #include "render/GfsdkContextProbe.h"
 
 #include "render/D3D11Bootstrap.h"
+#include "render/GfsdkApi.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
-
-#include <array>
-#include <filesystem>
 
 namespace godrays::render
 {
     namespace
     {
-        constexpr std::uint32_t expectedLibraryVersion = 0x00010002;
-        constexpr std::uintmax_t expectedLibraryBytes = 348160;
-        constexpr wchar_t libraryFileName[] = L"GFSDK_GodraysLib.x64.dll";
-        constexpr char getVersionExport[] =
-            "?GFSDK_GodraysLib_GetVersion@@YA?AW4GFSDK_GodraysLib_Status@@PEAI@Z";
-        constexpr char openDxExport[] =
-            "?GFSDK_GodraysLib_OpenDX@@YA?AW4GFSDK_GodraysLib_Status@@IPEAPEAUGFSDK_GodraysLib_Ctx@@QEAUID3D11Device@@IPEAUgfsdk_new_delete_t@@@Z";
-        constexpr char closeExport[] =
-            "?GFSDK_GodraysLib_Close@@YA?AW4GFSDK_GodraysLib_Status@@PEAUGFSDK_GodraysLib_Ctx@@@Z";
-        constexpr std::int32_t gfsdkSuccess = 0;
-
-        using GetVersion = std::int32_t (*)(std::uint32_t* version);
-        using OpenDx = std::int32_t (*)(
-            std::uint32_t version,
-            void** context,
-            ID3D11Device* device,
-            std::uint32_t flags,
-            void* allocator);
-        using Close = std::int32_t (*)(void* context);
-
-        struct ModuleOwner
-        {
-            HMODULE value{};
-
-            ~ModuleOwner()
-            {
-                if (value) {
-                    (void)FreeLibrary(value);
-                }
-            }
-
-            ModuleOwner(const ModuleOwner&) = delete;
-            ModuleOwner& operator=(const ModuleOwner&) = delete;
-            ModuleOwner() = default;
-        };
-
         std::atomic_bool probeRunning{};
         std::atomic_bool probeAttempted{};
         std::atomic_bool probeCompleted{};
@@ -79,23 +41,24 @@ namespace godrays::render
             probeCompleted.store(completed, std::memory_order_release);
         }
 
-        [[nodiscard]] std::filesystem::path gameRootLibraryPath() noexcept
+        [[nodiscard]] GfsdkContextProbeStatus probeStatusForLibrary(
+            GfsdkLibraryStatus status) noexcept
         {
-            std::array<wchar_t, 32768> executablePath{};
-            const auto length = GetModuleFileNameW(
-                nullptr,
-                executablePath.data(),
-                static_cast<DWORD>(executablePath.size()));
-            if (length == 0 || length >= executablePath.size()) {
-                observedWin32Error.store(
-                    GetLastError(),
-                    std::memory_order_relaxed);
-                return {};
+            switch (status) {
+            case GfsdkLibraryStatus::pathUnavailable:
+                return GfsdkContextProbeStatus::pathUnavailable;
+            case GfsdkLibraryStatus::fileIdentityMismatch:
+                return GfsdkContextProbeStatus::fileIdentityMismatch;
+            case GfsdkLibraryStatus::exportsMissing:
+                return GfsdkContextProbeStatus::exportsMissing;
+            case GfsdkLibraryStatus::versionMismatch:
+                return GfsdkContextProbeStatus::versionMismatch;
+            case GfsdkLibraryStatus::loadFailed:
+            case GfsdkLibraryStatus::notLoaded:
+            case GfsdkLibraryStatus::loaded:
+            default:
+                return GfsdkContextProbeStatus::loadFailed;
             }
-            return std::filesystem::path(
-                executablePath.data(),
-                executablePath.data() + length).parent_path() /
-                libraryFileName;
         }
     }
 
@@ -122,73 +85,41 @@ namespace godrays::render
         }
         probeAttempted.store(true, std::memory_order_release);
 
-        const auto libraryPath = gameRootLibraryPath();
-        if (libraryPath.empty()) {
-            publishStatus(GfsdkContextProbeStatus::pathUnavailable, true, false);
-            probeRunning.store(false, std::memory_order_release);
-            return false;
-        }
-
-        std::error_code fileError;
-        const auto fileBytes = std::filesystem::file_size(
-            libraryPath,
-            fileError);
-        if (fileError || fileBytes != expectedLibraryBytes) {
-            publishStatus(
-                GfsdkContextProbeStatus::fileIdentityMismatch,
-                true,
-                false);
+        GfsdkLibrary library;
+        if (!library.load()) {
+            observedLibraryVersion.store(
+                library.version(),
+                std::memory_order_relaxed);
+            observedVersionStatus.store(
+                library.versionStatus(),
+                std::memory_order_relaxed);
+            observedWin32Error.store(
+                library.win32Error(),
+                std::memory_order_relaxed);
+            const auto status = probeStatusForLibrary(library.status());
+            publishStatus(status, true, false);
             logging::error(
-                "GFSDK feasibility probe rejected '{}': size={} bytes, expected={} bytes, fileError={}",
-                libraryPath.string(),
-                fileError ? 0 : fileBytes,
-                expectedLibraryBytes,
-                fileError.value());
+                "GFSDK feasibility probe rejected '{}': libraryStatus={}, size={} bytes, expected={} bytes, version=0x{:08X}/status={}, win32Error={}.",
+                library.path().string(),
+                gfsdkLibraryStatusName(library.status()),
+                library.fileBytes(),
+                gfsdkExpectedLibraryBytes,
+                library.version(),
+                library.versionStatus(),
+                library.win32Error());
             probeRunning.store(false, std::memory_order_release);
             return false;
         }
-
-        ModuleOwner module;
-        module.value = LoadLibraryExW(
-            libraryPath.c_str(),
-            nullptr,
-            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
-                LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-        if (!module.value) {
-            observedWin32Error.store(GetLastError(), std::memory_order_relaxed);
-            publishStatus(GfsdkContextProbeStatus::loadFailed, true, false);
-            probeRunning.store(false, std::memory_order_release);
-            return false;
-        }
-
-        const auto getVersion = reinterpret_cast<GetVersion>(
-            GetProcAddress(module.value, getVersionExport));
-        const auto openDx = reinterpret_cast<OpenDx>(
-            GetProcAddress(module.value, openDxExport));
-        const auto close = reinterpret_cast<Close>(
-            GetProcAddress(module.value, closeExport));
-        if (!getVersion || !openDx || !close) {
-            observedWin32Error.store(GetLastError(), std::memory_order_relaxed);
-            publishStatus(GfsdkContextProbeStatus::exportsMissing, true, false);
-            probeRunning.store(false, std::memory_order_release);
-            return false;
-        }
-
-        std::uint32_t libraryVersion{};
-        const auto versionStatus = getVersion(&libraryVersion);
+        const auto& api = library.api();
+        const auto libraryVersion = library.version();
+        const auto versionStatus = library.versionStatus();
         observedLibraryVersion.store(libraryVersion, std::memory_order_relaxed);
         observedVersionStatus.store(versionStatus, std::memory_order_relaxed);
-        if (versionStatus != gfsdkSuccess ||
-            libraryVersion != expectedLibraryVersion) {
-            publishStatus(GfsdkContextProbeStatus::versionMismatch, true, false);
-            probeRunning.store(false, std::memory_order_release);
-            return false;
-        }
 
         void* firstContext{};
         void* secondContext{};
-        const auto firstOpenStatus = openDx(
-            expectedLibraryVersion,
+        const auto firstOpenStatus = api.openDx(
+            gfsdkExpectedLibraryVersion,
             &firstContext,
             device,
             0,
@@ -202,7 +133,7 @@ namespace godrays::render
         if (firstOpenStatus != gfsdkSuccess || !firstContext) {
             if (firstContext) {
                 observedFirstCloseStatus.store(
-                    close(firstContext),
+                    api.close(firstContext),
                     std::memory_order_relaxed);
             }
             publishStatus(GfsdkContextProbeStatus::firstOpenFailed, true, false);
@@ -210,8 +141,8 @@ namespace godrays::render
             return false;
         }
 
-        const auto secondOpenStatus = openDx(
-            expectedLibraryVersion,
+        const auto secondOpenStatus = api.openDx(
+            gfsdkExpectedLibraryVersion,
             &secondContext,
             device,
             0,
@@ -225,11 +156,11 @@ namespace godrays::render
         if (secondOpenStatus != gfsdkSuccess || !secondContext) {
             if (secondContext) {
                 observedSecondCloseStatus.store(
-                    close(secondContext),
+                    api.close(secondContext),
                     std::memory_order_relaxed);
             }
             observedFirstCloseStatus.store(
-                close(firstContext),
+                api.close(firstContext),
                 std::memory_order_relaxed);
             publishStatus(GfsdkContextProbeStatus::secondOpenFailed, true, false);
             probeRunning.store(false, std::memory_order_release);
@@ -237,12 +168,12 @@ namespace godrays::render
         }
 
         const auto aliased = firstContext == secondContext;
-        const auto secondCloseStatus = close(secondContext);
+        const auto secondCloseStatus = api.close(secondContext);
         // Do not double-close an aliased opaque identity. Aliasing already
         // rejects independent eye-local ownership and the process is retained.
         const auto firstCloseStatus = aliased ?
             secondCloseStatus :
-            close(firstContext);
+            api.close(firstContext);
         observedSecondCloseStatus.store(
             secondCloseStatus,
             std::memory_order_relaxed);

@@ -29,14 +29,14 @@ function(expect_gfsdk_rejection fixture_name source expected_text)
 endfunction()
 
 string(REPLACE
-  "const auto secondOpenStatus = openDx("
+  "const auto secondOpenStatus = api.openDx("
   "const auto secondOpenStatus = removedSecondOpen("
   missing_second_context_source
   "${valid_source}")
 expect_gfsdk_rejection(
   "missing_second_context"
   "${missing_second_context_source}"
-  "secondOpenStatus = openDx")
+  "secondOpenStatus = api.openDx")
 
 string(REPLACE
   "firstContext == secondContext"
@@ -49,8 +49,8 @@ expect_gfsdk_rejection(
   "firstContext == secondContext")
 
 set(rendering_entry_source
-  "${valid_source}\n// GFSDK_GodraysLib_BeginAccumulation")
+  "${valid_source}\n// .beginAccumulation(")
 expect_gfsdk_rejection(
   "rendering_entry_added"
   "${rendering_entry_source}"
-  "GFSDK_GodraysLib_BeginAccumulation")
+  ".beginAccumulation(")

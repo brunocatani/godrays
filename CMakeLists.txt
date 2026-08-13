@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.47)
+set(VERSION 0.17.48)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -58,8 +58,12 @@ set(D3D11_STATE_GUARD_SOURCE "${SOURCE_DIR}/render/D3D11StateGuard.cpp")
 set(DEPTH_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/DepthResourceDiagnostic.cpp")
 set(GODRAYS_DATA_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/GodraysDataDiagnostic.cpp")
 set(GFSDK_CONTEXT_PROBE_SOURCE "${SOURCE_DIR}/render/GfsdkContextProbe.cpp")
+set(GFSDK_API_SOURCE "${SOURCE_DIR}/render/GfsdkApi.cpp")
+set(GFSDK_API_HEADER "${SOURCE_DIR}/render/GfsdkApi.h")
 set(GFSDK_DESCRIPTORS_SOURCE "${SOURCE_DIR}/render/GfsdkDescriptors.cpp")
 set(GFSDK_DESCRIPTORS_HEADER "${SOURCE_DIR}/render/GfsdkDescriptors.h")
+set(GFSDK_RESOURCE_PROBE_SOURCE "${SOURCE_DIR}/render/GfsdkResourceProbe.cpp")
+set(GFSDK_RESOURCE_PROBE_HEADER "${SOURCE_DIR}/render/GfsdkResourceProbe.h")
 set(SHADOW_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/ShadowResourceDiagnostic.cpp")
 set(DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/DFLightShadowDiagnostic.cpp")
 set(STEREO_CAMERA_SOURCE "${SOURCE_DIR}/render/StereoCamera.cpp")
@@ -72,7 +76,9 @@ include("${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake")
 include("${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyGodraysDataDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyGfsdkContextProbe.cmake")
+include("${ROOT_DIR}/cmake/VerifyGfsdkApi.cmake")
 include("${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake")
+include("${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake")
 include("${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoCamera.cmake")
@@ -87,9 +93,15 @@ godrays_verify_godrays_data_diagnostic(
   "${GODRAYS_DATA_DIAGNOSTIC_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
 godrays_verify_gfsdk_context_probe("${GFSDK_CONTEXT_PROBE_SOURCE}")
+godrays_verify_gfsdk_api("${GFSDK_API_SOURCE}" "${GFSDK_API_HEADER}")
 godrays_verify_gfsdk_descriptors(
   "${GFSDK_DESCRIPTORS_SOURCE}"
   "${GFSDK_DESCRIPTORS_HEADER}")
+godrays_verify_gfsdk_resource_probe(
+  "${GFSDK_RESOURCE_PROBE_SOURCE}"
+  "${GFSDK_RESOURCE_PROBE_HEADER}"
+  "${STEREO_DIAGNOSTIC_SOURCE}"
+  "${LOADER_SOURCE}")
 godrays_verify_shadow_resource_diagnostic(
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
@@ -112,8 +124,12 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${GODRAYS_DATA_DIAGNOSTIC_SOURCE}"
   "${GFSDK_CONTEXT_PROBE_SOURCE}"
+  "${GFSDK_API_SOURCE}"
+  "${GFSDK_API_HEADER}"
   "${GFSDK_DESCRIPTORS_SOURCE}"
   "${GFSDK_DESCRIPTORS_HEADER}"
+  "${GFSDK_RESOURCE_PROBE_SOURCE}"
+  "${GFSDK_RESOURCE_PROBE_HEADER}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
   "${STEREO_CAMERA_SOURCE}"
@@ -126,7 +142,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyGodraysDataDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyGfsdkContextProbe.cmake"
+  "${ROOT_DIR}/cmake/VerifyGfsdkApi.cmake"
   "${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake"
+  "${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake"
   "${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoCamera.cmake"
@@ -180,12 +198,28 @@ add_custom_target(VerifyGfsdkContextProbe ALL
     -P "${ROOT_DIR}/cmake/VerifyGfsdkContextProbe.cmake"
   COMMENT "Verifying bounded non-rendering GFSDK context probe contract"
   VERBATIM)
+add_custom_target(VerifyGfsdkApi ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DGFSDK_API_SOURCE=${GFSDK_API_SOURCE}"
+    "-DGFSDK_API_HEADER=${GFSDK_API_HEADER}"
+    -P "${ROOT_DIR}/cmake/VerifyGfsdkApi.cmake"
+  COMMENT "Verifying exact GFSDK DLL and export ABI contract"
+  VERBATIM)
 add_custom_target(VerifyGfsdkDescriptors ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DGFSDK_DESCRIPTORS_SOURCE=${GFSDK_DESCRIPTORS_SOURCE}"
     "-DGFSDK_DESCRIPTORS_HEADER=${GFSDK_DESCRIPTORS_HEADER}"
     -P "${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake"
   COMMENT "Verifying ABI-exact non-rendering GFSDK descriptor assembly"
+  VERBATIM)
+add_custom_target(VerifyGfsdkResourceProbe ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DGFSDK_RESOURCE_PROBE_SOURCE=${GFSDK_RESOURCE_PROBE_SOURCE}"
+    "-DGFSDK_RESOURCE_PROBE_HEADER=${GFSDK_RESOURCE_PROBE_HEADER}"
+    "-DSTEREO_DIAGNOSTIC_SOURCE=${STEREO_DIAGNOSTIC_SOURCE}"
+    "-DLOADER_SOURCE=${LOADER_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake"
+  COMMENT "Verifying isolated GFSDK dual internal-depth probe contract"
   VERBATIM)
 add_custom_target(VerifyStereoCamera ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -240,8 +274,12 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/render/GodraysDataDiagnostic.h"
   "${GFSDK_CONTEXT_PROBE_SOURCE}"
   "${SOURCE_DIR}/render/GfsdkContextProbe.h"
+  "${GFSDK_API_SOURCE}"
+  "${GFSDK_API_HEADER}"
   "${GFSDK_DESCRIPTORS_SOURCE}"
   "${GFSDK_DESCRIPTORS_HEADER}"
+  "${GFSDK_RESOURCE_PROBE_SOURCE}"
+  "${GFSDK_RESOURCE_PROBE_HEADER}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${SOURCE_DIR}/render/ShadowResourceDiagnostic.h"
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
@@ -263,7 +301,9 @@ add_dependencies(${PROJECT_NAME}
   VerifyDepthResourceDiagnostic
   VerifyGodraysDataDiagnostic
   VerifyGfsdkContextProbe
+  VerifyGfsdkApi
   VerifyGfsdkDescriptors
+  VerifyGfsdkResourceProbe
   VerifyShadowResourceDiagnostic
   VerifyDFLightShadowDiagnostic
   VerifyStereoCamera
@@ -416,11 +456,23 @@ if(BUILD_GODRAYS_TESTS)
     COMMAND "${CMAKE_COMMAND}"
       "-DGFSDK_CONTEXT_PROBE_SOURCE=${GFSDK_CONTEXT_PROBE_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifyGfsdkContextProbe.cmake")
+  add_test(NAME FO4VRGodrays.GfsdkApiSourceContract
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGFSDK_API_SOURCE=${GFSDK_API_SOURCE}"
+      "-DGFSDK_API_HEADER=${GFSDK_API_HEADER}"
+      -P "${ROOT_DIR}/cmake/VerifyGfsdkApi.cmake")
   add_test(NAME FO4VRGodrays.GfsdkDescriptorsSourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DGFSDK_DESCRIPTORS_SOURCE=${GFSDK_DESCRIPTORS_SOURCE}"
       "-DGFSDK_DESCRIPTORS_HEADER=${GFSDK_DESCRIPTORS_HEADER}"
       -P "${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake")
+  add_test(NAME FO4VRGodrays.GfsdkResourceProbeSourceContract
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGFSDK_RESOURCE_PROBE_SOURCE=${GFSDK_RESOURCE_PROBE_SOURCE}"
+      "-DGFSDK_RESOURCE_PROBE_HEADER=${GFSDK_RESOURCE_PROBE_HEADER}"
+      "-DSTEREO_DIAGNOSTIC_SOURCE=${STEREO_DIAGNOSTIC_SOURCE}"
+      "-DLOADER_SOURCE=${LOADER_SOURCE}"
+      -P "${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake")
   add_test(NAME FO4VRGodrays.ShadowResourceDiagnosticSourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
@@ -478,6 +530,13 @@ if(BUILD_GODRAYS_TESTS)
       "-DSOURCE_UNDER_TEST=${GFSDK_CONTEXT_PROBE_SOURCE}"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifyGfsdkContextProbeValidator.cmake")
+  add_test(NAME FO4VRGodrays.GfsdkApiValidatorRegression
+    COMMAND "${CMAKE_COMMAND}"
+      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyGfsdkApi.cmake"
+      "-DSOURCE_UNDER_TEST=${GFSDK_API_SOURCE}"
+      "-DHEADER_UNDER_TEST=${GFSDK_API_HEADER}"
+      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
+      -P "${ROOT_DIR}/tests/VerifyGfsdkApiValidator.cmake")
   add_test(NAME FO4VRGodrays.GfsdkDescriptorsValidatorRegression
     COMMAND "${CMAKE_COMMAND}"
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake"
@@ -485,6 +544,15 @@ if(BUILD_GODRAYS_TESTS)
       "-DHEADER_UNDER_TEST=${GFSDK_DESCRIPTORS_HEADER}"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifyGfsdkDescriptorsValidator.cmake")
+  add_test(NAME FO4VRGodrays.GfsdkResourceProbeValidatorRegression
+    COMMAND "${CMAKE_COMMAND}"
+      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake"
+      "-DSOURCE_UNDER_TEST=${GFSDK_RESOURCE_PROBE_SOURCE}"
+      "-DHEADER_UNDER_TEST=${GFSDK_RESOURCE_PROBE_HEADER}"
+      "-DCOMPOSITOR_UNDER_TEST=${STEREO_DIAGNOSTIC_SOURCE}"
+      "-DLOADER_UNDER_TEST=${LOADER_SOURCE}"
+      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
+      -P "${ROOT_DIR}/tests/VerifyGfsdkResourceProbeValidator.cmake")
   add_test(NAME FO4VRGodrays.ShadowResourceDiagnosticValidatorRegression
     COMMAND "${CMAKE_COMMAND}"
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake"
