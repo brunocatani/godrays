@@ -20,6 +20,28 @@ namespace godrays::render
         constexpr float directionNormalizationTolerance = 1.0e-4f;
         constexpr float stereoDirectionTolerance = 1.0e-5f;
         constexpr std::uint32_t directionalArrayLayoutBase = 4u;
+        constexpr std::uint32_t directionalBaseGridResolution = 64u;
+        constexpr std::uint32_t minimumGridDivisor = 1u;
+        constexpr std::uint32_t maximumGridDivisor = 8u;
+        constexpr float volumeBlendFactor = 1.0f;
+        constexpr float godrayShadowBias = 0.0015f;
+        constexpr float postProcessMultiScattering = 0.01f;
+        constexpr float postProcessHistoryFactor = 0.98f;
+        constexpr float postProcessFilterThreshold = 0.01f;
+        constexpr float applyBlendFactor = 1.0f;
+        constexpr std::uint8_t ignoreSkyFog = 1u;
+        struct DirectionalQualitySettings
+        {
+            float targetRaySize{};
+            std::uint32_t upsampleQuality{};
+        };
+        constexpr std::array<DirectionalQualitySettings, 4>
+            directionalQualitySettings{
+                DirectionalQualitySettings{ 32.0f, 2u },
+                DirectionalQualitySettings{ 32.0f, 2u },
+                DirectionalQualitySettings{ 16.0f, 2u },
+                DirectionalQualitySettings{ 8.0f, 1u }
+            };
         constexpr std::array<float, 16> clipToTextureBias{
             0.5f, 0.0f, 0.0f, 0.0f,
             0.0f, 0.5f, 0.0f, 0.0f,
@@ -601,6 +623,128 @@ namespace godrays::render
             return "slice-range-invalid";
         case GfsdkShadowMapDescStatus::conversionMismatch:
             return "conversion-mismatch";
+        default:
+            return "unknown";
+        }
+    }
+
+    GfsdkDirectionalPassAssembly assembleGfsdkDirectionalPass(
+        const GfsdkViewerDescPair& viewers,
+        const GfsdkDirectionalPassSource& source) noexcept
+    {
+        GfsdkDirectionalPassAssembly result{
+            .qualityIndex = source.qualityIndex,
+            .gridDivisor = source.gridDivisor
+        };
+        if (!viewers.valid) {
+            result.status = GfsdkDirectionalPassStatus::viewerInvalid;
+            return result;
+        }
+        if (!source.valid) {
+            result.status = GfsdkDirectionalPassStatus::sourceInvalid;
+            return result;
+        }
+        if (source.qualityIndex >= directionalQualitySettings.size()) {
+            result.status =
+                GfsdkDirectionalPassStatus::qualityIndexInvalid;
+            return result;
+        }
+        if (source.gridDivisor < minimumGridDivisor ||
+            source.gridDivisor > maximumGridDivisor) {
+            result.status =
+                GfsdkDirectionalPassStatus::gridDivisorInvalid;
+            return result;
+        }
+        if (!finiteValues(&source.intensity, 1) ||
+            source.intensity < 0.0f ||
+            !finiteValues(source.fogLight.data(), source.fogLight.size()) ||
+            std::ranges::any_of(
+                source.fogLight,
+                [](float component) noexcept { return component < 0.0f; })) {
+            result.status =
+                GfsdkDirectionalPassStatus::sourceValuesInvalid;
+            return result;
+        }
+
+        const auto& quality =
+            directionalQualitySettings[source.qualityIndex];
+        result.volumeBlendFactor = volumeBlendFactor;
+        result.targetRaySize = quality.targetRaySize;
+        result.gridResolution =
+            directionalBaseGridResolution / source.gridDivisor;
+        result.shadowBias = godrayShadowBias;
+        result.upsampleQuality = quality.upsampleQuality;
+        result.applyBlendFactor = applyBlendFactor;
+
+        for (std::size_t eye = 0;
+             eye < result.postProcessEyes.size();
+             ++eye) {
+            if (!finiteValues(
+                    viewers.eyes[eye].viewProjection.data(),
+                    viewers.eyes[eye].viewProjection.size())) {
+                result.status =
+                    GfsdkDirectionalPassStatus::sourceValuesInvalid;
+                return result;
+            }
+
+            auto& descriptor = result.postProcessEyes[eye];
+            descriptor.fogLight = source.fogLight;
+            descriptor.intensity = source.intensity;
+            descriptor.doFog = source.atmosphericFogEnabled ? 1u : 0u;
+            descriptor.ignoreSkyFog = ignoreSkyFog;
+            descriptor.reserved = 0u;
+            descriptor.multiScattering = postProcessMultiScattering;
+            descriptor.historyFactor = postProcessHistoryFactor;
+            descriptor.filterThreshold = postProcessFilterThreshold;
+            descriptor.historyTransform =
+                viewers.eyes[eye].viewProjection;
+
+            if (!finiteValues(
+                    descriptor.historyTransform.data(),
+                    descriptor.historyTransform.size()) ||
+                !finiteValues(&descriptor.intensity, 1) ||
+                !finiteValues(&descriptor.multiScattering, 1) ||
+                !finiteValues(&descriptor.historyFactor, 1) ||
+                !finiteValues(&descriptor.filterThreshold, 1)) {
+                result.status =
+                    GfsdkDirectionalPassStatus::convertedValuesInvalid;
+                return result;
+            }
+        }
+
+        if (!finiteValues(&result.volumeBlendFactor, 1) ||
+            !finiteValues(&result.targetRaySize, 1) ||
+            result.gridResolution == 0u ||
+            !finiteValues(&result.shadowBias, 1) ||
+            !finiteValues(&result.applyBlendFactor, 1)) {
+            result.status =
+                GfsdkDirectionalPassStatus::convertedValuesInvalid;
+            return result;
+        }
+
+        result.status = GfsdkDirectionalPassStatus::valid;
+        result.valid = true;
+        return result;
+    }
+
+    const char* gfsdkDirectionalPassStatusName(
+        GfsdkDirectionalPassStatus status) noexcept
+    {
+        switch (status) {
+        case GfsdkDirectionalPassStatus::valid:
+            return "valid";
+        case GfsdkDirectionalPassStatus::viewerInvalid:
+            return "viewer-invalid";
+        case GfsdkDirectionalPassStatus::sourceInvalid:
+            return "source-invalid";
+        case GfsdkDirectionalPassStatus::qualityIndexInvalid:
+            return "quality-index-invalid";
+        case GfsdkDirectionalPassStatus::gridDivisorInvalid:
+            return "grid-divisor-invalid";
+        case GfsdkDirectionalPassStatus::sourceValuesInvalid:
+            return "source-values-invalid";
+        case GfsdkDirectionalPassStatus::convertedValuesInvalid:
+            return "converted-values-invalid";
         default:
             return "unknown";
         }

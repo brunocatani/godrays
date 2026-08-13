@@ -70,6 +70,23 @@ namespace
                 diagnostic.targetHeight);
         const auto mediumDescriptor =
             godrays::render::assembleGfsdkMediumDesc(godraysData);
+        const auto& directionalConstants =
+            dFLight.gpuBinding.directionalLightConstants;
+        godrays::render::GfsdkDirectionalPassSource directionalPassSource{
+            .valid = godraysData.valid && directionalConstants.valid,
+            .qualityIndex = 3u,
+            .gridDivisor = 1u,
+            .intensity = godraysData.intensity,
+            .atmosphericFogEnabled = false
+        };
+        std::copy_n(
+            directionalConstants.color.begin(),
+            directionalPassSource.fogLight.size(),
+            directionalPassSource.fogLight.begin());
+        const auto directionalPass =
+            godrays::render::assembleGfsdkDirectionalPass(
+                viewerDescriptors,
+                directionalPassSource);
         godrays::logging::info(
             "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
             trigger ? trigger : "unknown",
@@ -304,6 +321,37 @@ namespace
             mediumDescriptor.descriptor.sigmaAbsorption[2],
             mediumDescriptor.beginDistanceScale,
             mediumDescriptor.sourceIntensity);
+        godrays::logging::info(
+            "GFSDK directional pass assembly [{}]: valid={}, status={}, quality={}, gridDivisor={}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], Apply=[upsampleQuality={},blend={}], PostProcess=[intensity={},fogLight=[{},{},{}],doFog={},ignoreSkyFog={},multiScattering={},historyFactor={},filterThreshold={}], historyRow3=[eye0=[{},{},{},{}],eye1=[{},{},{},{}]].",
+            trigger ? trigger : "unknown",
+            directionalPass.valid,
+            godrays::render::gfsdkDirectionalPassStatusName(
+                directionalPass.status),
+            directionalPass.qualityIndex,
+            directionalPass.gridDivisor,
+            directionalPass.volumeBlendFactor,
+            directionalPass.targetRaySize,
+            directionalPass.gridResolution,
+            directionalPass.shadowBias,
+            directionalPass.upsampleQuality,
+            directionalPass.applyBlendFactor,
+            directionalPass.postProcessEyes[0].intensity,
+            directionalPass.postProcessEyes[0].fogLight[0],
+            directionalPass.postProcessEyes[0].fogLight[1],
+            directionalPass.postProcessEyes[0].fogLight[2],
+            directionalPass.postProcessEyes[0].doFog,
+            directionalPass.postProcessEyes[0].ignoreSkyFog,
+            directionalPass.postProcessEyes[0].multiScattering,
+            directionalPass.postProcessEyes[0].historyFactor,
+            directionalPass.postProcessEyes[0].filterThreshold,
+            directionalPass.postProcessEyes[0].historyTransform[12],
+            directionalPass.postProcessEyes[0].historyTransform[13],
+            directionalPass.postProcessEyes[0].historyTransform[14],
+            directionalPass.postProcessEyes[0].historyTransform[15],
+            directionalPass.postProcessEyes[1].historyTransform[12],
+            directionalPass.postProcessEyes[1].historyTransform[13],
+            directionalPass.postProcessEyes[1].historyTransform[14],
+            directionalPass.postProcessEyes[1].historyTransform[15]);
         godrays::logging::info(
             "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, PSResourceDetourInstalled={}, PSResourceDetourOwned={}, PSSamplerDetourInstalled={}, PSSamplerDetourOwned={}, PSCreateDetourInstalled={}, PSCreateDetourOwned={}, PSBindDetourInstalled={}, PSBindDetourOwned={}, deferredCovered={}, implementations=[PSBind={},OM={},PSResources={},PSSamplers={}], windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, unique={}, target=0x{:X}, PSCreate=[0x{:X},0x{:X}], PSBindTargets=[0x{:X},0x{:X}], PSBindPatches=[0x{:X},0x{:X}], OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], PSResourceTargets=[0x{:X},0x{:X}], PSResourcePatches=[0x{:X},0x{:X}], PSSamplerTargets=[0x{:X},0x{:X}], PSSamplerPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, executorMask=0x{:X}, postProjectionCaptured={}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, transformContract={}, group=0x{:X}, commandContext=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
             trigger ? trigger : "unknown",

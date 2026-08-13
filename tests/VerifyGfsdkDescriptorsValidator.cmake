@@ -162,3 +162,34 @@ if(shadow_bias_validator_result EQUAL 0 OR
   message(FATAL_ERROR
     "GFSDK descriptor validator did not specifically reject a changed shadow-bias inverse")
 endif()
+
+string(REPLACE
+  "constexpr float postProcessHistoryFactor = 0.98f"
+  "constexpr float postProcessHistoryFactor = 0.0f"
+  invalid_postprocess_source
+  "${valid_source}")
+if(invalid_postprocess_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the invalid GFSDK postprocess-history fixture")
+endif()
+
+set(invalid_postprocess_fixture
+  "${VALIDATOR_WORK_DIR}/invalid_gfsdk_postprocess_history.cpp")
+file(WRITE
+  "${invalid_postprocess_fixture}"
+  "${invalid_postprocess_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DGFSDK_DESCRIPTORS_SOURCE=${invalid_postprocess_fixture}"
+    "-DGFSDK_DESCRIPTORS_HEADER=${HEADER_UNDER_TEST}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE postprocess_validator_result
+  ERROR_VARIABLE postprocess_validator_error)
+string(FIND "${postprocess_validator_error}"
+  "postProcessHistoryFactor = 0.98f"
+  expected_postprocess_rejection_at)
+if(postprocess_validator_result EQUAL 0 OR
+    expected_postprocess_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "GFSDK descriptor validator did not specifically reject a changed postprocess history factor")
+endif()

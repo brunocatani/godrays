@@ -223,6 +223,85 @@ int main()
         return 13;
     }
 
+    GfsdkDirectionalPassSource passSource{
+        .valid = true,
+        .qualityIndex = 3u,
+        .gridDivisor = 1u,
+        .intensity = godraysData.intensity,
+        .fogLight = { 2.0f, 3.0f, 4.0f },
+        .atmosphericFogEnabled = false
+    };
+    const auto directionalPass =
+        assembleGfsdkDirectionalPass(descriptors, passSource);
+    if (!directionalPass.valid ||
+        directionalPass.status != GfsdkDirectionalPassStatus::valid ||
+        directionalPass.qualityIndex != 3u ||
+        directionalPass.gridDivisor != 1u ||
+        directionalPass.volumeBlendFactor != 1.0f ||
+        directionalPass.targetRaySize != 8.0f ||
+        directionalPass.gridResolution != 64u ||
+        directionalPass.shadowBias != 0.0015f ||
+        directionalPass.upsampleQuality != 1u ||
+        directionalPass.applyBlendFactor != 1.0f) {
+        return 40;
+    }
+    for (std::size_t eye = 0;
+         eye < directionalPass.postProcessEyes.size();
+         ++eye) {
+        const auto& postProcess = directionalPass.postProcessEyes[eye];
+        if (postProcess.fogLight != passSource.fogLight ||
+            postProcess.intensity != passSource.intensity ||
+            postProcess.doFog != 0u ||
+            postProcess.ignoreSkyFog != 1u ||
+            postProcess.reserved != 0u ||
+            postProcess.multiScattering != 0.01f ||
+            postProcess.historyFactor != 0.98f ||
+            postProcess.filterThreshold != 0.01f ||
+            postProcess.historyTransform !=
+                descriptors.eyes[eye].viewProjection) {
+            return 41;
+        }
+    }
+
+    auto dividedPassSource = passSource;
+    dividedPassSource.qualityIndex = 0u;
+    dividedPassSource.gridDivisor = 8u;
+    dividedPassSource.atmosphericFogEnabled = true;
+    const auto dividedPass =
+        assembleGfsdkDirectionalPass(descriptors, dividedPassSource);
+    if (!dividedPass.valid ||
+        dividedPass.targetRaySize != 32.0f ||
+        dividedPass.gridResolution != 8u ||
+        dividedPass.upsampleQuality != 2u ||
+        dividedPass.postProcessEyes[0].doFog != 1u) {
+        return 42;
+    }
+
+    auto invalidPassSource = passSource;
+    invalidPassSource.valid = false;
+    if (assembleGfsdkDirectionalPass(descriptors, invalidPassSource).status !=
+        GfsdkDirectionalPassStatus::sourceInvalid) {
+        return 43;
+    }
+    invalidPassSource = passSource;
+    invalidPassSource.qualityIndex = 4u;
+    if (assembleGfsdkDirectionalPass(descriptors, invalidPassSource).status !=
+        GfsdkDirectionalPassStatus::qualityIndexInvalid) {
+        return 44;
+    }
+    invalidPassSource = passSource;
+    invalidPassSource.gridDivisor = 0u;
+    if (assembleGfsdkDirectionalPass(descriptors, invalidPassSource).status !=
+        GfsdkDirectionalPassStatus::gridDivisorInvalid) {
+        return 45;
+    }
+    invalidPassSource = passSource;
+    invalidPassSource.intensity = -1.0f;
+    if (assembleGfsdkDirectionalPass(descriptors, invalidPassSource).status !=
+        GfsdkDirectionalPassStatus::sourceValuesInvalid) {
+        return 46;
+    }
+
     GfsdkDirectionalLightSource lightSource{};
     lightSource.valid = true;
     lightSource.eyeDirection[0] = { 0.0f, 0.6f, 0.8f };

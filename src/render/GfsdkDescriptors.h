@@ -103,6 +103,32 @@ namespace godrays::render
     static_assert(offsetof(GfsdkShadowMapDesc, records) == 0x0C);
     static_assert(sizeof(GfsdkShadowMapDesc) == 0x15C);
 
+    struct GfsdkPostProcessDesc
+    {
+        std::array<float, 3> fogLight{};
+        float intensity{};
+        std::uint8_t doFog{};
+        std::uint8_t ignoreSkyFog{};
+        std::uint16_t reserved{};
+        float multiScattering{};
+        float historyFactor{};
+        float filterThreshold{};
+        std::array<float, 16> historyTransform{};
+    };
+
+    static_assert(std::is_standard_layout_v<GfsdkPostProcessDesc>);
+    static_assert(std::is_trivially_copyable_v<GfsdkPostProcessDesc>);
+    static_assert(offsetof(GfsdkPostProcessDesc, fogLight) == 0x00);
+    static_assert(offsetof(GfsdkPostProcessDesc, intensity) == 0x0C);
+    static_assert(offsetof(GfsdkPostProcessDesc, doFog) == 0x10);
+    static_assert(offsetof(GfsdkPostProcessDesc, ignoreSkyFog) == 0x11);
+    static_assert(offsetof(GfsdkPostProcessDesc, reserved) == 0x12);
+    static_assert(offsetof(GfsdkPostProcessDesc, multiScattering) == 0x14);
+    static_assert(offsetof(GfsdkPostProcessDesc, historyFactor) == 0x18);
+    static_assert(offsetof(GfsdkPostProcessDesc, filterThreshold) == 0x1C);
+    static_assert(offsetof(GfsdkPostProcessDesc, historyTransform) == 0x20);
+    static_assert(sizeof(GfsdkPostProcessDesc) == 0x60);
+
     enum class GfsdkViewerDescStatus : std::uint32_t
     {
         valid,
@@ -219,6 +245,44 @@ namespace godrays::render
         std::array<float, 4> conversionToleranceRatio{};
     };
 
+    struct GfsdkDirectionalPassSource
+    {
+        bool valid{};
+        std::uint32_t qualityIndex{};
+        std::uint32_t gridDivisor{};
+        float intensity{};
+        std::array<float, 3> fogLight{};
+        bool atmosphericFogEnabled{};
+    };
+
+    enum class GfsdkDirectionalPassStatus : std::uint32_t
+    {
+        valid,
+        viewerInvalid,
+        sourceInvalid,
+        qualityIndexInvalid,
+        gridDivisorInvalid,
+        sourceValuesInvalid,
+        convertedValuesInvalid
+    };
+
+    struct GfsdkDirectionalPassAssembly
+    {
+        bool valid{};
+        GfsdkDirectionalPassStatus status{
+            GfsdkDirectionalPassStatus::viewerInvalid
+        };
+        std::array<GfsdkPostProcessDesc, 2> postProcessEyes{};
+        std::uint32_t qualityIndex{};
+        std::uint32_t gridDivisor{};
+        float volumeBlendFactor{};
+        float targetRaySize{};
+        std::uint32_t gridResolution{};
+        float shadowBias{};
+        std::uint32_t upsampleQuality{};
+        float applyBlendFactor{};
+    };
+
     [[nodiscard]] GfsdkViewerDescPair assembleGfsdkViewerDescs(
         const StereoCameraSnapshot& camera,
         std::uint32_t perEyeWidth,
@@ -246,4 +310,12 @@ namespace godrays::render
 
     [[nodiscard]] const char* gfsdkShadowMapDescStatusName(
         GfsdkShadowMapDescStatus status) noexcept;
+
+    [[nodiscard]] GfsdkDirectionalPassAssembly
+        assembleGfsdkDirectionalPass(
+            const GfsdkViewerDescPair& viewers,
+            const GfsdkDirectionalPassSource& source) noexcept;
+
+    [[nodiscard]] const char* gfsdkDirectionalPassStatusName(
+        GfsdkDirectionalPassStatus status) noexcept;
 }
