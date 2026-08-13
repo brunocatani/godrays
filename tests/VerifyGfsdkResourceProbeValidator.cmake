@@ -72,6 +72,46 @@ function(expect_compositor_rejection fixture_name compositor expected_text)
   endif()
 endfunction()
 
+function(expect_loader_rejection fixture_name loader expected_text)
+  set(source_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.cpp")
+  set(header_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.h")
+  set(compositor_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_compositor.cpp")
+  set(loader_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}_loader.cpp")
+  file(WRITE "${source_fixture}" "${valid_source}")
+  file(WRITE "${header_fixture}" "${valid_header}")
+  file(WRITE "${compositor_fixture}" "${valid_compositor}")
+  file(WRITE "${loader_fixture}" "${loader}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGFSDK_RESOURCE_PROBE_SOURCE=${source_fixture}"
+      "-DGFSDK_RESOURCE_PROBE_HEADER=${header_fixture}"
+      "-DSTEREO_DIAGNOSTIC_SOURCE=${compositor_fixture}"
+      "-DLOADER_SOURCE=${loader_fixture}"
+      -P "${VALIDATOR}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error)
+  string(FIND "${error}" "${expected_text}" expected_at)
+  if(result EQUAL 0 OR expected_at EQUAL -1)
+    message(FATAL_ERROR
+      "GFSDK resource probe validator did not specifically reject ${fixture_name}")
+  endif()
+endfunction()
+
+string(REPLACE
+  "submission.submittedTargetWidth"
+  "diagnostic.targetWidth"
+  overlay_owned_target_loader
+  "${valid_loader}")
+if(overlay_owned_target_loader STREQUAL valid_loader)
+  message(FATAL_ERROR
+    "Could not construct the overlay-owned GFSDK target fixture")
+endif()
+expect_loader_rejection(
+  "overlay_owned_gfsdk_target"
+  "${overlay_owned_target_loader}"
+  "submission.submittedTargetWidth")
+
 string(REPLACE
   "capturedD3D11Context()"
   "nullptr"

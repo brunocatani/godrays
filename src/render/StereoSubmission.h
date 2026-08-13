@@ -13,6 +13,10 @@ namespace godrays::render
         std::uintptr_t fullCallsite{};
         std::uintptr_t specialCallsite{};
         std::uint64_t wrapperInvocations{};
+        bool submittedTargetCaptured{};
+        std::uint32_t submittedTargetWidth{};
+        std::uint32_t submittedTargetHeight{};
+        std::uint32_t submittedTargetFormat{};
     };
 
     [[nodiscard]] bool installStereoSubmissionHooks() noexcept;

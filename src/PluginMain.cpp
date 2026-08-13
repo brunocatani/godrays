@@ -73,8 +73,8 @@ namespace
                 camera,
                 bootstrap.renderWidth,
                 bootstrap.renderHeight,
-                diagnostic.targetWidth,
-                diagnostic.targetHeight);
+                submission.submittedTargetWidth,
+                submission.submittedTargetHeight);
         const auto mediumDescriptor =
             godrays::render::assembleGfsdkMediumDesc(godraysData);
         godrays::render::stageGfsdkResourceProbe(
@@ -176,7 +176,7 @@ namespace
             gfsdkResourceProbe.reportCompleted,
             gfsdkResourceProbe.reportQueueFailures);
         godrays::logging::info(
-            "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}; diagnostic enabled={}, initialized={}, initFailed={}, attempts={}, suppressed={}, draws={}, failures={}, shadow=[ready={},draws={}], target={}x{}, format={}, result=0x{:08X}.",
+            "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}, submittedTarget=[captured={},{}x{},format={}]; diagnostic enabled={}, initialized={}, initFailed={}, attempts={}, suppressed={}, draws={}, failures={}, shadow=[ready={},draws={}], overlayTarget={}x{}, format={}, result=0x{:08X}.",
             trigger ? trigger : "unknown",
             submission.installed,
             submission.fullCallOwned,
@@ -185,6 +185,10 @@ namespace
             submission.fullCallsite,
             submission.specialCallsite,
             submission.submitTarget,
+            submission.submittedTargetCaptured,
+            submission.submittedTargetWidth,
+            submission.submittedTargetHeight,
+            submission.submittedTargetFormat,
             diagnostic.enabled,
             diagnostic.initialized,
             diagnostic.initializationFailed,

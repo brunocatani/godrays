@@ -40,3 +40,34 @@ if(validator_result EQUAL 0 OR expected_rejection_at EQUAL -1)
   message(FATAL_ERROR
     "Stereo submission validator did not specifically reject removal of the exact FO4VR executable-version gate")
 endif()
+
+string(REPLACE
+  "captureSubmittedTargetIdentity(texture);"
+  "// Submitted-target identity capture deliberately removed."
+  missing_target_capture_source
+  "${valid_source}")
+if(missing_target_capture_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing submitted-target capture fixture")
+endif()
+
+set(missing_target_capture_fixture
+  "${VALIDATOR_WORK_DIR}/missing_submitted_target_capture.cpp")
+file(WRITE "${missing_target_capture_fixture}"
+  "${missing_target_capture_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSTEREO_SUBMISSION_SOURCE=${missing_target_capture_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE target_capture_validator_result
+  OUTPUT_VARIABLE target_capture_validator_output
+  ERROR_VARIABLE target_capture_validator_error)
+string(FIND "${target_capture_validator_error}"
+  "captureSubmittedTargetIdentity(texture)"
+  expected_target_capture_rejection_at)
+if(target_capture_validator_result EQUAL 0 OR
+   expected_target_capture_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Stereo submission validator did not reject removal of submitted-target identity capture")
+endif()

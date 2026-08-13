@@ -132,6 +132,8 @@ function(godrays_verify_gfsdk_resource_probe source_path header_path compositor_
       "stageGfsdkResourceProbe("
       "prepareGfsdkResourceProbe("
       "capturedD3D11Device()"
+      "submission.submittedTargetWidth"
+      "submission.submittedTargetHeight"
       "gfsdkResourceProbeSnapshot()")
     string(FIND "${loader_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)

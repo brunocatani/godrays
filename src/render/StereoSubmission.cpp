@@ -43,9 +43,22 @@ namespace godrays::render
 
         using SubmitStereoTexture = void (*)(ID3D11Texture2D* texture);
 
+        enum class SubmittedTargetCaptureState : std::uint8_t
+        {
+            unavailable,
+            capturing,
+            captured
+        };
+
         std::mutex installMutex;
         std::atomic<bool> installed{};
         std::atomic<std::uint64_t> wrapperInvocations{};
+        std::atomic<SubmittedTargetCaptureState> submittedTargetCaptureState{
+            SubmittedTargetCaptureState::unavailable
+        };
+        std::uint32_t submittedTargetWidth{};
+        std::uint32_t submittedTargetHeight{};
+        DXGI_FORMAT submittedTargetFormat = DXGI_FORMAT_UNKNOWN;
         std::uintptr_t submitTarget{};
         std::uintptr_t fullCallsite{};
         std::uintptr_t specialCallsite{};
@@ -53,9 +66,43 @@ namespace godrays::render
         runtime::ExecutableCallPatch fullPatch;
         runtime::ExecutableCallPatch specialPatch;
 
+        void captureSubmittedTargetIdentity(
+            ID3D11Texture2D* texture) noexcept
+        {
+            if (!texture) {
+                return;
+            }
+
+            auto expected = SubmittedTargetCaptureState::unavailable;
+            if (!submittedTargetCaptureState.compare_exchange_strong(
+                    expected,
+                    SubmittedTargetCaptureState::capturing,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                return;
+            }
+
+            D3D11_TEXTURE2D_DESC description{};
+            texture->GetDesc(&description);
+            if (description.Width == 0 || description.Height == 0) {
+                submittedTargetCaptureState.store(
+                    SubmittedTargetCaptureState::unavailable,
+                    std::memory_order_release);
+                return;
+            }
+
+            submittedTargetWidth = description.Width;
+            submittedTargetHeight = description.Height;
+            submittedTargetFormat = description.Format;
+            submittedTargetCaptureState.store(
+                SubmittedTargetCaptureState::captured,
+                std::memory_order_release);
+        }
+
         void hookSubmitStereoTexture(ID3D11Texture2D* texture) noexcept
         {
             wrapperInvocations.fetch_add(1, std::memory_order_relaxed);
+            captureSubmittedTargetIdentity(texture);
             noteSubmittedDepthTarget(texture);
             renderStereoDiagnostic(texture);
             if (originalSubmit) {
@@ -175,6 +222,9 @@ namespace godrays::render
     StereoSubmissionSnapshot stereoSubmissionSnapshot() noexcept
     {
         std::scoped_lock lock(installMutex);
+        const auto targetCaptured =
+            submittedTargetCaptureState.load(std::memory_order_acquire) ==
+            SubmittedTargetCaptureState::captured;
         return {
             .installed = installed.load(std::memory_order_acquire),
             .fullCallOwned = fullPatch.ownsCode(),
@@ -183,7 +233,14 @@ namespace godrays::render
             .fullCallsite = fullCallsite,
             .specialCallsite = specialCallsite,
             .wrapperInvocations = wrapperInvocations.load(
-                std::memory_order_relaxed)
+                std::memory_order_relaxed),
+            .submittedTargetCaptured = targetCaptured,
+            .submittedTargetWidth =
+                targetCaptured ? submittedTargetWidth : 0,
+            .submittedTargetHeight =
+                targetCaptured ? submittedTargetHeight : 0,
+            .submittedTargetFormat = targetCaptured ?
+                static_cast<std::uint32_t>(submittedTargetFormat) : 0
         };
     }
 }
