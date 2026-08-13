@@ -635,7 +635,19 @@ namespace godrays::render
             bool rolledBack{};
         };
 
+        struct GfsdkDirectionalPassInputs
+        {
+            bool published{};
+            GfsdkViewerDescPair viewers{};
+            GfsdkDirectionalPassSource source{};
+        };
+
         std::mutex lifecycleMutex;
+        // F4SE message callbacks publish immutable, engine-derived inputs.
+        // One-shot diagnostic workers consume copies after the renderer has
+        // published DFLight constants. Renderer hooks never take this lock.
+        std::mutex gfsdkDirectionalPassInputsMutex;
+        GfsdkDirectionalPassInputs stagedGfsdkDirectionalPassInputs;
         TechniqueSetupFunction originalTechniqueSetup{};
         PacketResourceStageFunction originalPixelResourcePacketStage{};
         void** techniqueSetupCell{};
@@ -3214,6 +3226,26 @@ namespace godrays::render
         }
     }
 
+    void stageGfsdkDirectionalPassInputs(
+        const GfsdkViewerDescPair& viewers,
+        bool godraysDataValid,
+        float intensity) noexcept
+    {
+        GfsdkDirectionalPassInputs inputs{
+            .published = true,
+            .viewers = viewers,
+            .source = {
+                .valid = godraysDataValid,
+                .qualityIndex = 3u,
+                .gridDivisor = 1u,
+                .intensity = intensity,
+                .atmosphericFogEnabled = false
+            }
+        };
+        std::scoped_lock lock(gfsdkDirectionalPassInputsMutex);
+        stagedGfsdkDirectionalPassInputs = inputs;
+    }
+
     bool installDFLightShadowDiagnostic() noexcept
     {
         std::scoped_lock lock(lifecycleMutex);
@@ -4867,6 +4899,53 @@ namespace godrays::render
             directionalLight.eyeDirectionDifference,
             directionalLight.assembledDirectionNorm,
             directionalLight.descriptor.lightToEyeDepth);
+        GfsdkDirectionalPassInputs directionalPassInputs;
+        {
+            std::scoped_lock lock(gfsdkDirectionalPassInputsMutex);
+            directionalPassInputs = stagedGfsdkDirectionalPassInputs;
+        }
+        directionalPassInputs.source.valid =
+            directionalPassInputs.published &&
+            directionalPassInputs.source.valid &&
+            directionalLight.valid;
+        if (directionalLight.valid) {
+            directionalPassInputs.source.fogLight =
+                directionalLight.descriptor.lightColor;
+        }
+        const auto directionalPass = assembleGfsdkDirectionalPass(
+            directionalPassInputs.viewers,
+            directionalPassInputs.source);
+        logging::info(
+            "GFSDK directional pass assembly [{}]: staged={}, valid={}, status={}, quality={}, gridDivisor={}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], Apply=[upsampleQuality={},blend={}], PostProcess=[intensity={},fogLight=[{},{},{}],doFog={},ignoreSkyFog={},multiScattering={},historyFactor={},filterThreshold={}], historyRow3=[eye0=[{},{},{},{}],eye1=[{},{},{},{}]].",
+            trigger ? trigger : "unknown",
+            directionalPassInputs.published,
+            directionalPass.valid,
+            gfsdkDirectionalPassStatusName(directionalPass.status),
+            directionalPass.qualityIndex,
+            directionalPass.gridDivisor,
+            directionalPass.volumeBlendFactor,
+            directionalPass.targetRaySize,
+            directionalPass.gridResolution,
+            directionalPass.shadowBias,
+            directionalPass.upsampleQuality,
+            directionalPass.applyBlendFactor,
+            directionalPass.postProcessEyes[0].intensity,
+            directionalPass.postProcessEyes[0].fogLight[0],
+            directionalPass.postProcessEyes[0].fogLight[1],
+            directionalPass.postProcessEyes[0].fogLight[2],
+            directionalPass.postProcessEyes[0].doFog,
+            directionalPass.postProcessEyes[0].ignoreSkyFog,
+            directionalPass.postProcessEyes[0].multiScattering,
+            directionalPass.postProcessEyes[0].historyFactor,
+            directionalPass.postProcessEyes[0].filterThreshold,
+            directionalPass.postProcessEyes[0].historyTransform[12],
+            directionalPass.postProcessEyes[0].historyTransform[13],
+            directionalPass.postProcessEyes[0].historyTransform[14],
+            directionalPass.postProcessEyes[0].historyTransform[15],
+            directionalPass.postProcessEyes[1].historyTransform[12],
+            directionalPass.postProcessEyes[1].historyTransform[13],
+            directionalPass.postProcessEyes[1].historyTransform[14],
+            directionalPass.postProcessEyes[1].historyTransform[15]);
         logging::info(
             "DFLight t5 packet [{}]: stable={}, packetCallInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, failure=[{},{}], packetBuilder=0x{:X}, slot={}, auxiliary=[{},{},{}], resourceId={}, remapped={}, resolvedEntry=0x{:X}, packetEntry=0x{:X}, packetEntryMatches={}, srv=0x{:X}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
             trigger ? trigger : "unknown",

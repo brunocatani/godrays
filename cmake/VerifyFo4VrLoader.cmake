@@ -41,6 +41,7 @@ function(godrays_verify_fo4vr_loader source_path)
       "installShadowResourceDiagnostic()"
       "installDFLightShadowDiagnostic()"
       "prepareShadowResourceDiagnostic()"
+      "stageGfsdkDirectionalPassInputs("
       "RegisterListener(onF4SEMessage)"
       "listenerRegistered ||"
       "ownsD3D11CreationImport()"
@@ -54,6 +55,13 @@ function(godrays_verify_fo4vr_loader source_path)
         "FO4VR Load contract regression: '${required_text}' is absent from ${source_path}")
     endif()
   endforeach()
+
+  string(FIND "${loader_source}"
+    "assembleGfsdkDirectionalPass(" premature_pass_assembly_at)
+  if(NOT premature_pass_assembly_at EQUAL -1)
+    message(FATAL_ERROR
+      "FO4VR Load contract regression: the directional pass was assembled before the late DFLight GPU-capture boundary.")
+  endif()
 
   string(SUBSTRING "${loader_source}" "${load_start}" -1 load_source)
   string(FIND "${load_source}"

@@ -629,3 +629,43 @@ expect_dflight_rejection(
   "blocking_directional_light_map"
   "${blocking_directional_light_map_source}"
   "D3D11_MAP_FLAG_DO_NOT_WAIT")
+
+string(REPLACE
+  "stageGfsdkDirectionalPassInputs("
+  "removedGfsdkDirectionalPassInputs("
+  missing_pass_input_stage_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_gfsdk_directional_pass_input_stage"
+  "${missing_pass_input_stage_source}"
+  "stageGfsdkDirectionalPassInputs(")
+
+string(REPLACE
+  "directionalPassInputs.published &&"
+  "true &&"
+  missing_pass_publication_gate_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_gfsdk_directional_pass_publication_gate"
+  "${missing_pass_publication_gate_source}"
+  "directionalPassInputs.published &&")
+
+string(REPLACE
+  "directionalPassInputs.source.valid &&"
+  "true &&"
+  missing_godrays_source_gate_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_gfsdk_directional_pass_godrays_gate"
+  "${missing_godrays_source_gate_source}"
+  "directionalPassInputs.source.valid &&")
+
+string(REPLACE
+  "directionalLight.valid;"
+  "true;"
+  missing_directional_light_gate_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_gfsdk_directional_pass_light_gate"
+  "${missing_directional_light_gate_source}"
+  "directionalLight.valid;")

@@ -16,6 +16,8 @@ struct ID3D11SamplerState;
 
 namespace godrays::render
 {
+    struct GfsdkViewerDescPair;
+
     inline constexpr std::size_t dFLightEyeCount = 2;
     inline constexpr std::size_t dFLightCascadeCount = 4;
     inline constexpr std::size_t dFLightMatrixRowCount = 3;
@@ -298,5 +300,9 @@ namespace godrays::render
         Microsoft::WRL::ComPtr<ID3D11Buffer>& nativeCameraConstantBuffer) noexcept;
     [[nodiscard]] bool acquireDFLightShadowProjection(
         DFLightShadowProjectionSnapshot& output) noexcept;
+    void stageGfsdkDirectionalPassInputs(
+        const GfsdkViewerDescPair& viewers,
+        bool godraysDataValid,
+        float intensity) noexcept;
     void logDFLightShadowDiagnosticSnapshot(const char* trigger) noexcept;
 }

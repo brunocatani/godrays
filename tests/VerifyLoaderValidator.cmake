@@ -27,6 +27,7 @@ bool F4SEPlugin_Load() {
   installShadowResourceDiagnostic();
   installDFLightShadowDiagnostic();
   prepareShadowResourceDiagnostic();
+  stageGfsdkDirectionalPassInputs();
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
@@ -78,6 +79,7 @@ bool F4SEPlugin_Load() {
   installShadowResourceDiagnostic();
   installDFLightShadowDiagnostic();
   prepareShadowResourceDiagnostic();
+  stageGfsdkDirectionalPassInputs();
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
@@ -119,6 +121,7 @@ bool F4SEPlugin_Load() {
   installShadowResourceDiagnostic();
   installDFLightShadowDiagnostic();
   prepareShadowResourceDiagnostic();
+  stageGfsdkDirectionalPassInputs();
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
   ownsStereoSubmissionHooks();
@@ -137,4 +140,28 @@ execute_process(
 if(listener_order_result EQUAL 0)
   message(FATAL_ERROR
     "Loader validator accepted listener registration before bootstrap ownership")
+endif()
+
+string(REPLACE
+  "stageGfsdkDirectionalPassInputs();"
+  ""
+  missing_pass_stage_contract
+  "${load_contract}")
+set(missing_pass_stage_fixture
+  "${VALIDATOR_WORK_DIR}/missing_pass_stage.cpp")
+file(WRITE "${missing_pass_stage_fixture}"
+  "${query_contract}${missing_pass_stage_contract}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DLOADER_SOURCE=${missing_pass_stage_fixture}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE missing_pass_stage_result
+  OUTPUT_VARIABLE missing_pass_stage_output
+  ERROR_VARIABLE missing_pass_stage_error)
+string(FIND "${missing_pass_stage_error}"
+  "stageGfsdkDirectionalPassInputs(" missing_pass_stage_error_at)
+if(missing_pass_stage_result EQUAL 0 OR
+    missing_pass_stage_error_at EQUAL -1)
+  message(FATAL_ERROR
+    "Loader validator did not specifically reject missing late pass staging")
 endif()
