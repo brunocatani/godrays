@@ -48,8 +48,18 @@ function(godrays_verify_gfsdk_resource_probe
       "api.getInternalDepth("
       "api.renderVolume("
       "api.endAccumulation("
+      "api.applyLighting("
       "if (output.internalDepthValid)"
+      "output.renderVolumeStatus == gfsdkSuccess &&"
+      "output.endStatus == gfsdkSuccess"
       "state.shadowSource.Get()"
+      "resources.colorTarget.Get()"
+      "resources.depthSource.Get()"
+      "&state.pass.postProcessEyes[eyeIndex]"
+      "state.pass.upsampleQuality"
+      "state.pass.applyBlendFactor"
+      "ApplyLighting=[upsampleQuality={},blend={},blendState=null]"
+      "Plugin-owned color targets were not submitted."
       "stageGfsdkVolumeProbe("
       "!state.volumeInputsReady"
       "!shadowMap.valid || !shadowSource || !light.valid || !pass.valid"
@@ -66,8 +76,7 @@ function(godrays_verify_gfsdk_resource_probe
       "first.internalDepthView == second.internalDepthView"
       "first.internalDepthResource == second.internalDepthResource"
       "closeContextsReverse(state, publishCloseStatus)"
-      "QueueUserWorkItem("
-      "No ApplyLighting call was entered")
+      "QueueUserWorkItem(")
     string(FIND "${probe_contract}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -79,7 +88,6 @@ function(godrays_verify_gfsdk_resource_probe
       "internalDepth->AddRef("
       "internalDepth->Release("
       "Attach(internalDepth)"
-      ".applyLighting("
       "LoadLibraryExW("
       "GetProcAddress("
       "std::thread"
@@ -106,11 +114,23 @@ function(godrays_verify_gfsdk_resource_probe
   string(FIND "${eye_run_body}" "api.getInternalDepth(" depth_at)
   string(FIND "${eye_run_body}" "api.renderVolume(" volume_at)
   string(FIND "${eye_run_body}" "api.endAccumulation(" end_at)
+  string(FIND "${eye_run_body}" "api.applyLighting(" apply_at)
   if(begin_at EQUAL -1 OR depth_at EQUAL -1 OR volume_at EQUAL -1 OR
-      end_at EQUAL -1 OR NOT begin_at LESS depth_at OR
+      end_at EQUAL -1 OR apply_at EQUAL -1 OR NOT begin_at LESS depth_at OR
       NOT depth_at LESS volume_at OR NOT volume_at LESS end_at)
     message(FATAL_ERROR
-      "GFSDK resource probe regression: per-eye calls must remain Begin, GetInternalDepth, RenderVolume, End")
+      "GFSDK resource probe regression: per-eye calls must remain Begin, GetInternalDepth, RenderVolume, End, ApplyLighting")
+  endif()
+  if(NOT end_at LESS apply_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: ApplyLighting must remain outside and after EndAccumulation")
+  endif()
+  string(FIND "${eye_run_body}"
+    "state.pass.applyBlendFactor,\n                        nullptr);"
+    null_blend_state_at)
+  if(null_blend_state_at EQUAL -1)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: ApplyLighting must retain flat's null blend-state argument")
   endif()
 
   string(FIND "${probe_source}"

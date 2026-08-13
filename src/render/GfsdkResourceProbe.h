@@ -38,10 +38,12 @@ namespace godrays::render
         firstDepthFailed,
         firstVolumeFailed,
         firstEndFailed,
+        firstApplyFailed,
         secondBeginFailed,
         secondDepthFailed,
         secondVolumeFailed,
         secondEndFailed,
+        secondApplyFailed,
         internalDepthInvalid,
         internalDepthAliased,
         closeFailed,
@@ -54,6 +56,7 @@ namespace godrays::render
         std::int32_t getDepthStatus{ gfsdkProbeCallNotIssued };
         std::int32_t renderVolumeStatus{ gfsdkProbeCallNotIssued };
         std::int32_t endStatus{ gfsdkProbeCallNotIssued };
+        std::int32_t applyLightingStatus{ gfsdkProbeCallNotIssued };
         std::uintptr_t context{};
         std::uintptr_t internalDepthView{};
         std::uintptr_t internalDepthResource{};
@@ -97,6 +100,8 @@ namespace godrays::render
         float targetRaySize{};
         std::uint32_t gridResolution{};
         float shadowBias{};
+        std::uint32_t upsampleQuality{};
+        float applyBlendFactor{};
         std::array<std::int32_t, 2> openStatus{
             gfsdkProbeCallNotIssued,
             gfsdkProbeCallNotIssued

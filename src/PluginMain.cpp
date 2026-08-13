@@ -150,7 +150,7 @@ namespace
             gfsdkProbe.firstCloseStatus,
             gfsdkProbe.win32Error);
         godrays::logging::info(
-            "GFSDK offscreen volume probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], report=[queued={},completed={},failures={}].",
+            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], report=[queued={},completed={},failures={}].",
             trigger ? trigger : "unknown",
             gfsdkResourceProbe.staged,
             gfsdkResourceProbe.volumeStaged,
@@ -178,6 +178,8 @@ namespace
             gfsdkResourceProbe.targetRaySize,
             gfsdkResourceProbe.gridResolution,
             gfsdkResourceProbe.shadowBias,
+            gfsdkResourceProbe.upsampleQuality,
+            gfsdkResourceProbe.applyBlendFactor,
             gfsdkResourceProbe.reportQueued,
             gfsdkResourceProbe.reportCompleted,
             gfsdkResourceProbe.reportQueueFailures);
@@ -841,7 +843,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded with an exact-identity retained Sunbeams eye-local correction, stereo depth reconstruction, stable native DFLight shadow projection, native weather/cell Godrays data, and a bounded non-rendering dual-context GFSDK feasibility probe.");
+            "FO4VR Godrays loaded with an exact-identity retained Sunbeams eye-local correction, stereo depth reconstruction, stable native DFLight shadow projection, native weather/cell Godrays data, and a bounded offscreen dual-context GFSDK restoration probe.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

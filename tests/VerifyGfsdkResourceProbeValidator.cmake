@@ -262,11 +262,25 @@ expect_resource_probe_rejection(
   "${missing_internal_depth_gate_source}"
   "if (output.internalDepthValid)")
 
-set(apply_call_source "${valid_source}\n// .applyLighting(")
+string(REPLACE
+  "api.applyLighting("
+  "removedApplyLighting("
+  missing_apply_lighting_source
+  "${valid_source}")
 expect_resource_probe_rejection(
-  "apply_lighting_added"
-  "${apply_call_source}"
-  ".applyLighting(")
+  "missing_apply_lighting"
+  "${missing_apply_lighting_source}"
+  "api.applyLighting(")
+
+string(REPLACE
+  "state.pass.applyBlendFactor,\n                        nullptr);"
+  "state.pass.applyBlendFactor,\n                        reinterpret_cast<ID3D11BlendState*>(1));"
+  nonnull_apply_blend_state_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "nonnull_apply_blend_state"
+  "${nonnull_apply_blend_state_source}"
+  "blend-state argument")
 
 string(REPLACE
   "stageGfsdkVolumeProbe("

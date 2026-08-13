@@ -340,6 +340,18 @@ namespace godrays::render
                 output.endStatus = api.endAccumulation(
                     context,
                     deviceContext);
+                if (output.renderVolumeStatus == gfsdkSuccess &&
+                    output.endStatus == gfsdkSuccess) {
+                    output.applyLightingStatus = api.applyLighting(
+                        context,
+                        deviceContext,
+                        resources.colorTarget.Get(),
+                        resources.depthSource.Get(),
+                        &state.pass.postProcessEyes[eyeIndex],
+                        state.pass.upsampleQuality,
+                        state.pass.applyBlendFactor,
+                        nullptr);
+                }
             }
         }
 
@@ -364,6 +376,9 @@ namespace godrays::render
             if (first.endStatus != gfsdkSuccess) {
                 return GfsdkResourceProbeStatus::firstEndFailed;
             }
+            if (first.applyLightingStatus != gfsdkSuccess) {
+                return GfsdkResourceProbeStatus::firstApplyFailed;
+            }
             if (second.beginStatus != gfsdkSuccess) {
                 return GfsdkResourceProbeStatus::secondBeginFailed;
             }
@@ -379,6 +394,9 @@ namespace godrays::render
             }
             if (second.endStatus != gfsdkSuccess) {
                 return GfsdkResourceProbeStatus::secondEndFailed;
+            }
+            if (second.applyLightingStatus != gfsdkSuccess) {
+                return GfsdkResourceProbeStatus::secondApplyFailed;
             }
             if (first.internalDepthView == second.internalDepthView ||
                 first.internalDepthResource == second.internalDepthResource) {
@@ -403,7 +421,7 @@ namespace godrays::render
                 snapshot = state.snapshot;
             }
             logging::info(
-                "GFSDK dual-context offscreen volume probe: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], report=[queued={},completed={},failures={}]. No ApplyLighting call was entered and plugin-owned color targets were not submitted.",
+                "GFSDK dual-context offscreen lighting probe: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], report=[queued={},completed={},failures={}]. Plugin-owned color targets were not submitted.",
                 snapshot.staged,
                 snapshot.volumeStaged,
                 snapshot.prepared,
@@ -426,18 +444,21 @@ namespace godrays::render
                 snapshot.targetRaySize,
                 snapshot.gridResolution,
                 snapshot.shadowBias,
+                snapshot.upsampleQuality,
+                snapshot.applyBlendFactor,
                 snapshot.reportQueued,
                 snapshot.reportCompleted,
                 snapshot.reportQueueFailures);
             for (std::size_t eye = 0; eye < snapshot.eyes.size(); ++eye) {
                 const auto& value = snapshot.eyes[eye];
                 logging::info(
-                    "GFSDK offscreen volume eye {}: calls=[Begin={},GetDepth={},RenderVolume={},End={}], context=0x{:X}, borrowedDSV=0x{:X}, resource=0x{:X}, valid={}, viewer={}x{}, DSV=[format={},dimension={}], texture=[{}x{},mips={},array={},format={},bind=0x{:X},samples={}].",
+                    "GFSDK offscreen lighting eye {}: calls=[Begin={},GetDepth={},RenderVolume={},End={},ApplyLighting={}], context=0x{:X}, borrowedDSV=0x{:X}, resource=0x{:X}, valid={}, viewer={}x{}, DSV=[format={},dimension={}], texture=[{}x{},mips={},array={},format={},bind=0x{:X},samples={}].",
                     eye,
                     value.beginStatus,
                     value.getDepthStatus,
                     value.renderVolumeStatus,
                     value.endStatus,
+                    value.applyLightingStatus,
                     value.context,
                     value.internalDepthView,
                     value.internalDepthResource,
@@ -519,6 +540,8 @@ namespace godrays::render
         state.snapshot.targetRaySize = pass.targetRaySize;
         state.snapshot.gridResolution = pass.gridResolution;
         state.snapshot.shadowBias = pass.shadowBias;
+        state.snapshot.upsampleQuality = pass.upsampleQuality;
+        state.snapshot.applyBlendFactor = pass.applyBlendFactor;
         state.snapshot.status = GfsdkResourceProbeStatus::prepared;
     }
 
@@ -657,7 +680,7 @@ namespace godrays::render
             GfsdkResourceProbeStatus::waitingForVolumeInputs;
         state.activePrepared = true;
         logging::info(
-            "Prepared isolated GFSDK dual-context offscreen volume probe on plugin-owned per-eye resources: dimensions={}x{}, formats=[color={},depth={},DSV={},SRV={}], contexts=[0x{:X},0x{:X}]. Renderer entry remains one-shot, non-blocking, and waits for synchronized shadow-volume inputs.",
+            "Prepared isolated GFSDK dual-context offscreen lighting probe on plugin-owned per-eye resources: dimensions={}x{}, formats=[color={},depth={},DSV={},SRV={}], contexts=[0x{:X},0x{:X}]. Renderer entry remains one-shot, non-blocking, and waits for synchronized shadow-volume inputs.",
             state.viewers.perEyeWidth,
             state.viewers.perEyeHeight,
             static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM),
@@ -785,6 +808,8 @@ namespace godrays::render
             return "first-volume-failed";
         case GfsdkResourceProbeStatus::firstEndFailed:
             return "first-end-failed";
+        case GfsdkResourceProbeStatus::firstApplyFailed:
+            return "first-apply-failed";
         case GfsdkResourceProbeStatus::secondBeginFailed:
             return "second-begin-failed";
         case GfsdkResourceProbeStatus::secondDepthFailed:
@@ -793,6 +818,8 @@ namespace godrays::render
             return "second-volume-failed";
         case GfsdkResourceProbeStatus::secondEndFailed:
             return "second-end-failed";
+        case GfsdkResourceProbeStatus::secondApplyFailed:
+            return "second-apply-failed";
         case GfsdkResourceProbeStatus::internalDepthInvalid:
             return "internal-depth-invalid";
         case GfsdkResourceProbeStatus::internalDepthAliased:
