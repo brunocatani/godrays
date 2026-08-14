@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.59)
+set(VERSION 0.17.60)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -490,6 +490,19 @@ if(BUILD_GODRAYS_TESTS)
       d3d11.lib
       minhook::minhook)
 
+  add_executable(FO4VRGodraysDrawDetourSmokeTests
+    "${ROOT_DIR}/tests/DrawDetourSmokeTests.cpp")
+  target_compile_features(
+    FO4VRGodraysDrawDetourSmokeTests PRIVATE cxx_std_23)
+  target_compile_definitions(
+    FO4VRGodraysDrawDetourSmokeTests PRIVATE
+      WIN32_LEAN_AND_MEAN
+      NOMINMAX)
+  target_link_libraries(
+    FO4VRGodraysDrawDetourSmokeTests PRIVATE
+      d3d11.lib
+      minhook::minhook)
+
   add_executable(FO4VRGodraysPixelShaderSamplerDetourSmokeTests
     "${ROOT_DIR}/tests/PixelShaderSamplerDetourSmokeTests.cpp")
   target_compile_features(
@@ -719,6 +732,8 @@ if(BUILD_GODRAYS_TESTS)
     COMMAND FO4VRGodraysSunbeamsPolicyTests)
   add_test(NAME FO4VRGodrays.OutputMergerDetourSmoke
     COMMAND FO4VRGodraysOutputMergerDetourSmokeTests)
+  add_test(NAME FO4VRGodrays.DrawDetourSmoke
+    COMMAND FO4VRGodraysDrawDetourSmokeTests)
   add_test(NAME FO4VRGodrays.PixelShaderSamplerDetourSmoke
     COMMAND FO4VRGodraysPixelShaderSamplerDetourSmokeTests)
   add_test(NAME FO4VRGodrays.PixelShaderIdentityDetourSmoke

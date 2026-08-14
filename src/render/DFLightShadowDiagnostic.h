@@ -293,6 +293,8 @@ namespace godrays::render
     void observeDFLightPixelShaderBinding(
         ID3D11DeviceContext* context,
         ID3D11PixelShader* shader) noexcept;
+    void observeDFLightDrawCompletion(
+        ID3D11DeviceContext* context) noexcept;
     [[nodiscard]] bool acquireDFLightGpuBoundShadowResource(
         DFLightGpuBindingSnapshot& binding,
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& output,

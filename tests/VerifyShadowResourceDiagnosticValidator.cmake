@@ -193,6 +193,65 @@ if(create_shader_slot_validator_result EQUAL 0 OR
 endif()
 
 string(REPLACE
+  "drawIndexedVtableIndex = 12"
+  "drawIndexedVtableIndex = 11"
+  invalid_draw_indexed_slot_source
+  "${valid_source}")
+if(invalid_draw_indexed_slot_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong DrawIndexed vtable-slot fixture")
+endif()
+set(unsafe_draw_indexed_slot_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_draw_indexed_vtable_slot.cpp")
+file(WRITE "${unsafe_draw_indexed_slot_fixture}"
+  "${invalid_draw_indexed_slot_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_draw_indexed_slot_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE draw_indexed_slot_validator_result
+  OUTPUT_VARIABLE draw_indexed_slot_validator_output
+  ERROR_VARIABLE draw_indexed_slot_validator_error)
+string(FIND "${draw_indexed_slot_validator_error}"
+  "drawIndexedVtableIndex"
+  expected_draw_indexed_slot_rejection_at)
+if(draw_indexed_slot_validator_result EQUAL 0 OR
+    expected_draw_indexed_slot_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong DrawIndexed vtable slot")
+endif()
+
+string(REPLACE
+  "drawVtableIndex = 13"
+  "drawVtableIndex = 14"
+  invalid_draw_slot_source
+  "${valid_source}")
+if(invalid_draw_slot_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the wrong Draw vtable-slot fixture")
+endif()
+set(unsafe_draw_slot_fixture
+  "${VALIDATOR_WORK_DIR}/wrong_draw_vtable_slot.cpp")
+file(WRITE "${unsafe_draw_slot_fixture}" "${invalid_draw_slot_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_draw_slot_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE draw_slot_validator_result
+  OUTPUT_VARIABLE draw_slot_validator_output
+  ERROR_VARIABLE draw_slot_validator_error)
+string(FIND "${draw_slot_validator_error}"
+  "drawVtableIndex"
+  expected_draw_slot_rejection_at)
+if(draw_slot_validator_result EQUAL 0 OR
+    expected_draw_slot_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not specifically reject the wrong Draw vtable slot")
+endif()
+
+string(REPLACE
   "observeDFLightPixelShaderBinding(context, shader);"
   "removedExactPixelShaderBindingWitness(context, shader);"
   invalid_shader_bind_witness_source
@@ -200,6 +259,36 @@ string(REPLACE
 if(invalid_shader_bind_witness_source STREQUAL valid_source)
   message(FATAL_ERROR
     "Could not construct the missing exact pixel-shader binding fixture")
+endif()
+
+string(REPLACE
+  "observeDFLightDrawCompletion(context);"
+  "removedDFLightDrawCompletion(context);"
+  invalid_draw_witness_source
+  "${valid_source}")
+if(invalid_draw_witness_source STREQUAL valid_source)
+  message(FATAL_ERROR
+    "Could not construct the missing post-draw DFLight witness fixture")
+endif()
+set(unsafe_draw_witness_fixture
+  "${VALIDATOR_WORK_DIR}/missing_post_draw_dflight_witness.cpp")
+file(WRITE "${unsafe_draw_witness_fixture}"
+  "${invalid_draw_witness_source}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_draw_witness_fixture}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+    -P "${VALIDATOR}"
+  RESULT_VARIABLE draw_witness_validator_result
+  OUTPUT_VARIABLE draw_witness_validator_output
+  ERROR_VARIABLE draw_witness_validator_error)
+string(FIND "${draw_witness_validator_error}"
+  "observeDFLightDrawCompletion("
+  expected_draw_witness_rejection_at)
+if(draw_witness_validator_result EQUAL 0 OR
+    expected_draw_witness_rejection_at EQUAL -1)
+  message(FATAL_ERROR
+    "Shadow-resource validator did not reject removal of the post-draw DFLight witness")
 endif()
 set(unsafe_shader_bind_witness_fixture
   "${VALIDATOR_WORK_DIR}/missing_exact_pixel_shader_binding.cpp")

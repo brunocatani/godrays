@@ -12,6 +12,8 @@ namespace godrays::render
     inline constexpr std::size_t pixelShaderResourceDetourCapacity = 2;
     inline constexpr std::size_t pixelShaderSamplerDetourCapacity = 2;
     inline constexpr std::size_t pixelShaderBindDetourCapacity = 2;
+    inline constexpr std::size_t drawIndexedDetourCapacity = 2;
+    inline constexpr std::size_t drawDetourCapacity = 2;
     inline constexpr std::size_t directionalShadowSchedulingPathCount = 4;
 
     struct DirectionalShadowExecutorSnapshot
@@ -105,6 +107,10 @@ namespace godrays::render
         bool pixelShaderCreationDetourOwned{};
         bool pixelShaderBindDetourInstalled{};
         bool pixelShaderBindDetourOwned{};
+        bool drawIndexedDetourInstalled{};
+        bool drawIndexedDetourOwned{};
+        bool drawDetourInstalled{};
+        bool drawDetourOwned{};
         bool deferredContextCovered{};
         bool correlationRearmed{};
         bool groupReadable{};
@@ -114,6 +120,8 @@ namespace godrays::render
         std::uint32_t pixelShaderResourceDetourCount{};
         std::uint32_t pixelShaderSamplerDetourCount{};
         std::uint32_t pixelShaderBindDetourCount{};
+        std::uint32_t drawIndexedDetourCount{};
+        std::uint32_t drawDetourCount{};
         std::uintptr_t pixelShaderCreationTarget{};
         std::uintptr_t pixelShaderCreationPatch{};
         std::array<std::uintptr_t, outputMergerDetourCapacity>
@@ -132,6 +140,14 @@ namespace godrays::render
             pixelShaderBindTargets{};
         std::array<std::uintptr_t, pixelShaderBindDetourCapacity>
             pixelShaderBindPatches{};
+        std::array<std::uintptr_t, drawIndexedDetourCapacity>
+            drawIndexedTargets{};
+        std::array<std::uintptr_t, drawIndexedDetourCapacity>
+            drawIndexedPatches{};
+        std::array<std::uintptr_t, drawDetourCapacity>
+            drawTargets{};
+        std::array<std::uintptr_t, drawDetourCapacity>
+            drawPatches{};
         std::array<std::uintptr_t, directionalShadowCallsiteCount>
             callsites{};
         std::uint64_t hookInvocations{};

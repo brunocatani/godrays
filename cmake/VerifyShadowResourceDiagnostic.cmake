@@ -135,6 +135,8 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "pixelShaderSetSamplersVtableIndex = 10"
       "createPixelShaderVtableIndex = 15"
       "pixelShaderSetShaderVtableIndex = 9"
+      "drawIndexedVtableIndex = 12"
+      "drawVtableIndex = 13"
       "GetModuleHandleW(L\"d3d11.dll\")"
       "addressBelongsToModule"
       "MH_QueueEnableHook"
@@ -163,6 +165,15 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "hookCreatePixelShader("
       "hookPixelShaderSetShader("
       "originalPixelShaderBindFor("
+      "DrawIndexedDetour"
+      "DrawDetour"
+      "readDrawIndexedTarget("
+      "readDrawTarget("
+      "hookDrawIndexed("
+      "hookDraw("
+      "originalDrawIndexedFor("
+      "originalDrawFor("
+      "observeDFLightDrawCompletion("
       "originalForContext("
       "context->GetType()"
       "(detour.contextTypeMask & contextTypeMask) == 0"
@@ -420,6 +431,56 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       ps_bind_observer_at LESS ps_bind_original_at)
     message(FATAL_ERROR
       "Shadow-resource diagnostic contract regression: exact shader binding must be observed only after the original D3D11 call returns")
+  endif()
+
+  string(FIND "${diagnostic_source}"
+    "void STDMETHODCALLTYPE hookDrawIndexed(" draw_indexed_hook_at REVERSE)
+  string(FIND "${diagnostic_source}"
+    "void STDMETHODCALLTYPE hookDraw(" draw_hook_at REVERSE)
+  string(FIND "${diagnostic_source}"
+    "class ScopedDirectionalShadowCapture" draw_hook_end)
+  if(draw_indexed_hook_at EQUAL -1 OR draw_hook_at EQUAL -1 OR
+      draw_hook_end EQUAL -1 OR
+      NOT draw_indexed_hook_at LESS draw_hook_at OR
+      NOT draw_hook_at LESS draw_hook_end)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: draw-hook boundaries could not be isolated")
+  endif()
+  math(EXPR draw_indexed_hook_length
+    "${draw_hook_at} - ${draw_indexed_hook_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${draw_indexed_hook_at}" "${draw_indexed_hook_length}"
+    draw_indexed_hook_source)
+  math(EXPR draw_hook_length "${draw_hook_end} - ${draw_hook_at}")
+  string(SUBSTRING "${diagnostic_source}"
+    "${draw_hook_at}" "${draw_hook_length}" draw_hook_source)
+  string(FIND "${draw_indexed_hook_source}"
+    "original(\n                    context," draw_indexed_original_at)
+  string(FIND "${draw_indexed_hook_source}"
+    "observeDFLightDrawCompletion(context);" draw_indexed_observer_at)
+  string(FIND "${draw_hook_source}"
+    "original(context, vertexCount, startVertexLocation);" draw_original_at)
+  string(FIND "${draw_hook_source}"
+    "observeDFLightDrawCompletion(context);" draw_observer_at)
+  if(draw_indexed_original_at EQUAL -1 OR
+      draw_indexed_observer_at EQUAL -1 OR
+      draw_original_at EQUAL -1 OR draw_observer_at EQUAL -1 OR
+      draw_indexed_observer_at LESS draw_indexed_original_at OR
+      draw_observer_at LESS draw_original_at)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: DFLight draw observation must occur only after each original D3D11 draw returns")
+  endif()
+  math(EXPR draw_indexed_tail_at "${draw_indexed_original_at} + 1")
+  string(SUBSTRING "${draw_indexed_hook_source}"
+    "${draw_indexed_tail_at}" -1 draw_indexed_tail)
+  string(FIND "${draw_indexed_tail}" "original(" draw_indexed_second_at)
+  math(EXPR draw_tail_at "${draw_original_at} + 1")
+  string(SUBSTRING "${draw_hook_source}"
+    "${draw_tail_at}" -1 draw_tail)
+  string(FIND "${draw_tail}" "original(" draw_second_at)
+  if(NOT draw_indexed_second_at EQUAL -1 OR NOT draw_second_at EQUAL -1)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: each draw hook must forward its original exactly once")
   endif()
 endfunction()
 

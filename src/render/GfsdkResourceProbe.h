@@ -164,6 +164,7 @@ namespace godrays::render
         bool dflightSceneCaptureIssued{};
         bool dflightSceneCaptureCompleted{};
         std::uint32_t dflightSceneCaptureAttempts{};
+        std::uint64_t dflightSceneDrawCompletions{};
         std::uint32_t dflightSceneTargetCount{};
         std::uint64_t sceneDepthFrameEpoch{};
         std::uint32_t sceneColorWidth{};
@@ -199,7 +200,7 @@ namespace godrays::render
         const GfsdkDirectionalPassAssembly& pass) noexcept;
     [[nodiscard]] bool prepareGfsdkResourceProbe(
         ID3D11Device* device) noexcept;
-    void observeGfsdkDFLightPassCompletion(
+    void observeGfsdkDFLightDrawCompletion(
         ID3D11DeviceContext* context) noexcept;
     [[nodiscard]] bool runGfsdkResourceProbeOnRendererThread(
         ID3D11DeviceContext* context,

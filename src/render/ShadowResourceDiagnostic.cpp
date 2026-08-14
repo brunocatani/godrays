@@ -39,6 +39,8 @@ namespace godrays::render
         constexpr std::size_t pixelShaderSetSamplersVtableIndex = 10;
         constexpr std::size_t createPixelShaderVtableIndex = 15;
         constexpr std::size_t pixelShaderSetShaderVtableIndex = 9;
+        constexpr std::size_t drawIndexedVtableIndex = 12;
+        constexpr std::size_t drawVtableIndex = 13;
         constexpr std::uintptr_t threadedRendererPredicateRva = 0x1D4B6C0;
         constexpr std::uintptr_t immediateExecutionPredicateRva = 0x27E0D50;
         constexpr std::uintptr_t secondaryCommandModeRva = 0x27E0DC0;
@@ -296,6 +298,15 @@ namespace godrays::render
             ID3D11PixelShader*,
             ID3D11ClassInstance* const*,
             UINT);
+        using DrawIndexed = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*,
+            UINT,
+            UINT,
+            INT);
+        using Draw = void(STDMETHODCALLTYPE*)(
+            ID3D11DeviceContext*,
+            UINT,
+            UINT);
         using RendererBytePredicate = std::uint8_t (*)();
         using Microsoft::WRL::ComPtr;
 
@@ -348,6 +359,26 @@ namespace godrays::render
         {
             void* target{};
             PixelShaderSetShader original{};
+            DetourPatchIdentity patch{};
+            std::uint32_t contextTypeMask{};
+            bool created{};
+            bool activated{};
+        };
+
+        struct DrawIndexedDetour
+        {
+            void* target{};
+            DrawIndexed original{};
+            DetourPatchIdentity patch{};
+            std::uint32_t contextTypeMask{};
+            bool created{};
+            bool activated{};
+        };
+
+        struct DrawDetour
+        {
+            void* target{};
+            Draw original{};
             DetourPatchIdentity patch{};
             std::uint32_t contextTypeMask{};
             bool created{};
@@ -433,6 +464,10 @@ namespace godrays::render
         std::atomic<bool> pixelShaderCreationDispatchFailureLogged{};
         std::atomic<bool> pixelShaderBindDetourInstalled{};
         std::atomic<bool> pixelShaderBindDispatchFailureLogged{};
+        std::atomic<bool> drawIndexedDetourInstalled{};
+        std::atomic<bool> drawIndexedDispatchFailureLogged{};
+        std::atomic<bool> drawDetourInstalled{};
+        std::atomic<bool> drawDispatchFailureLogged{};
         std::atomic<std::uint64_t> contextTypeDispatchFallbacks{};
         std::uintptr_t directionalShadowRenderTarget{};
         std::array<std::uintptr_t, directionalShadowCallsiteCount>
@@ -460,6 +495,11 @@ namespace godrays::render
         std::array<PixelShaderBindDetour,
             pixelShaderBindDetourCapacity> pixelShaderBindDetours{};
         std::size_t pixelShaderBindDetourCount{};
+        std::array<DrawIndexedDetour,
+            drawIndexedDetourCapacity> drawIndexedDetours{};
+        std::size_t drawIndexedDetourCount{};
+        std::array<DrawDetour, drawDetourCapacity> drawDetours{};
+        std::size_t drawDetourCount{};
         bool deferredContextCovered{};
         RendererBytePredicate threadedRendererPredicate{};
         RendererBytePredicate immediateExecutionPredicate{};
@@ -1200,7 +1240,9 @@ namespace godrays::render
                 pixelShaderResourceDetourCount == 0 ||
                 pixelShaderSamplerDetourCount == 0 ||
                 !pixelShaderCreationDetour.target ||
-                pixelShaderBindDetourCount == 0) {
+                pixelShaderBindDetourCount == 0 ||
+                drawIndexedDetourCount == 0 ||
+                drawDetourCount == 0) {
                 return false;
             }
             {
@@ -1221,6 +1263,32 @@ namespace godrays::render
                  index < pixelShaderBindDetourCount;
                  ++index) {
                 const auto& detour = pixelShaderBindDetours[index];
+                DetourPatchIdentity current{};
+                if (!detour.target || !detour.patch.patchAddress ||
+                    !detour.patch.destination ||
+                    !captureMinHookPatchIdentity(detour.target, current) ||
+                    current.patchAddress != detour.patch.patchAddress ||
+                    current.destination != detour.patch.destination) {
+                    return false;
+                }
+            }
+            for (std::size_t index = 0;
+                 index < drawIndexedDetourCount;
+                 ++index) {
+                const auto& detour = drawIndexedDetours[index];
+                DetourPatchIdentity current{};
+                if (!detour.target || !detour.patch.patchAddress ||
+                    !detour.patch.destination ||
+                    !captureMinHookPatchIdentity(detour.target, current) ||
+                    current.patchAddress != detour.patch.patchAddress ||
+                    current.destination != detour.patch.destination) {
+                    return false;
+                }
+            }
+            for (std::size_t index = 0;
+                 index < drawDetourCount;
+                 ++index) {
+                const auto& detour = drawDetours[index];
                 DetourPatchIdentity current{};
                 if (!detour.target || !detour.patch.patchAddress ||
                     !detour.patch.destination ||
@@ -1292,6 +1360,10 @@ namespace godrays::render
             pixelShaderCreationDetour = {};
             pixelShaderBindDetours = {};
             pixelShaderBindDetourCount = 0;
+            drawIndexedDetours = {};
+            drawIndexedDetourCount = 0;
+            drawDetours = {};
+            drawDetourCount = 0;
             deferredContextCovered = false;
         }
 
@@ -1305,6 +1377,52 @@ namespace godrays::render
                 std::memory_order_release);
             bool restored = true;
             bool activeResidentHook{};
+            for (std::size_t remaining = drawDetourCount;
+                 remaining > 0;
+                 --remaining) {
+                auto& detour = drawDetours[remaining - 1];
+                if (!detour.created || !detour.target) {
+                    continue;
+                }
+                const auto disableStatus = MH_DisableHook(detour.target);
+                if (disableStatus != MH_OK &&
+                    disableStatus != MH_ERROR_DISABLED) {
+                    restored = false;
+                    activeResidentHook =
+                        activeResidentHook || detour.activated;
+                    continue;
+                }
+                detour.activated = false;
+                const auto removeStatus = MH_RemoveHook(detour.target);
+                if (removeStatus != MH_OK) {
+                    restored = false;
+                } else {
+                    detour.created = false;
+                }
+            }
+            for (std::size_t remaining = drawIndexedDetourCount;
+                 remaining > 0;
+                 --remaining) {
+                auto& detour = drawIndexedDetours[remaining - 1];
+                if (!detour.created || !detour.target) {
+                    continue;
+                }
+                const auto disableStatus = MH_DisableHook(detour.target);
+                if (disableStatus != MH_OK &&
+                    disableStatus != MH_ERROR_DISABLED) {
+                    restored = false;
+                    activeResidentHook =
+                        activeResidentHook || detour.activated;
+                    continue;
+                }
+                detour.activated = false;
+                const auto removeStatus = MH_RemoveHook(detour.target);
+                if (removeStatus != MH_OK) {
+                    restored = false;
+                } else {
+                    detour.created = false;
+                }
+            }
             for (std::size_t remaining = pixelShaderBindDetourCount;
                  remaining > 0;
                  --remaining) {
@@ -1431,6 +1549,12 @@ namespace godrays::render
             pixelShaderBindDetourInstalled.store(
                 activeResidentHook,
                 std::memory_order_release);
+            drawIndexedDetourInstalled.store(
+                activeResidentHook,
+                std::memory_order_release);
+            drawDetourInstalled.store(
+                activeResidentHook,
+                std::memory_order_release);
             if (!restored) {
                 return false;
             }
@@ -1472,6 +1596,17 @@ namespace godrays::render
             ID3D11PixelShader* shader,
             ID3D11ClassInstance* const* classInstances,
             UINT classInstanceCount) noexcept;
+
+        void STDMETHODCALLTYPE hookDrawIndexed(
+            ID3D11DeviceContext* context,
+            UINT indexCount,
+            UINT startIndexLocation,
+            INT baseVertexLocation) noexcept;
+
+        void STDMETHODCALLTYPE hookDraw(
+            ID3D11DeviceContext* context,
+            UINT vertexCount,
+            UINT startVertexLocation) noexcept;
 
         [[nodiscard]] bool readOutputMergerTarget(
             ID3D11DeviceContext* context,
@@ -1648,6 +1783,62 @@ namespace godrays::render
                 pixelShaderBindDetours,
                 pixelShaderBindDetourCount,
                 pixelShaderSetShaderVtableIndex);
+        }
+
+        [[nodiscard]] bool readDrawIndexedTarget(
+            ID3D11DeviceContext* context,
+            void*& target) noexcept
+        {
+            target = nullptr;
+            void** contextVtable{};
+            return context &&
+                readProcessValue(
+                    reinterpret_cast<std::uintptr_t>(context),
+                    contextVtable) &&
+                contextVtable &&
+                readProcessValue(
+                    reinterpret_cast<std::uintptr_t>(contextVtable) +
+                        drawIndexedVtableIndex * sizeof(void*),
+                    target) &&
+                target;
+        }
+
+        [[nodiscard]] DrawIndexed originalDrawIndexedFor(
+            ID3D11DeviceContext* context) noexcept
+        {
+            return originalForContext(
+                context,
+                drawIndexedDetours,
+                drawIndexedDetourCount,
+                drawIndexedVtableIndex);
+        }
+
+        [[nodiscard]] bool readDrawTarget(
+            ID3D11DeviceContext* context,
+            void*& target) noexcept
+        {
+            target = nullptr;
+            void** contextVtable{};
+            return context &&
+                readProcessValue(
+                    reinterpret_cast<std::uintptr_t>(context),
+                    contextVtable) &&
+                contextVtable &&
+                readProcessValue(
+                    reinterpret_cast<std::uintptr_t>(contextVtable) +
+                        drawVtableIndex * sizeof(void*),
+                    target) &&
+                target;
+        }
+
+        [[nodiscard]] Draw originalDrawFor(
+            ID3D11DeviceContext* context) noexcept
+        {
+            return originalForContext(
+                context,
+                drawDetours,
+                drawDetourCount,
+                drawVtableIndex);
         }
 
         [[nodiscard]] bool installOutputMergerDetourIfReady() noexcept
@@ -1881,6 +2072,85 @@ namespace godrays::render
                     detour.contextTypeMask =
                         contextTypeMasks[contextIndex];
                 }
+
+                void* drawIndexedTarget{};
+                if (!readDrawIndexedTarget(
+                        contexts[contextIndex],
+                        drawIndexedTarget) ||
+                    !isExecutableAddress(drawIndexedTarget) ||
+                    !addressBelongsToModule(drawIndexedTarget, d3d11)) {
+                    logging::critical(
+                        "D3D11 DrawIndexed identity gate rejected contextType={} target={}; post-draw DFLight witness remains disabled.",
+                        contextIndex,
+                        drawIndexedTarget);
+                    clearOutputMergerDetourState();
+                    return false;
+                }
+
+                bool drawIndexedMerged{};
+                for (std::size_t index = 0;
+                     index < drawIndexedDetourCount;
+                     ++index) {
+                    if (drawIndexedDetours[index].target ==
+                        drawIndexedTarget) {
+                        drawIndexedDetours[index].contextTypeMask |=
+                            contextTypeMasks[contextIndex];
+                        drawIndexedMerged = true;
+                        break;
+                    }
+                }
+                if (!drawIndexedMerged) {
+                    if (drawIndexedDetourCount >=
+                        drawIndexedDetours.size()) {
+                        logging::critical(
+                            "D3D11 DrawIndexed implementation count exceeded fixed capacity {}.",
+                            drawIndexedDetours.size());
+                        clearOutputMergerDetourState();
+                        return false;
+                    }
+                    auto& detour = drawIndexedDetours[
+                        drawIndexedDetourCount++];
+                    detour.target = drawIndexedTarget;
+                    detour.contextTypeMask =
+                        contextTypeMasks[contextIndex];
+                }
+
+                void* drawTarget{};
+                if (!readDrawTarget(contexts[contextIndex], drawTarget) ||
+                    !isExecutableAddress(drawTarget) ||
+                    !addressBelongsToModule(drawTarget, d3d11)) {
+                    logging::critical(
+                        "D3D11 Draw identity gate rejected contextType={} target={}; post-draw DFLight witness remains disabled.",
+                        contextIndex,
+                        drawTarget);
+                    clearOutputMergerDetourState();
+                    return false;
+                }
+
+                bool drawMerged{};
+                for (std::size_t index = 0;
+                     index < drawDetourCount;
+                     ++index) {
+                    if (drawDetours[index].target == drawTarget) {
+                        drawDetours[index].contextTypeMask |=
+                            contextTypeMasks[contextIndex];
+                        drawMerged = true;
+                        break;
+                    }
+                }
+                if (!drawMerged) {
+                    if (drawDetourCount >= drawDetours.size()) {
+                        logging::critical(
+                            "D3D11 Draw implementation count exceeded fixed capacity {}.",
+                            drawDetours.size());
+                        clearOutputMergerDetourState();
+                        return false;
+                    }
+                    auto& detour = drawDetours[drawDetourCount++];
+                    detour.target = drawTarget;
+                    detour.contextTypeMask =
+                        contextTypeMasks[contextIndex];
+                }
             }
             deferredContextCovered = true;
 
@@ -2033,6 +2303,60 @@ namespace godrays::render
                     reinterpret_cast<PixelShaderSetSamplers>(trampoline);
             }
 
+            for (std::size_t index = 0;
+                 index < drawIndexedDetourCount;
+                 ++index) {
+                auto& detour = drawIndexedDetours[index];
+                void* trampoline{};
+                status = MH_CreateHook(
+                    detour.target,
+                    reinterpret_cast<void*>(&hookDrawIndexed),
+                    &trampoline);
+                if (status != MH_OK || !isExecutableAddress(trampoline)) {
+                    logging::critical(
+                        "D3D11 DrawIndexed detour {} creation/prologue validation failed: {} ({}), trampoline={}.",
+                        index,
+                        minHookStatusName(status),
+                        static_cast<int>(status),
+                        trampoline);
+                    const auto restored = rollbackOutputMergerDetour();
+                    if (!restored) {
+                        logging::critical(
+                            "DrawIndexed detour creation failure could not be fully rolled back; any resident hook is strict pass-through.");
+                    }
+                    return false;
+                }
+                detour.created = true;
+                detour.original = reinterpret_cast<DrawIndexed>(trampoline);
+            }
+
+            for (std::size_t index = 0;
+                 index < drawDetourCount;
+                 ++index) {
+                auto& detour = drawDetours[index];
+                void* trampoline{};
+                status = MH_CreateHook(
+                    detour.target,
+                    reinterpret_cast<void*>(&hookDraw),
+                    &trampoline);
+                if (status != MH_OK || !isExecutableAddress(trampoline)) {
+                    logging::critical(
+                        "D3D11 Draw detour {} creation/prologue validation failed: {} ({}), trampoline={}.",
+                        index,
+                        minHookStatusName(status),
+                        static_cast<int>(status),
+                        trampoline);
+                    const auto restored = rollbackOutputMergerDetour();
+                    if (!restored) {
+                        logging::critical(
+                            "Draw detour creation failure could not be fully rolled back; any resident hook is strict pass-through.");
+                    }
+                    return false;
+                }
+                detour.created = true;
+                detour.original = reinterpret_cast<Draw>(trampoline);
+            }
+
             status = MH_QueueEnableHook(
                 pixelShaderCreationDetour.target);
             for (std::size_t index = 0;
@@ -2058,6 +2382,17 @@ namespace godrays::render
                  ++index) {
                 status = MH_QueueEnableHook(
                     pixelShaderSamplerDetours[index].target);
+            }
+            for (std::size_t index = 0;
+                 index < drawIndexedDetourCount && status == MH_OK;
+                 ++index) {
+                status = MH_QueueEnableHook(
+                    drawIndexedDetours[index].target);
+            }
+            for (std::size_t index = 0;
+                 index < drawDetourCount && status == MH_OK;
+                 ++index) {
+                status = MH_QueueEnableHook(drawDetours[index].target);
             }
             if (status == MH_OK) {
                 status = MH_ApplyQueued();
@@ -2085,6 +2420,16 @@ namespace godrays::render
                      ++index) {
                     pixelShaderSamplerDetours[index].activated = true;
                 }
+                for (std::size_t index = 0;
+                     index < drawIndexedDetourCount;
+                     ++index) {
+                    drawIndexedDetours[index].activated = true;
+                }
+                for (std::size_t index = 0;
+                     index < drawDetourCount;
+                     ++index) {
+                    drawDetours[index].activated = true;
+                }
             }
             outputMergerDetourInstalled.store(
                 outputMergerActivated,
@@ -2099,6 +2444,12 @@ namespace godrays::render
                 outputMergerActivated,
                 std::memory_order_release);
             pixelShaderBindDetourInstalled.store(
+                outputMergerActivated,
+                std::memory_order_release);
+            drawIndexedDetourInstalled.store(
+                outputMergerActivated,
+                std::memory_order_release);
+            drawDetourInstalled.store(
                 outputMergerActivated,
                 std::memory_order_release);
             bool identitiesCaptured = outputMergerActivated;
@@ -2135,6 +2486,20 @@ namespace godrays::render
                     pixelShaderSamplerDetours[index].target,
                     pixelShaderSamplerDetours[index].patch);
             }
+            for (std::size_t index = 0;
+                 index < drawIndexedDetourCount && identitiesCaptured;
+                 ++index) {
+                identitiesCaptured = captureMinHookPatchIdentity(
+                    drawIndexedDetours[index].target,
+                    drawIndexedDetours[index].patch);
+            }
+            for (std::size_t index = 0;
+                 index < drawDetourCount && identitiesCaptured;
+                 ++index) {
+                identitiesCaptured = captureMinHookPatchIdentity(
+                    drawDetours[index].target,
+                    drawDetours[index].patch);
+            }
             if (!outputMergerActivated || !identitiesCaptured) {
                 logging::critical(
                     "D3D11 output-merger detour activation/ownership validation failed: {} ({}).",
@@ -2156,16 +2521,20 @@ namespace godrays::render
                 std::memory_order_release);
             captureWindowCount.store(1, std::memory_order_release);
             logging::info(
-                "Installed validated early D3D11 output-merger census and exact pixel shader/resource/sampler witnesses across immediate/deferred contexts: vtableIndices=[CreatePS={},PSSetShader={},OM={},PSResources={},PSSamplers={}], implementations=[PSSetShader={},OM={},PSResources={},PSSamplers={}], CreatePS=[target={},patch={}], PSSetShaderTargets=[{},{}], PSSetShaderPatches=[{},{}], OMTargets=[{},{}], PSResourceTargets=[{},{}], PSSamplerTargets=[{},{}], OMPatches=[{},{}], PSResourcePatches=[{},{}], PSSamplerPatches=[{},{}]; complete native COM vtables remain untouched.",
+                "Installed validated early D3D11 output-merger census and exact pixel shader/resource/sampler/draw witnesses across immediate/deferred contexts: vtableIndices=[CreatePS={},PSSetShader={},OM={},PSResources={},PSSamplers={},DrawIndexed={},Draw={}], implementations=[PSSetShader={},OM={},PSResources={},PSSamplers={},DrawIndexed={},Draw={}], CreatePS=[target={},patch={}], PSSetShaderTargets=[{},{}], PSSetShaderPatches=[{},{}], OMTargets=[{},{}], PSResourceTargets=[{},{}], PSSamplerTargets=[{},{}], DrawIndexedTargets=[{},{}], DrawTargets=[{},{}], OMPatches=[{},{}], PSResourcePatches=[{},{}], PSSamplerPatches=[{},{}], DrawIndexedPatches=[{},{}], DrawPatches=[{},{}]; complete native COM vtables remain untouched.",
                 createPixelShaderVtableIndex,
                 pixelShaderSetShaderVtableIndex,
                 outputMergerSetRenderTargetsVtableIndex,
                 pixelShaderSetResourcesVtableIndex,
                 pixelShaderSetSamplersVtableIndex,
+                drawIndexedVtableIndex,
+                drawVtableIndex,
                 pixelShaderBindDetourCount,
                 outputMergerDetourCount,
                 pixelShaderResourceDetourCount,
                 pixelShaderSamplerDetourCount,
+                drawIndexedDetourCount,
+                drawDetourCount,
                 pixelShaderCreationDetour.target,
                 pixelShaderCreationDetour.patch.patchAddress,
                 pixelShaderBindDetours[0].target,
@@ -2178,12 +2547,20 @@ namespace godrays::render
                 pixelShaderResourceDetours[1].target,
                 pixelShaderSamplerDetours[0].target,
                 pixelShaderSamplerDetours[1].target,
+                drawIndexedDetours[0].target,
+                drawIndexedDetours[1].target,
+                drawDetours[0].target,
+                drawDetours[1].target,
                 outputMergerDetours[0].patch.patchAddress,
                 outputMergerDetours[1].patch.patchAddress,
                 pixelShaderResourceDetours[0].patch.patchAddress,
                 pixelShaderResourceDetours[1].patch.patchAddress,
                 pixelShaderSamplerDetours[0].patch.patchAddress,
-                pixelShaderSamplerDetours[1].patch.patchAddress);
+                pixelShaderSamplerDetours[1].patch.patchAddress,
+                drawIndexedDetours[0].patch.patchAddress,
+                drawIndexedDetours[1].patch.patchAddress,
+                drawDetours[0].patch.patchAddress,
+                drawDetours[1].patch.patchAddress);
             return true;
         }
 
@@ -2695,6 +3072,53 @@ namespace godrays::render
                            std::memory_order_acq_rel)) {
                 logging::critical(
                     "PSSetShader detour could not resolve the original implementation for a live context; the call could not be forwarded safely.");
+            }
+        }
+
+        void STDMETHODCALLTYPE hookDrawIndexed(
+            ID3D11DeviceContext* context,
+            UINT indexCount,
+            UINT startIndexLocation,
+            INT baseVertexLocation) noexcept
+        {
+            const auto original = originalDrawIndexedFor(context);
+            if (original) {
+                original(
+                    context,
+                    indexCount,
+                    startIndexLocation,
+                    baseVertexLocation);
+                if (!shadowResourceObservationSuppressed &&
+                    pixelShaderResourceWitnessEnabled.load(
+                        std::memory_order_acquire)) {
+                    observeDFLightDrawCompletion(context);
+                }
+            } else if (!drawIndexedDispatchFailureLogged.exchange(
+                           true,
+                           std::memory_order_acq_rel)) {
+                logging::critical(
+                    "DrawIndexed detour could not resolve the original implementation for a live context; the call could not be forwarded safely.");
+            }
+        }
+
+        void STDMETHODCALLTYPE hookDraw(
+            ID3D11DeviceContext* context,
+            UINT vertexCount,
+            UINT startVertexLocation) noexcept
+        {
+            const auto original = originalDrawFor(context);
+            if (original) {
+                original(context, vertexCount, startVertexLocation);
+                if (!shadowResourceObservationSuppressed &&
+                    pixelShaderResourceWitnessEnabled.load(
+                        std::memory_order_acquire)) {
+                    observeDFLightDrawCompletion(context);
+                }
+            } else if (!drawDispatchFailureLogged.exchange(
+                           true,
+                           std::memory_order_acq_rel)) {
+                logging::critical(
+                    "Draw detour could not resolve the original implementation for a live context; the call could not be forwarded safely.");
             }
         }
 
@@ -3497,9 +3921,17 @@ namespace godrays::render
             !pixelShaderBindDetourInstalled.load(
                 std::memory_order_acquire) ||
             outputMergerDetourPatchesOwned();
+        const auto drawIndexedOwned =
+            !drawIndexedDetourInstalled.load(
+                std::memory_order_acquire) ||
+            outputMergerDetourPatchesOwned();
+        const auto drawOwned =
+            !drawDetourInstalled.load(std::memory_order_acquire) ||
+            outputMergerDetourPatchesOwned();
         return callsitesOwned && outputMergerOwned &&
             pixelShaderResourceOwned && pixelShaderSamplerOwned &&
-            pixelShaderCreationOwned && pixelShaderBindOwned;
+            pixelShaderCreationOwned && pixelShaderBindOwned &&
+            drawIndexedOwned && drawOwned;
     }
 
     ShadowResourceDiagnosticSnapshot
@@ -3576,6 +4008,16 @@ namespace godrays::render
         result.pixelShaderBindDetourOwned =
             !result.pixelShaderBindDetourInstalled ||
             outputMergerDetourPatchesOwned();
+        result.drawIndexedDetourInstalled =
+            drawIndexedDetourInstalled.load(std::memory_order_acquire);
+        result.drawIndexedDetourOwned =
+            !result.drawIndexedDetourInstalled ||
+            outputMergerDetourPatchesOwned();
+        result.drawDetourInstalled =
+            drawDetourInstalled.load(std::memory_order_acquire);
+        result.drawDetourOwned =
+            !result.drawDetourInstalled ||
+            outputMergerDetourPatchesOwned();
         result.deferredContextCovered = deferredContextCovered;
         result.correlationRearmed = correlationRearmed.load(
             std::memory_order_acquire);
@@ -3587,6 +4029,10 @@ namespace godrays::render
             static_cast<std::uint32_t>(pixelShaderSamplerDetourCount);
         result.pixelShaderBindDetourCount =
             static_cast<std::uint32_t>(pixelShaderBindDetourCount);
+        result.drawIndexedDetourCount =
+            static_cast<std::uint32_t>(drawIndexedDetourCount);
+        result.drawDetourCount =
+            static_cast<std::uint32_t>(drawDetourCount);
         result.pixelShaderCreationTarget =
             reinterpret_cast<std::uintptr_t>(
                 pixelShaderCreationDetour.target);
@@ -3633,6 +4079,25 @@ namespace godrays::render
             result.pixelShaderBindPatches[index] =
                 reinterpret_cast<std::uintptr_t>(
                     pixelShaderBindDetours[index].patch.patchAddress);
+        }
+        for (std::size_t index = 0;
+             index < drawIndexedDetourCount;
+             ++index) {
+            result.drawIndexedTargets[index] =
+                reinterpret_cast<std::uintptr_t>(
+                    drawIndexedDetours[index].target);
+            result.drawIndexedPatches[index] =
+                reinterpret_cast<std::uintptr_t>(
+                    drawIndexedDetours[index].patch.patchAddress);
+        }
+        for (std::size_t index = 0;
+             index < drawDetourCount;
+             ++index) {
+            result.drawTargets[index] = reinterpret_cast<std::uintptr_t>(
+                drawDetours[index].target);
+            result.drawPatches[index] =
+                reinterpret_cast<std::uintptr_t>(
+                    drawDetours[index].patch.patchAddress);
         }
         result.callsites = renderCallsites;
         result.hookInvocations = hookInvocations.load(

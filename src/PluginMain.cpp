@@ -402,7 +402,7 @@ namespace
             mediumDescriptor.beginDistanceScale,
             mediumDescriptor.sourceIntensity);
         godrays::logging::info(
-            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, PSResourceDetourInstalled={}, PSResourceDetourOwned={}, PSSamplerDetourInstalled={}, PSSamplerDetourOwned={}, PSCreateDetourInstalled={}, PSCreateDetourOwned={}, PSBindDetourInstalled={}, PSBindDetourOwned={}, deferredCovered={}, implementations=[PSBind={},OM={},PSResources={},PSSamplers={}], windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, contextTypeFallbacks={}, unique={}, target=0x{:X}, PSCreate=[0x{:X},0x{:X}], PSBindTargets=[0x{:X},0x{:X}], PSBindPatches=[0x{:X},0x{:X}], OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], PSResourceTargets=[0x{:X},0x{:X}], PSResourcePatches=[0x{:X},0x{:X}], PSSamplerTargets=[0x{:X},0x{:X}], PSSamplerPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, executorMask=0x{:X}, postProjectionCaptured={}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, transformContract={}, group=0x{:X}, commandContext=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
+            "Directional-shadow snapshot [{}]: installed={}, owned=[{},{},{}], OMDetourInstalled={}, OMDetourOwned={}, PSResourceDetourInstalled={}, PSResourceDetourOwned={}, PSSamplerDetourInstalled={}, PSSamplerDetourOwned={}, PSCreateDetourInstalled={}, PSCreateDetourOwned={}, PSBindDetourInstalled={}, PSBindDetourOwned={}, DrawIndexedDetourInstalled={}, DrawIndexedDetourOwned={}, DrawDetourInstalled={}, DrawDetourOwned={}, deferredCovered={}, implementations=[PSBind={},OM={},PSResources={},PSSamplers={},DrawIndexed={},Draw={}], windows={}, correlationRearmed={}, requested={}, shaderReadableObserved={}, timedOut={}, invocations={}, depthBindAttempts={}, validDepthBinds={}, scopedDepthBinds={}, contextTypeFallbacks={}, unique={}, target=0x{:X}, PSCreate=[0x{:X},0x{:X}], PSBindTargets=[0x{:X},0x{:X}], PSBindPatches=[0x{:X},0x{:X}], DrawIndexedTargets=[0x{:X},0x{:X}], DrawIndexedPatches=[0x{:X},0x{:X}], DrawTargets=[0x{:X},0x{:X}], DrawPatches=[0x{:X},0x{:X}], OMTargets=[0x{:X},0x{:X}], OMPatches=[0x{:X},0x{:X}], PSResourceTargets=[0x{:X},0x{:X}], PSResourcePatches=[0x{:X},0x{:X}], PSSamplerTargets=[0x{:X},0x{:X}], PSSamplerPatches=[0x{:X},0x{:X}], calls=[0x{:X},0x{:X},0x{:X}], schedulingMask=0x{:X}, executorMask=0x{:X}, postProjectionCaptured={}, schedulingCounts=[{},{},{},{}], lastScheduling=[threaded={},immediateEligible={},secondary={}], lastSource={}, groupReadable={}, transformContract={}, group=0x{:X}, commandContext=0x{:X}, entries=0x{:X}, mask=0x{:X}, cascades={}.",
             trigger ? trigger : "unknown",
             shadow.installed,
             shadow.callOwned[0],
@@ -418,11 +418,17 @@ namespace
             shadow.pixelShaderCreationDetourOwned,
             shadow.pixelShaderBindDetourInstalled,
             shadow.pixelShaderBindDetourOwned,
+            shadow.drawIndexedDetourInstalled,
+            shadow.drawIndexedDetourOwned,
+            shadow.drawDetourInstalled,
+            shadow.drawDetourOwned,
             shadow.deferredContextCovered,
             shadow.pixelShaderBindDetourCount,
             shadow.outputMergerDetourCount,
             shadow.pixelShaderResourceDetourCount,
             shadow.pixelShaderSamplerDetourCount,
+            shadow.drawIndexedDetourCount,
+            shadow.drawDetourCount,
             shadow.captureWindowCount,
             shadow.correlationRearmed,
             shadow.captureRequested,
@@ -441,6 +447,14 @@ namespace
             shadow.pixelShaderBindTargets[1],
             shadow.pixelShaderBindPatches[0],
             shadow.pixelShaderBindPatches[1],
+            shadow.drawIndexedTargets[0],
+            shadow.drawIndexedTargets[1],
+            shadow.drawIndexedPatches[0],
+            shadow.drawIndexedPatches[1],
+            shadow.drawTargets[0],
+            shadow.drawTargets[1],
+            shadow.drawPatches[0],
+            shadow.drawPatches[1],
             shadow.outputMergerTargets[0],
             shadow.outputMergerTargets[1],
             shadow.outputMergerPatches[0],
@@ -654,6 +668,12 @@ namespace
             !shadow.outputMergerDetourOwned) {
             godrays::logging::critical(
                 "Directional-shadow output-merger detour ownership was lost after installation.");
+        }
+        if ((shadow.drawIndexedDetourInstalled &&
+                !shadow.drawIndexedDetourOwned) ||
+            (shadow.drawDetourInstalled && !shadow.drawDetourOwned)) {
+            godrays::logging::critical(
+                "DFLight draw detour ownership was lost after installation.");
         }
         if (dFLight.installed && !dFLight.vtableOwned) {
             godrays::logging::critical(

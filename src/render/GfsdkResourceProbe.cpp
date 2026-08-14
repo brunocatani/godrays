@@ -96,6 +96,7 @@ namespace godrays::render
                 std::array<std::uint32_t, readbackSampleCount>,
                 2> dflightSceneTargetSampledPixels{};
             std::atomic_bool dflightSceneCaptureTerminal{};
+            std::atomic_uint64_t dflightSceneDrawCompletions{};
             bool activePrepared{};
             bool volumeInputsReady{};
             bool readbackPending{};
@@ -963,10 +964,11 @@ namespace godrays::render
                 snapshot.reportCompleted,
                 snapshot.reportQueueFailures);
             logging::info(
-                "DFLight scene-target capture: attempted={}, issued={}, completed={}, mapAttempts={}, targets={}.",
+                "DFLight scene-target capture: attempted={}, issued={}, completed={}, qualifiedDrawCompletions={}, mapAttempts={}, targets={}.",
                 snapshot.dflightSceneCaptureAttempted,
                 snapshot.dflightSceneCaptureIssued,
                 snapshot.dflightSceneCaptureCompleted,
+                snapshot.dflightSceneDrawCompletions,
                 snapshot.dflightSceneCaptureAttempts,
                 snapshot.dflightSceneTargetCount);
             for (std::size_t targetIndex = 0;
@@ -1211,6 +1213,9 @@ namespace godrays::render
             return;
         }
         state.snapshot = {};
+        state.dflightSceneDrawCompletions.store(
+            0,
+            std::memory_order_release);
         state.snapshot.staged = true;
         state.viewers = viewers;
         state.medium = medium;
@@ -1402,12 +1407,20 @@ namespace godrays::render
         return true;
     }
 
-    void observeGfsdkDFLightPassCompletion(
+    void observeGfsdkDFLightDrawCompletion(
         ID3D11DeviceContext* context) noexcept
     {
         auto& state = resourceProbeState();
-        if (!context || state.dflightSceneCaptureTerminal.load(
-                            std::memory_order_acquire)) {
+        if (!context) {
+            return;
+        }
+        const auto drawCompletions =
+            state.dflightSceneDrawCompletions.fetch_add(
+                1,
+                std::memory_order_relaxed) +
+            1;
+        if (state.dflightSceneCaptureTerminal.load(
+                std::memory_order_acquire)) {
             return;
         }
         std::unique_lock lock(state.mutex, std::try_to_lock);
@@ -1420,6 +1433,7 @@ namespace godrays::render
         }
 
         state.snapshot.dflightSceneCaptureAttempted = true;
+        state.snapshot.dflightSceneDrawCompletions = drawCompletions;
         state.snapshot.dflightSceneTargetCount =
             static_cast<std::uint32_t>(
                 state.dflightSceneTargetResources.size());

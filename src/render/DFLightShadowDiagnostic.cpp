@@ -4010,6 +4010,10 @@ namespace godrays::render
         std::array<DFLightContextBindingState, maximumDFLightBindingContexts>
             dFLightContextBindings{};
         std::atomic_flag dFLightContextBindingWriter = ATOMIC_FLAG_INIT;
+        // Identity-only hot-path witness. The game owns the immediate context
+        // for process lifetime; this pointer is never dereferenced here.
+        std::atomic<ID3D11DeviceContext*>
+            qualifiedImmediateDFLightDrawContext{};
         std::array<Microsoft::WRL::ComPtr<ID3D11PixelShader>,
             maximumVerifiedVrDFLightPixelShaders>
             verifiedVrDFLightPixelShaderOwners{};
@@ -4377,6 +4381,12 @@ namespace godrays::render
                     state->shadowView.Get(),
                     state->comparisonSampler.Get()) ||
                 state->packetQualifiedForCurrentShader;
+            if (state->packetQualifiedForCurrentShader &&
+                context->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+                qualifiedImmediateDFLightDrawContext.store(
+                    context,
+                    std::memory_order_release);
+            }
         }
         dFLightContextBindingWriter.clear(std::memory_order_release);
     }
@@ -4421,6 +4431,12 @@ namespace godrays::render
                     state->shadowView.Get(),
                     state->comparisonSampler.Get()) ||
                 state->packetQualifiedForCurrentShader;
+            if (state->packetQualifiedForCurrentShader &&
+                context->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+                qualifiedImmediateDFLightDrawContext.store(
+                    context,
+                    std::memory_order_release);
+            }
         }
         dFLightContextBindingWriter.clear(std::memory_order_release);
     }
@@ -4496,7 +4512,15 @@ namespace godrays::render
                 1,
                 std::memory_order_relaxed);
         }
-        bool completedVerifiedDFLightPass{};
+        // Invalidate before the fallible state-table writer acquisition. A
+        // contended publication may miss this shader state, but it must never
+        // leave a previous packet eligible for a later unrelated draw.
+        auto* expectedContext = context;
+        (void)qualifiedImmediateDFLightDrawContext.compare_exchange_strong(
+            expectedContext,
+            nullptr,
+            std::memory_order_acq_rel,
+            std::memory_order_acquire);
         if (dFLightContextBindingWriter.test_and_set(
                 std::memory_order_acquire)) {
             gpuBindingContendedPublications.fetch_add(
@@ -4509,16 +4533,20 @@ namespace godrays::render
             // A shader bind alone cannot qualify a packet: t3/t5/s5 can be
             // stale from an earlier pass. Resource or sampler publication
             // below must observe the shader that is current at that call.
-            completedVerifiedDFLightPass =
-                state->pixelShader != nullptr &&
-                state->packetQualifiedForCurrentShader && !verified;
             state->pixelShader = verified ? shader : nullptr;
             state->packetQualifiedForCurrentShader = false;
         }
         dFLightContextBindingWriter.clear(std::memory_order_release);
-        if (completedVerifiedDFLightPass) {
-            observeGfsdkDFLightPassCompletion(context);
+    }
+
+    void observeDFLightDrawCompletion(
+        ID3D11DeviceContext* context) noexcept
+    {
+        if (!context || qualifiedImmediateDFLightDrawContext.load(
+                            std::memory_order_acquire) != context) {
+            return;
         }
+        observeGfsdkDFLightDrawCompletion(context);
     }
 
     bool acquireDFLightGpuBoundShadowResource(
