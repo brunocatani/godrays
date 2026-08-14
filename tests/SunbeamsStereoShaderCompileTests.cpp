@@ -96,6 +96,86 @@ namespace
         return sampleExtent < 1.0f && reachedBoundary;
     }
 
+    [[nodiscard]] bool validateDirectionalPackedEyeRay(
+        const float packedPixelX,
+        const float packedPixelY,
+        const float sunParamsX,
+        const float sunParamsY,
+        const bool rightEye,
+        std::array<float, 2>& normalizedRay)
+    {
+        constexpr float epsilon = 0.00001f;
+        constexpr unsigned sampleCount = 128;
+        const float eyeBase = rightEye ? 0.5f : 0.0f;
+        const float eyeMinX = eyeBase + epsilon;
+        const float eyeMaxX = eyeBase + 0.5f - epsilon;
+        const float eyeMinY = epsilon;
+        const float eyeMaxY = 1.0f - epsilon;
+        if (sunParamsX <= 14.0f) {
+            return false;
+        }
+
+        const std::array<float, 2> packedDirection{
+            (sunParamsX - 16.0f) * 0.5f,
+            -sunParamsY
+        };
+        const auto directionLength = std::hypot(
+            packedDirection[0],
+            packedDirection[1]);
+        if (!std::isfinite(directionLength) || directionLength < epsilon) {
+            return false;
+        }
+        normalizedRay = {
+            packedDirection[0] / directionLength,
+            packedDirection[1] / directionLength
+        };
+
+        float sampleExtent = 2.0f;
+        if (normalizedRay[0] > 0.0f) {
+            sampleExtent = (std::min)(
+                sampleExtent,
+                (eyeMaxX - packedPixelX) / normalizedRay[0]);
+        } else if (normalizedRay[0] < 0.0f) {
+            sampleExtent = (std::min)(
+                sampleExtent,
+                (eyeMinX - packedPixelX) / normalizedRay[0]);
+        }
+        if (normalizedRay[1] > 0.0f) {
+            sampleExtent = (std::min)(
+                sampleExtent,
+                (eyeMaxY - packedPixelY) / normalizedRay[1]);
+        } else if (normalizedRay[1] < 0.0f) {
+            sampleExtent = (std::min)(
+                sampleExtent,
+                (eyeMinY - packedPixelY) / normalizedRay[1]);
+        }
+        sampleExtent = (std::clamp)(sampleExtent, 0.0f, 2.0f);
+        const std::array<float, 2> step{
+            normalizedRay[0] * sampleExtent /
+                static_cast<float>(sampleCount),
+            normalizedRay[1] * sampleExtent /
+                static_cast<float>(sampleCount)
+        };
+        float sampleX = packedPixelX;
+        float sampleY = packedPixelY;
+        for (unsigned index = 0; index < sampleCount; ++index) {
+            if (sampleX < eyeMinX - epsilon ||
+                sampleX > eyeMaxX + epsilon ||
+                sampleY < eyeMinY - epsilon ||
+                sampleY > eyeMaxY + epsilon) {
+                return false;
+            }
+            sampleX += step[0];
+            sampleY += step[1];
+        }
+        const bool reachedBoundary =
+            std::abs(sampleX - eyeMinX) <= epsilon ||
+            std::abs(sampleX - eyeMaxX) <= epsilon ||
+            std::abs(sampleY - eyeMinY) <= epsilon ||
+            std::abs(sampleY - eyeMaxY) <= epsilon;
+        return reachedBoundary;
+    }
+
     [[nodiscard]] bool bindingMatches(
         ID3D11ShaderReflection* reflection,
         const char* name,
@@ -267,6 +347,48 @@ int main()
         std::cerr <<
             "Vertical off-screen Sunbeams ray did not clip to the viewport\n";
         return 1;
+    }
+
+    constexpr std::array<std::array<float, 2>, 4> rearDirections{
+        std::array<float, 2>{ 1.0f, 0.0f },
+        std::array<float, 2>{ -1.0f, 0.0f },
+        std::array<float, 2>{ 0.6f, 0.8f },
+        std::array<float, 2>{ -0.6f, -0.8f }
+    };
+    for (const auto& direction : rearDirections) {
+        std::array<float, 2> firstRay{};
+        std::array<float, 2> secondRay{};
+        std::array<float, 2> rightEyeRay{};
+        const auto sunParamsX = 16.0f + direction[0];
+        if (!validateDirectionalPackedEyeRay(
+                0.1f,
+                0.25f,
+                sunParamsX,
+                direction[1],
+                false,
+                firstRay) ||
+            !validateDirectionalPackedEyeRay(
+                0.4f,
+                0.75f,
+                sunParamsX,
+                direction[1],
+                false,
+                secondRay) ||
+            !validateDirectionalPackedEyeRay(
+                0.75f,
+                0.5f,
+                sunParamsX,
+                direction[1],
+                true,
+                rightEyeRay) ||
+            std::abs(firstRay[0] - secondRay[0]) > 0.00001f ||
+            std::abs(firstRay[1] - secondRay[1]) > 0.00001f ||
+            std::abs(firstRay[0] - rightEyeRay[0]) > 0.00001f ||
+            std::abs(firstRay[1] - rightEyeRay[1]) > 0.00001f) {
+            std::cerr <<
+                "Rear Sunbeams rays converged or diverged by pixel/eye\n";
+            return 1;
+        }
     }
     return 0;
 }

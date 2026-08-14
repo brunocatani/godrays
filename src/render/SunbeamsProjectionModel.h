@@ -26,6 +26,7 @@ namespace godrays::render
     {
         bool valid{};
         bool rearFacing{};
+        bool directionalSampling{};
         bool lineReferenceValid{};
         std::array<bool, 2> negativeProjectiveW{};
         float sharedProjectiveW{};
@@ -33,19 +34,27 @@ namespace godrays::render
         std::array<float, 3> sourceWorldDirection{};
         std::array<float, 2> stableLineDirection{};
         std::array<float, 2> eyeProjectiveW{};
-        std::array<std::array<float, 2>, 2> eyeLocalUv{};
-        std::array<float, 2> publishedLocalUv{};
+        std::array<std::array<float, 2>, 2> frontEyeLocalUv{};
+        std::array<float, 2> publishedSunParams{};
     };
 
     namespace sunbeams_projection_model
     {
         inline constexpr float minimumProjectionDenominator = 1.0e-4f;
-        inline constexpr float minimumRearComponentOffset = 1.5f;
         inline constexpr float maximumProjectionOffset = 8.0f;
+        inline constexpr float directionalSamplingThreshold = 14.0f;
+        inline constexpr float directionalSamplingTag = 16.0f;
         inline constexpr float minimumWorldDirectionMagnitude = 1.0e-5f;
         inline constexpr float minimumLineDirectionMagnitude = 1.0e-5f;
         inline constexpr float maximumInputMagnitude = 1.0e8f;
         inline constexpr float homogeneousDirectionW = 0.0f;
+
+        static_assert(
+            maximumProjectionOffset + 0.5f <
+            directionalSamplingThreshold);
+        static_assert(
+            directionalSamplingThreshold <
+            directionalSamplingTag - 1.0f);
 
         [[nodiscard]] inline bool finiteValues(
             const float* values,
@@ -207,24 +216,11 @@ namespace godrays::render
 
                 result.stableLineDirection = candidateDirection;
                 result.lineReferenceValid = candidateValid;
-                const auto maximumDirectionComponent = (std::max)(
-                    std::fabs(candidateDirection[0]),
-                    std::fabs(candidateDirection[1]));
-                const auto rearScale = minimumRearComponentOffset /
-                    maximumDirectionComponent;
-                const std::array<float, 2> rearOffset{
-                    candidateDirection[0] * rearScale,
-                    candidateDirection[1] * rearScale
+                result.directionalSampling = true;
+                result.publishedSunParams = {
+                    directionalSamplingTag + candidateDirection[0],
+                    candidateDirection[1]
                 };
-                for (std::size_t eyeIndex = 0;
-                     eyeIndex < result.eyeLocalUv.size();
-                     ++eyeIndex) {
-                    result.eyeLocalUv[eyeIndex] = {
-                        0.5f + rearOffset[0],
-                        0.5f + rearOffset[1]
-                    };
-                }
-                result.publishedLocalUv = result.eyeLocalUv[0];
             } else {
                 std::array<float, 2> accumulatedLineDirection{};
                 for (std::size_t eyeIndex = 0;
@@ -252,14 +248,14 @@ namespace godrays::render
                         offset[1] *= scale;
                     }
 
-                    result.eyeLocalUv[eyeIndex] = {
+                    result.frontEyeLocalUv[eyeIndex] = {
                         0.5f + offset[0],
                         0.5f + offset[1]
                     };
-                    result.publishedLocalUv[0] +=
-                        result.eyeLocalUv[eyeIndex][0] * 0.5f;
-                    result.publishedLocalUv[1] +=
-                        result.eyeLocalUv[eyeIndex][1] * 0.5f;
+                    result.publishedSunParams[0] +=
+                        result.frontEyeLocalUv[eyeIndex][0] * 0.5f;
+                    result.publishedSunParams[1] +=
+                        result.frontEyeLocalUv[eyeIndex][1] * 0.5f;
                     std::array<float, 2> eyeLineDirection{};
                     if (normalizeLineDirection(
                             offset,
@@ -276,8 +272,8 @@ namespace godrays::render
             }
 
             result.valid = finiteValues(
-                result.publishedLocalUv.data(),
-                result.publishedLocalUv.size());
+                result.publishedSunParams.data(),
+                result.publishedSunParams.size());
             return result;
         }
     }

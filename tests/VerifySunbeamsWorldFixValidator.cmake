@@ -108,16 +108,40 @@ expect_rejection(
   "input.eyes[1].origin")
 
 string(REPLACE
-  "minimumRearComponentOffset = 1.5f"
-  "minimumRearComponentOffset = 0.0f"
-  weak_rear_endpoint_model
+  "directionalSamplingTag = 16.0f"
+  "directionalSamplingTag = 8.0f"
+  colliding_directional_tag_model
   "${valid_model}")
 expect_rejection(
-  weak_rear_endpoint
+  colliding_directional_tag
   valid_source
-  weak_rear_endpoint_model
+  colliding_directional_tag_model
   valid_loader
-  "minimumRearComponentOffset")
+  "directionalSamplingTag")
+
+string(REPLACE
+  "directionalSamplingThreshold = 14.0f"
+  "directionalSamplingThreshold = 8.0f"
+  colliding_directional_threshold_model
+  "${valid_model}")
+expect_rejection(
+  colliding_directional_threshold
+  valid_source
+  colliding_directional_threshold_model
+  valid_loader
+  "directionalSamplingThreshold")
+
+string(REPLACE
+  "result.directionalSampling = true"
+  "result.directionalSampling = false"
+  missing_directional_mode_model
+  "${valid_model}")
+expect_rejection(
+  missing_directional_mode
+  valid_source
+  missing_directional_mode_model
+  valid_loader
+  "result.directionalSampling")
 
 string(REPLACE
   "candidateDotReference < 0.0f"

@@ -7,10 +7,13 @@ namespace godrays::render::sunbeams_stereo_shaders
     // the full packed UV domain toward one mono SunParams.x coordinate. Keep
     // Bethesda's mask, sample count, intensity, fade, and image contribution.
     // Convert the horizontal ray to an eye-local domain and preserve the
-    // unclamped shared source published by SunbeamsWorldFix. When the source
-    // is off screen, clip the sampled ray segment to the current eye and
-    // redistribute all 128 samples over that visible segment. This preserves
-    // direction without cross-eye reads or repeated edge-texel amplification.
+    // unclamped shared source published by SunbeamsWorldFix. Forward-facing
+    // light retains Bethesda's radial pixel-to-source path. Rear-facing light
+    // is tagged in SunParams.x and carries one oriented projected world-light
+    // direction; every pixel then marches in parallel to the eye boundary
+    // instead of converging on a camera-relative point. Both modes redistribute
+    // all 128 samples over the in-eye segment without cross-eye reads or
+    // repeated edge-texel amplification.
     inline constexpr char pixel[] = R"(
 cbuffer ImageSpaceConstants : register(b2)
 {
@@ -40,41 +43,66 @@ float4 main(PixelInput input) : SV_Target
     const float eyeIndex = packedUv.x >= 0.5f ? 1.0f : 0.0f;
     const float eyeBase = eyeIndex * 0.5f;
     const float eyeLocalX = saturate((packedUv.x - eyeBase) * 2.0f);
-    const float sunLocalX = SunParams.x;
+    const bool directionalSampling = SunParams.x > 14.0f;
     const float eyeMinX = eyeBase + TexelSize.x * 0.5f;
     const float eyeMaxX = eyeBase + 0.5f - TexelSize.x * 0.5f;
     const float eyeMinY = TexelSize.y * 0.5f;
     const float eyeMaxY = 1.0f - TexelSize.y * 0.5f;
-    const float2 rayToSource = float2(
-        (sunLocalX - eyeLocalX) * 0.5f,
-        (1.0f - SunParams.y) - packedUv.y);
+    float2 sampleRay;
+    float maximumSampleExtent;
+    if (directionalSampling)
+    {
+        const float2 encodedDirection = float2(
+            SunParams.x - 16.0f,
+            SunParams.y);
+        const float2 packedDirectionalVector = float2(
+            encodedDirection.x * 0.5f,
+            -encodedDirection.y);
+        const float directionalLengthSquared = max(
+            dot(packedDirectionalVector, packedDirectionalVector),
+            1.0e-8f);
+        sampleRay = packedDirectionalVector *
+            rsqrt(directionalLengthSquared);
+        maximumSampleExtent = 2.0f;
+    }
+    else
+    {
+        sampleRay = float2(
+            (SunParams.x - eyeLocalX) * 0.5f,
+            (1.0f - SunParams.y) - packedUv.y);
+        maximumSampleExtent = 1.0f;
+    }
 
-    float sampleExtent = 1.0f;
-    if (rayToSource.x > 0.0f)
+    float sampleExtent = maximumSampleExtent;
+    if (sampleRay.x > 0.0f)
     {
         sampleExtent = min(
             sampleExtent,
-            (eyeMaxX - packedUv.x) / rayToSource.x);
+            (eyeMaxX - packedUv.x) / sampleRay.x);
     }
-    else if (rayToSource.x < 0.0f)
+    else if (sampleRay.x < 0.0f)
     {
         sampleExtent = min(
             sampleExtent,
-            (eyeMinX - packedUv.x) / rayToSource.x);
+            (eyeMinX - packedUv.x) / sampleRay.x);
     }
-    if (rayToSource.y > 0.0f)
+    if (sampleRay.y > 0.0f)
     {
         sampleExtent = min(
             sampleExtent,
-            (eyeMaxY - packedUv.y) / rayToSource.y);
+            (eyeMaxY - packedUv.y) / sampleRay.y);
     }
-    else if (rayToSource.y < 0.0f)
+    else if (sampleRay.y < 0.0f)
     {
         sampleExtent = min(
             sampleExtent,
-            (eyeMinY - packedUv.y) / rayToSource.y);
+            (eyeMinY - packedUv.y) / sampleRay.y);
     }
-    const float2 rayStep = rayToSource * saturate(sampleExtent) / 128.0f;
+    const float clippedSampleExtent = clamp(
+        sampleExtent,
+        0.0f,
+        maximumSampleExtent);
+    const float2 rayStep = sampleRay * clippedSampleExtent / 128.0f;
 
     float2 sampleUv = packedUv;
     float visibleSamples = 0.0f;

@@ -1,6 +1,5 @@
 #include "render/SunbeamsProjectionModel.h"
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -39,24 +38,16 @@ namespace
         return std::fabs(first - second) <= tolerance;
     }
 
-    [[nodiscard]] bool sameUv(
+    [[nodiscard]] bool samePublishedParameters(
         const godrays::render::SunbeamsProjectionResult& first,
         const godrays::render::SunbeamsProjectionResult& second) noexcept
     {
         return close(
-                   first.publishedLocalUv[0],
-                   second.publishedLocalUv[0]) &&
+                   first.publishedSunParams[0],
+                   second.publishedSunParams[0]) &&
             close(
-                   first.publishedLocalUv[1],
-                   second.publishedLocalUv[1]);
-    }
-
-    [[nodiscard]] float maximumPublishedOffset(
-        const godrays::render::SunbeamsProjectionResult& value) noexcept
-    {
-        return (std::max)(
-            std::fabs(value.publishedLocalUv[0] - 0.5f),
-            std::fabs(value.publishedLocalUv[1] - 0.5f));
+                   first.publishedSunParams[1],
+                   second.publishedSunParams[1]);
     }
 }
 
@@ -68,8 +59,9 @@ int main()
     centered.worldPosition = { 0.0f, 0.0f, 2.0f };
     const auto centeredResult = project(centered);
     if (!centeredResult.valid || centeredResult.rearFacing ||
-        !close(centeredResult.publishedLocalUv[0], 0.5f) ||
-        !close(centeredResult.publishedLocalUv[1], 0.5f) ||
+        centeredResult.directionalSampling ||
+        !close(centeredResult.publishedSunParams[0], 0.5f) ||
+        !close(centeredResult.publishedSunParams[1], 0.5f) ||
         !close(centeredResult.sourceWorldDirection[2], 1.0f)) {
         std::cerr << "Centered directional projection changed\n";
         return 1;
@@ -79,8 +71,9 @@ int main()
     offscreen.worldPosition = { 4.0f, 0.0f, 1.0f };
     const auto offscreenResult = project(offscreen);
     if (!offscreenResult.valid || offscreenResult.rearFacing ||
-        !close(offscreenResult.publishedLocalUv[0], 2.5f) ||
-        offscreenResult.publishedLocalUv[0] <= 1.0f) {
+        offscreenResult.directionalSampling ||
+        !close(offscreenResult.publishedSunParams[0], 2.5f) ||
+        offscreenResult.publishedSunParams[0] <= 1.0f) {
         std::cerr << "Forward off-screen direction was clamped early\n";
         return 2;
     }
@@ -91,9 +84,10 @@ int main()
     const auto stereoResult = project(stereo);
     if (!stereoResult.valid || stereoResult.rearFacing ||
         !close(stereoResult.stereoCenterOrigin[0], 0.1f) ||
-        !close(stereoResult.eyeLocalUv[0][0], 0.725f) ||
-        !close(stereoResult.eyeLocalUv[1][0], 0.725f) ||
-        !close(stereoResult.publishedLocalUv[0], 0.725f)) {
+        stereoResult.directionalSampling ||
+        !close(stereoResult.frontEyeLocalUv[0][0], 0.725f) ||
+        !close(stereoResult.frontEyeLocalUv[1][0], 0.725f) ||
+        !close(stereoResult.publishedSunParams[0], 0.725f)) {
         std::cerr << "Shared stereo-center direction gained eye parallax\n";
         return 3;
     }
@@ -104,8 +98,9 @@ int main()
     if (!frontResult.valid || frontResult.rearFacing ||
         !frontResult.lineReferenceValid ||
         frontResult.negativeProjectiveW[0] ||
-        !close(frontResult.publishedLocalUv[0], 0.75f) ||
-        !close(frontResult.publishedLocalUv[1], 0.625f)) {
+        frontResult.directionalSampling ||
+        !close(frontResult.publishedSunParams[0], 0.75f) ||
+        !close(frontResult.publishedSunParams[1], 0.625f)) {
         std::cerr << "Accepted front projection changed\n";
         return 4;
     }
@@ -116,18 +111,15 @@ int main()
     rear.rearLineReferenceValid = frontResult.lineReferenceValid;
     const auto rearResult = project(rear);
     if (!rearResult.valid || !rearResult.rearFacing ||
+        !rearResult.directionalSampling ||
         !rearResult.lineReferenceValid ||
         !rearResult.negativeProjectiveW[0] ||
-        !close(rearResult.publishedLocalUv[0], 2.0f) ||
-        !close(rearResult.publishedLocalUv[1], 1.25f) ||
-        maximumPublishedOffset(rearResult) < 1.49999f ||
-        !close(
-            rearResult.eyeLocalUv[0][0],
-            rearResult.eyeLocalUv[1][0]) ||
-        !close(
-            rearResult.eyeLocalUv[0][1],
-            rearResult.eyeLocalUv[1][1])) {
-        std::cerr << "Rear direction did not use one strong endpoint\n";
+        !close(rearResult.publishedSunParams[0], 16.894427f) ||
+        !close(rearResult.publishedSunParams[1], 0.4472136f) ||
+        rearResult.publishedSunParams[0] <= 14.0f ||
+        !close(rearResult.frontEyeLocalUv[0][0], 0.0f) ||
+        !close(rearResult.frontEyeLocalUv[1][0], 0.0f)) {
+        std::cerr << "Rear direction was not encoded for parallel sampling\n";
         return 5;
     }
 
@@ -142,7 +134,7 @@ int main()
     }
     const auto translatedResult = project(translated);
     if (!translatedResult.valid || !translatedResult.rearFacing ||
-        !sameUv(rearResult, translatedResult)) {
+        !samePublishedParameters(rearResult, translatedResult)) {
         std::cerr << "World translation changed the rear ray line\n";
         return 6;
     }
@@ -157,7 +149,7 @@ int main()
     const auto narrowIpdResult = project(narrowIpd);
     const auto wideIpdResult = project(wideIpd);
     if (!narrowIpdResult.valid || !wideIpdResult.valid ||
-        !sameUv(narrowIpdResult, wideIpdResult)) {
+        !samePublishedParameters(narrowIpdResult, wideIpdResult)) {
         std::cerr << "IPD changed a shared directional source\n";
         return 7;
     }
@@ -170,7 +162,7 @@ int main()
     }
     const auto translatedViewResult = project(translatedView);
     if (!translatedViewResult.valid ||
-        !sameUv(frontResult, translatedViewResult)) {
+        !samePublishedParameters(frontResult, translatedViewResult)) {
         std::cerr << "View translation affected homogeneous direction\n";
         return 8;
     }
@@ -186,7 +178,7 @@ int main()
     const auto oppositeSideResult = project(oppositeSide);
     if (!firstSideResult.valid || !oppositeSideResult.valid ||
         !firstSideResult.rearFacing || !oppositeSideResult.rearFacing ||
-        !sameUv(firstSideResult, oppositeSideResult) ||
+        !samePublishedParameters(firstSideResult, oppositeSideResult) ||
         firstSideResult.stableLineDirection[0] < 0.999f ||
         oppositeSideResult.stableLineDirection[0] < 0.999f) {
         std::cerr << "Rear line changed origin across the antipodal seam\n";
@@ -204,10 +196,12 @@ int main()
     if (!positiveHorizonResult.valid || !negativeHorizonResult.valid ||
         positiveHorizonResult.rearFacing ||
         !negativeHorizonResult.rearFacing ||
-        !close(positiveHorizonResult.publishedLocalUv[0], 8.5f) ||
-        !close(negativeHorizonResult.publishedLocalUv[0], 2.0f) ||
-        positiveHorizonResult.publishedLocalUv[0] <= 1.0f ||
-        negativeHorizonResult.publishedLocalUv[0] <= 1.0f) {
+        positiveHorizonResult.directionalSampling ||
+        !negativeHorizonResult.directionalSampling ||
+        !close(positiveHorizonResult.publishedSunParams[0], 8.5f) ||
+        !close(negativeHorizonResult.publishedSunParams[0], 17.0f) ||
+        positiveHorizonResult.publishedSunParams[0] <= 1.0f ||
+        negativeHorizonResult.publishedSunParams[0] <= 14.0f) {
         std::cerr << "Horizon crossing did not remain on one ray side\n";
         return 10;
     }
@@ -217,8 +211,9 @@ int main()
     const auto exactRearResult = project(exactRear);
     if (!exactRearResult.valid || !exactRearResult.rearFacing ||
         !exactRearResult.lineReferenceValid ||
-        !close(exactRearResult.publishedLocalUv[0], 2.0f) ||
-        !close(exactRearResult.publishedLocalUv[1], 0.5f)) {
+        !exactRearResult.directionalSampling ||
+        !close(exactRearResult.publishedSunParams[0], 17.0f) ||
+        !close(exactRearResult.publishedSunParams[1], 0.0f)) {
         std::cerr << "First-frame exact rear fallback was not deterministic\n";
         return 11;
     }

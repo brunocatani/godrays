@@ -92,8 +92,9 @@ namespace godrays::render
                 std::memory_order_release);
             const auto snapshot = sunbeamsWorldFixSnapshot();
             logging::info(
-                "Retained Sunbeams sustained-rear projection: rear={}, frames={}, world=[{},{},{}], center=[{},{},{}], worldDirection=[{},{},{}], lineDirection=[{},{}], projectiveW=[shared={},eye0={},eye1={}], negativeW=[{},{}], eyeUv=[[{},{}],[{},{}]], publishedUv=[{},{}].",
+                "Retained Sunbeams sustained-rear projection: rear={}, directional={}, frames={}, world=[{},{},{}], center=[{},{},{}], worldDirection=[{},{},{}], lineDirection=[{},{}], projectiveW=[shared={},eye0={},eye1={}], negativeW=[{},{}], frontEyeUv=[[{},{}],[{},{}]], sunParams=[{},{}].",
                 snapshot.rearFacing,
+                snapshot.directionalSampling,
                 snapshot.rearFrameStreak,
                 snapshot.sourceWorldPosition[0],
                 snapshot.sourceWorldPosition[1],
@@ -111,12 +112,12 @@ namespace godrays::render
                 snapshot.eyeProjectiveW[1],
                 snapshot.negativeProjectiveW[0],
                 snapshot.negativeProjectiveW[1],
-                snapshot.eyeLocalUv[0][0],
-                snapshot.eyeLocalUv[0][1],
-                snapshot.eyeLocalUv[1][0],
-                snapshot.eyeLocalUv[1][1],
-                snapshot.publishedLocalUv[0],
-                snapshot.publishedLocalUv[1]);
+                snapshot.frontEyeLocalUv[0][0],
+                snapshot.frontEyeLocalUv[0][1],
+                snapshot.frontEyeLocalUv[1][0],
+                snapshot.frontEyeLocalUv[1][1],
+                snapshot.publishedSunParams[0],
+                snapshot.publishedSunParams[1]);
             return 0;
         }
 
@@ -224,8 +225,8 @@ namespace godrays::render
             auto* const position = reinterpret_cast<float*>(
                 moduleBase + sunbeamsPositionRva);
             *intensity = 1.0f;
-            position[0] = projection.publishedLocalUv[0];
-            position[1] = projection.publishedLocalUv[1];
+            position[0] = projection.publishedSunParams[0];
+            position[1] = projection.publishedSunParams[1];
             auto* const glare = reinterpret_cast<float*>(
                 moduleBase + sunbeamsGlareColorRva);
             std::memcpy(
@@ -251,6 +252,8 @@ namespace godrays::render
                     latestSnapshot.sourceValid = true;
                     latestSnapshot.projectionValid = true;
                     latestSnapshot.rearFacing = projection.rearFacing;
+                    latestSnapshot.directionalSampling =
+                        projection.directionalSampling;
                     latestSnapshot.lineReferenceValid =
                         projection.lineReferenceValid;
                     latestSnapshot.sharedProjectiveW =
@@ -266,9 +269,10 @@ namespace godrays::render
                         projection.eyeProjectiveW;
                     latestSnapshot.negativeProjectiveW =
                         projection.negativeProjectiveW;
-                    latestSnapshot.eyeLocalUv = projection.eyeLocalUv;
-                    latestSnapshot.publishedLocalUv =
-                        projection.publishedLocalUv;
+                    latestSnapshot.frontEyeLocalUv =
+                        projection.frontEyeLocalUv;
+                    latestSnapshot.publishedSunParams =
+                        projection.publishedSunParams;
                     snapshotPublished = true;
                 }
             }

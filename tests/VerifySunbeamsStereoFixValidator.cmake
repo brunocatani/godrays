@@ -59,8 +59,8 @@ expect_rejection(
   "wrong_sunbeams_identity")
 
 string(REPLACE
-  "(sunLocalX - eyeLocalX) * 0.5f"
-  "(sunLocalX - eyeLocalX)"
+  "(SunParams.x - eyeLocalX) * 0.5f"
+  "(SunParams.x - eyeLocalX)"
   packed_domain_shader
   "${valid_shader}")
 if(packed_domain_shader STREQUAL valid_shader)
@@ -74,8 +74,8 @@ expect_rejection(
   "missing_eye_pack_scale")
 
 string(REPLACE
-  "sunLocalX = SunParams.x"
-  "sunLocalX = saturate(SunParams.x)"
+  "(SunParams.x - eyeLocalX) * 0.5f"
+  "(saturate(SunParams.x) - eyeLocalX) * 0.5f"
   clamped_offscreen_shader
   "${valid_shader}")
 if(clamped_offscreen_shader STREQUAL valid_shader)
@@ -89,8 +89,8 @@ expect_rejection(
   "clamped_offscreen_source")
 
 string(REPLACE
-  "rayStep = rayToSource * saturate(sampleExtent) / 128.0f"
-  "rayStep = rayToSource / 128.0f"
+  "sampleRay * clippedSampleExtent / 128.0f"
+  "sampleRay / 128.0f"
   unclipped_offscreen_shader
   "${valid_shader}")
 if(unclipped_offscreen_shader STREQUAL valid_shader)
@@ -102,6 +102,36 @@ expect_rejection(
   "${valid_hook}"
   "Retained Sunbeams eye-local shader regression"
   "missing_offscreen_path_clip")
+
+string(REPLACE
+  "directionalSampling = SunParams.x > 14.0f"
+  "directionalSampling = false"
+  missing_directional_branch_shader
+  "${valid_shader}")
+if(missing_directional_branch_shader STREQUAL valid_shader)
+  message(FATAL_ERROR "Could not construct missing directional branch fixture")
+endif()
+expect_rejection(
+  "${valid_source}"
+  "${missing_directional_branch_shader}"
+  "${valid_hook}"
+  "Retained Sunbeams eye-local shader regression"
+  "missing_directional_branch")
+
+string(REPLACE
+  "sampleRay = packedDirectionalVector *\n            rsqrt(directionalLengthSquared)"
+  "sampleRay = float2(\n            (SunParams.x - eyeLocalX) * 0.5f,\n            (1.0f - SunParams.y) - packedUv.y)"
+  rear_endpoint_sampling_shader
+  "${valid_shader}")
+if(rear_endpoint_sampling_shader STREQUAL valid_shader)
+  message(FATAL_ERROR "Could not construct rear endpoint sampling fixture")
+endif()
+expect_rejection(
+  "${valid_source}"
+  "${rear_endpoint_sampling_shader}"
+  "${valid_hook}"
+  "Retained Sunbeams eye-local shader regression"
+  "rear_endpoint_sampling")
 
 string(REPLACE
   "clamp(sampleUv.x, eyeMinX, eyeMaxX)"

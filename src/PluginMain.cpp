@@ -118,7 +118,7 @@ namespace
             sunbeamsStereo.stockFallbacks,
             sunbeamsStereo.stockFallbackFailures);
         godrays::logging::info(
-            "Retained Sunbeams world snapshot [{}]: installed={}, owned={}, sourceValid={}, projectionValid={}, invocations={}, overrides={}, rejected=[source={},projection={}], rear=[facing={},frames={},lineValid={},line=[{},{}]], rearReport=[queued={},completed={},failures={}], world=[{},{},{}], center=[{},{},{}], direction=[{},{},{}], projectiveW=[shared={},eyes=[{},{}]], negativeW=[{},{}], eyeUv=[[{},{}],[{},{}]], publishedUv=[{},{}].",
+            "Retained Sunbeams world snapshot [{}]: installed={}, owned={}, sourceValid={}, projectionValid={}, invocations={}, overrides={}, rejected=[source={},projection={}], rear=[facing={},directional={},frames={},lineValid={},line=[{},{}]], rearReport=[queued={},completed={},failures={}], world=[{},{},{}], center=[{},{},{}], direction=[{},{},{}], projectiveW=[shared={},eyes=[{},{}]], negativeW=[{},{}], frontEyeUv=[[{},{}],[{},{}]], sunParams=[{},{}].",
             trigger ? trigger : "unknown",
             sunbeamsWorld.installed,
             sunbeamsWorld.branchOwned,
@@ -129,6 +129,7 @@ namespace
             sunbeamsWorld.rejectedSources,
             sunbeamsWorld.rejectedProjections,
             sunbeamsWorld.rearFacing,
+            sunbeamsWorld.directionalSampling,
             sunbeamsWorld.rearFrameStreak,
             sunbeamsWorld.lineReferenceValid,
             sunbeamsWorld.stableLineDirection[0],
@@ -150,12 +151,12 @@ namespace
             sunbeamsWorld.eyeProjectiveW[1],
             sunbeamsWorld.negativeProjectiveW[0],
             sunbeamsWorld.negativeProjectiveW[1],
-            sunbeamsWorld.eyeLocalUv[0][0],
-            sunbeamsWorld.eyeLocalUv[0][1],
-            sunbeamsWorld.eyeLocalUv[1][0],
-            sunbeamsWorld.eyeLocalUv[1][1],
-            sunbeamsWorld.publishedLocalUv[0],
-            sunbeamsWorld.publishedLocalUv[1]);
+            sunbeamsWorld.frontEyeLocalUv[0][0],
+            sunbeamsWorld.frontEyeLocalUv[0][1],
+            sunbeamsWorld.frontEyeLocalUv[1][0],
+            sunbeamsWorld.frontEyeLocalUv[1][1],
+            sunbeamsWorld.publishedSunParams[0],
+            sunbeamsWorld.publishedSunParams[1]);
         godrays::render::stageGfsdkDirectionalPassInputs(
             viewerDescriptors,
             godraysData.valid,

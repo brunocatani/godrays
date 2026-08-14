@@ -12,6 +12,7 @@ namespace godrays::render
         bool sourceValid{};
         bool projectionValid{};
         bool rearFacing{};
+        bool directionalSampling{};
         bool lineReferenceValid{};
         bool sustainedRearReportQueued{};
         bool sustainedRearReportCompleted{};
@@ -28,8 +29,8 @@ namespace godrays::render
         std::array<float, 2> stableLineDirection{};
         std::array<float, 2> eyeProjectiveW{};
         std::array<bool, 2> negativeProjectiveW{};
-        std::array<std::array<float, 2>, 2> eyeLocalUv{};
-        std::array<float, 2> publishedLocalUv{};
+        std::array<std::array<float, 2>, 2> frontEyeLocalUv{};
+        std::array<float, 2> publishedSunParams{};
     };
 
     [[nodiscard]] bool installSunbeamsWorldFix() noexcept;

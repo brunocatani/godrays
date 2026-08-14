@@ -56,8 +56,12 @@ function(godrays_verify_sunbeams_world_fix
       "projection.sourceWorldDirection"
       "latestSnapshot.stableLineDirection ="
       "projection.stableLineDirection"
+      "latestSnapshot.directionalSampling ="
+      "projection.directionalSampling"
       "latestSnapshot.eyeProjectiveW ="
       "projection.eyeProjectiveW"
+      "position[0] = projection.publishedSunParams[0]"
+      "position[1] = projection.publishedSunParams[1]"
       "sustainedRearReportQueued.compare_exchange_strong("
       "QueueUserWorkItem("
       "reportSustainedRearProjection"
@@ -74,8 +78,12 @@ function(godrays_verify_sunbeams_world_fix
 
   foreach(required_model_text IN ITEMS
       "minimumProjectionDenominator = 1.0e-4f"
-      "minimumRearComponentOffset = 1.5f"
       "maximumProjectionOffset = 8.0f"
+      "directionalSamplingThreshold = 14.0f"
+      "directionalSamplingTag = 16.0f"
+      "maximumProjectionOffset + 0.5f <"
+      "directionalSamplingThreshold <"
+      "directionalSamplingTag - 1.0f"
       "minimumWorldDirectionMagnitude = 1.0e-5f"
       "minimumLineDirectionMagnitude = 1.0e-5f"
       "homogeneousDirectionW = 0.0f"
@@ -92,11 +100,12 @@ function(godrays_verify_sunbeams_world_fix
       "result.rearFacing = result.sharedProjectiveW < 0.0f"
       "input.rearLineReferenceValid &&"
       "candidateDotReference < 0.0f"
-      "minimumRearComponentOffset /"
-      "result.publishedLocalUv = result.eyeLocalUv[0]"
+      "result.directionalSampling = true"
+      "directionalSamplingTag + candidateDirection[0]"
+      "result.publishedSunParams = {"
       "std::fabs(clipPosition[3])"
       "maximumComponent > maximumProjectionOffset"
-      "result.publishedLocalUv[0] +=")
+      "result.publishedSunParams[0] +=")
     string(FIND "${model_source}" "${required_model_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
