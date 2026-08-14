@@ -20,6 +20,7 @@ namespace godrays::render
         std::array<SunbeamsProjectionEye, 2> eyes{};
         std::array<float, 2> behindCameraFallbackDirection{ 1.0f, 0.0f };
         bool behindCameraFallbackValid{};
+        bool sourceBehindCamera{};
     };
 
     struct SunbeamsProjectionResult final
@@ -109,6 +110,7 @@ namespace godrays::render
             }
 
             std::array<float, 2> accumulatedDirection{};
+            result.behindCamera = input.sourceBehindCamera;
             for (std::size_t eyeIndex = 0;
                  eyeIndex < input.eyes.size();
                  ++eyeIndex) {
@@ -137,17 +139,14 @@ namespace godrays::render
                     return {};
                 }
 
-                const bool behind =
-                    clipPosition[3] <= minimumProjectionDenominator;
-                result.behindCamera = result.behindCamera || behind;
                 std::array<float, 2> offset{};
                 std::array<float, 2> direction{};
                 float maximumComponent{};
-                if (behind) {
-                    // Bethesda rejects non-positive depth and has no rear
-                    // screen coordinate. Lock the retained radial pass to
-                    // the last front-facing direction so rear head motion
-                    // cannot steer the shafts through the headset.
+                if (input.sourceBehindCamera) {
+                    // Bethesda's mono camera-depth contract classifies this
+                    // phase before stereo projection. Lock both eyes to the
+                    // last front-facing direction; clip.w is not a reliable
+                    // toward/away classifier for the captured VR matrices.
                     direction = input.behindCameraFallbackValid ?
                         normalizedDirection(
                             input.behindCameraFallbackDirection,
@@ -167,7 +166,7 @@ namespace godrays::render
                     maximumComponent = minimumBehindOffset;
                 } else {
                     const auto denominator = (std::max)(
-                        clipPosition[3],
+                        std::fabs(clipPosition[3]),
                         minimumProjectionDenominator);
                     offset = {
                         0.5f * clipPosition[0] / denominator,

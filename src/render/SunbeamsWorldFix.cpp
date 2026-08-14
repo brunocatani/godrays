@@ -3,6 +3,7 @@
 #include "render/SunbeamsWorldFix.h"
 
 #include "render/StereoCamera.h"
+#include "render/SunbeamsProjectionPhase.h"
 #include "render/SunbeamsProjectionModel.h"
 #include "runtime/ExecutableCallPatch.h"
 #include "support/Logger.h"
@@ -21,6 +22,10 @@ namespace godrays::render
         constexpr std::uintptr_t sunbeamsWriterTailBranchRva = 0x00D04A57;
         constexpr std::uintptr_t sunbeamsWriterRva = 0x00D84FA0;
         constexpr std::uintptr_t skyRootPointerRva = 0x05B042C0;
+        constexpr std::uintptr_t cameraProjectionOwnerPointerRva =
+            0x05B043B8;
+        constexpr std::uintptr_t worldToScreenDepthThresholdRva =
+            0x02CBE838;
         constexpr std::uintptr_t imageSpaceManagerPointerRva = 0x068789E8;
         constexpr std::uintptr_t sunbeamsIntensityRva = 0x0689AC90;
         constexpr std::uintptr_t sunbeamsAvailabilityRva = 0x0689AC94;
@@ -43,6 +48,7 @@ namespace godrays::render
         std::atomic<std::uint64_t> overrides{};
         std::atomic<std::uint64_t> rejectedSources{};
         std::atomic<std::uint64_t> rejectedProjections{};
+        std::atomic<std::uint64_t> phaseTransitions{};
         std::uintptr_t moduleBase{};
         std::uintptr_t writerTailBranch{};
         std::uintptr_t writerTarget{};
@@ -50,7 +56,15 @@ namespace godrays::render
         runtime::ExecutableBranchPatch branchPatch;
         std::array<float, 2> lastStableDirection{ 1.0f, 0.0f };
         bool lastStableDirectionValid{};
+        SunbeamsProjectionPhaseLatch projectionPhaseLatch;
         SunbeamsWorldFixSnapshot latestSnapshot{};
+
+        struct NativeCameraDepthObservation final
+        {
+            float depth{};
+            float threshold{};
+            bool sourceInFront{};
+        };
 
         [[nodiscard]] bool validRendererState(
             const void* rendererState) noexcept
@@ -97,6 +111,56 @@ namespace godrays::render
                 worldPosition.size());
         }
 
+        [[nodiscard]] bool captureNativeCameraDepth(
+            const std::array<float, 3>& worldPosition,
+            NativeCameraDepthObservation& observation) noexcept
+        {
+            // The verified FO4VR writer at 0x140D84FA0 passes this exact
+            // camera pointer and threshold to the native projector at
+            // 0x141C2D530. Its +0x190 plane is Bethesda's signed camera-front
+            // test and is deliberately shared between both VR eyes.
+            const auto cameraOwner =
+                *reinterpret_cast<const std::uintptr_t*>(
+                    moduleBase + cameraProjectionOwnerPointerRva);
+            if (!cameraOwner) {
+                return false;
+            }
+            const auto camera =
+                *reinterpret_cast<const std::uintptr_t*>(
+                    cameraOwner + 0x180);
+            if (!camera) {
+                return false;
+            }
+
+            std::array<float, 4> depthPlane{};
+            std::memcpy(
+                depthPlane.data(),
+                reinterpret_cast<const void*>(camera + 0x190),
+                sizeof(depthPlane));
+            observation.threshold =
+                *reinterpret_cast<const float*>(
+                    moduleBase + worldToScreenDepthThresholdRva);
+            observation.depth =
+                worldPosition[0] * depthPlane[0] +
+                worldPosition[1] * depthPlane[1] +
+                worldPosition[2] * depthPlane[2] +
+                depthPlane[3];
+            if (!sunbeams_projection_model::finiteValues(
+                    depthPlane.data(),
+                    depthPlane.size()) ||
+                !sunbeams_projection_model::finiteValues(
+                    &observation.depth,
+                    1) ||
+                !sunbeams_projection_model::finiteValues(
+                    &observation.threshold,
+                    1)) {
+                return false;
+            }
+            observation.sourceInFront =
+                observation.depth > observation.threshold;
+            return true;
+        }
+
         [[nodiscard]] std::uint8_t* effectEnabledByte() noexcept
         {
             const auto manager =
@@ -120,7 +184,9 @@ namespace godrays::render
         void publishCorrection(
             const SunbeamsProjectionResult& projection,
             const std::array<float, 3>& worldPosition,
-            const std::uintptr_t sky) noexcept
+            const std::uintptr_t sky,
+            const NativeCameraDepthObservation& cameraDepth,
+            const bool rearDirectionLocked) noexcept
         {
             auto* const effectEnabled = effectEnabledByte();
             if (!effectEnabled) {
@@ -144,8 +210,11 @@ namespace godrays::render
             (void)InterlockedExchange8(
                 reinterpret_cast<volatile char*>(effectEnabled),
                 1);
-            lastStableDirection = projection.stableDirection;
-            lastStableDirectionValid = true;
+            if (!projection.behindCamera ||
+                !lastStableDirectionValid) {
+                lastStableDirection = projection.stableDirection;
+                lastStableDirectionValid = true;
+            }
 
             std::unique_lock snapshotLock(
                 snapshotMutex,
@@ -154,6 +223,14 @@ namespace godrays::render
                 latestSnapshot.sourceValid = true;
                 latestSnapshot.projectionValid = true;
                 latestSnapshot.behindCamera = projection.behindCamera;
+                latestSnapshot.nativeCameraValid = true;
+                latestSnapshot.nativeSourceInFront =
+                    cameraDepth.sourceInFront;
+                latestSnapshot.rearDirectionLocked =
+                    rearDirectionLocked;
+                latestSnapshot.nativeCameraDepth = cameraDepth.depth;
+                latestSnapshot.nativeCameraDepthThreshold =
+                    cameraDepth.threshold;
                 latestSnapshot.sourceWorldPosition = worldPosition;
                 latestSnapshot.eyeLocalUv = projection.eyeLocalUv;
                 latestSnapshot.publishedLocalUv =
@@ -199,10 +276,34 @@ namespace godrays::render
                 }
             }
 
+            NativeCameraDepthObservation cameraDepth{};
+            if (!captureNativeCameraDepth(worldPosition, cameraDepth)) {
+                std::unique_lock snapshotLock(
+                    snapshotMutex,
+                    std::try_to_lock);
+                if (snapshotLock.owns_lock()) {
+                    latestSnapshot.nativeCameraValid = false;
+                    latestSnapshot.projectionValid = false;
+                }
+                rejectedProjections.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
+            const auto wasRearLocked = projectionPhaseLatch.rearLocked();
+            const auto phase =
+                projectionPhaseLatch.observe(cameraDepth.sourceInFront);
+            const auto rearDirectionLocked =
+                phase == SunbeamsProjectionPhase::rearLocked;
+            if (rearDirectionLocked != wasRearLocked) {
+                phaseTransitions.fetch_add(1, std::memory_order_relaxed);
+            }
+
             SunbeamsProjectionInput input{
                 .worldPosition = worldPosition,
                 .behindCameraFallbackDirection = lastStableDirection,
-                .behindCameraFallbackValid = lastStableDirectionValid
+                .behindCameraFallbackValid = lastStableDirectionValid,
+                .sourceBehindCamera = rearDirectionLocked
             };
             if (!captureSunbeamsProjectionEyes(input.eyes)) {
                 std::unique_lock snapshotLock(
@@ -230,7 +331,12 @@ namespace godrays::render
                     std::memory_order_relaxed);
                 return;
             }
-            publishCorrection(projection, worldPosition, sky);
+            publishCorrection(
+                projection,
+                worldPosition,
+                sky,
+                cameraDepth,
+                rearDirectionLocked);
         }
     }
 
@@ -370,6 +476,8 @@ namespace godrays::render
         result.rejectedSources = rejectedSources.load(
             std::memory_order_relaxed);
         result.rejectedProjections = rejectedProjections.load(
+            std::memory_order_relaxed);
+        result.phaseTransitions = phaseTransitions.load(
             std::memory_order_relaxed);
         return result;
     }

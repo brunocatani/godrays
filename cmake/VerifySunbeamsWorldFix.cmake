@@ -1,9 +1,10 @@
 function(godrays_verify_sunbeams_world_fix
-    fix_path header_path model_path camera_path patch_path loader_path)
+    fix_path header_path model_path phase_path camera_path patch_path loader_path)
   foreach(required_path IN ITEMS
       "${fix_path}"
       "${header_path}"
       "${model_path}"
+      "${phase_path}"
       "${camera_path}"
       "${patch_path}"
       "${loader_path}")
@@ -16,6 +17,7 @@ function(godrays_verify_sunbeams_world_fix
   file(READ "${fix_path}" fix_source)
   file(READ "${header_path}" header_source)
   file(READ "${model_path}" model_source)
+  file(READ "${phase_path}" phase_source)
   file(READ "${camera_path}" camera_source)
   file(READ "${patch_path}" patch_source)
   file(READ "${loader_path}" loader_source)
@@ -24,6 +26,10 @@ function(godrays_verify_sunbeams_world_fix
       "sunbeamsWriterTailBranchRva = 0x00D04A57"
       "sunbeamsWriterRva = 0x00D84FA0"
       "skyRootPointerRva = 0x05B042C0"
+      "cameraProjectionOwnerPointerRva ="
+      "0x05B043B8"
+      "worldToScreenDepthThresholdRva ="
+      "0x02CBE838"
       "imageSpaceManagerPointerRva = 0x068789E8"
       "sunbeamsIntensityRva = 0x0689AC90"
       "sunbeamsAvailabilityRva = 0x0689AC94"
@@ -43,7 +49,13 @@ function(godrays_verify_sunbeams_world_fix
       "trampoline.write_branch<5>("
       "branchPatch.captureInstalledBytes()"
       "branchPatch.rollback()"
+      "cameraOwner + 0x180"
+      "camera + 0x190"
+      "observation.depth > observation.threshold"
+      "projectionPhaseLatch.observe(cameraDepth.sourceInFront)"
+      ".sourceBehindCamera = rearDirectionLocked"
       "lastStableDirectionValid = true"
+      "if (!projection.behindCamera ||"
       "behindCameraFallbackValid = lastStableDirectionValid"
       "captureSunbeamsProjectionEyes(input.eyes)"
       "sunbeams_projection_model::project(input)"
@@ -63,13 +75,14 @@ function(godrays_verify_sunbeams_world_fix
       "minimumBehindOffset = 1.5f"
       "maximumProjectionOffset = 8.0f"
       "bool behindCameraFallbackValid{}"
+      "bool sourceBehindCamera{}"
       "input.worldPosition[0] - eye.origin[0]"
       "transformRowVector("
-      "clipPosition[3] <= minimumProjectionDenominator"
-      "if (behind) {"
+      "result.behindCamera = input.sourceBehindCamera"
+      "if (input.sourceBehindCamera) {"
       "direction = input.behindCameraFallbackValid ?"
       "{ clipPosition[0], clipPosition[1] }"
-      "clipPosition[3],\n                        minimumProjectionDenominator"
+      "std::fabs(clipPosition[3]),\n                        minimumProjectionDenominator"
       "minimumBehindOffset /"
       "maximumComponent > maximumProjectionOffset"
       "result.publishedLocalUv[0] +="
@@ -78,6 +91,20 @@ function(godrays_verify_sunbeams_world_fix
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Retained Sunbeams continuous projection regression: '${required_model_text}' is absent from ${model_path}")
+    endif()
+  endforeach()
+
+  foreach(required_phase_text IN ITEMS
+      "enum class SunbeamsProjectionPhase"
+      "frontReleaseObservationCount = 3"
+      "if (!sourceInFront)"
+      "SunbeamsProjectionPhase::rearLocked"
+      "++frontReleaseObservations_ >="
+      "frontReleaseObservationCount")
+    string(FIND "${phase_source}" "${required_phase_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams projection-phase regression: '${required_phase_text}' is absent from ${phase_path}")
     endif()
   endforeach()
 
@@ -159,7 +186,8 @@ function(godrays_verify_sunbeams_world_fix
   endforeach()
 
   foreach(forbidden_model_text IN ITEMS
-      "std::fabs(clipPosition[3])")
+      "clipPosition[3] <= minimumProjectionDenominator"
+      "result.behindCamera = result.behindCamera ||")
     string(FIND "${model_source}" "${forbidden_model_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
@@ -171,6 +199,7 @@ endfunction()
 if(DEFINED SUNBEAMS_WORLD_FIX_SOURCE AND
     DEFINED SUNBEAMS_WORLD_FIX_HEADER AND
     DEFINED SUNBEAMS_PROJECTION_MODEL_HEADER AND
+    DEFINED SUNBEAMS_PROJECTION_PHASE_HEADER AND
     DEFINED STEREO_CAMERA_SOURCE AND
     DEFINED EXECUTABLE_CALL_PATCH_SOURCE AND
     DEFINED LOADER_SOURCE)
@@ -178,6 +207,7 @@ if(DEFINED SUNBEAMS_WORLD_FIX_SOURCE AND
     "${SUNBEAMS_WORLD_FIX_SOURCE}"
     "${SUNBEAMS_WORLD_FIX_HEADER}"
     "${SUNBEAMS_PROJECTION_MODEL_HEADER}"
+    "${SUNBEAMS_PROJECTION_PHASE_HEADER}"
     "${STEREO_CAMERA_SOURCE}"
     "${EXECUTABLE_CALL_PATCH_SOURCE}"
     "${LOADER_SOURCE}")

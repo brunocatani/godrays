@@ -1,4 +1,5 @@
 #include "render/SunbeamsProjectionModel.h"
+#include "render/SunbeamsProjectionPhase.h"
 
 #include <array>
 #include <cmath>
@@ -88,6 +89,7 @@ int main()
     behind.worldPosition = { 0.0f, 0.0f, -2.0f };
     behind.behindCameraFallbackDirection = { 0.0f, -1.0f };
     behind.behindCameraFallbackValid = true;
+    behind.sourceBehindCamera = true;
     const auto behindResult = project(behind);
     if (!behindResult.valid || !behindResult.behindCamera ||
         !close(behindResult.publishedLocalUv[0], 0.5f) ||
@@ -99,11 +101,12 @@ int main()
     }
 
     auto rearLocked = perspectiveInput();
-    rearLocked.worldPosition = { 1.0f, 0.5f, -2.0f };
+    rearLocked.worldPosition = { 1.0f, 0.5f, 2.0f };
     rearLocked.behindCameraFallbackDirection = { 0.6f, -0.8f };
     rearLocked.behindCameraFallbackValid = true;
+    rearLocked.sourceBehindCamera = true;
     const auto rearLockedResult = project(rearLocked);
-    rearLocked.worldPosition = { -50.0f, 50.0f, -2.0f };
+    rearLocked.worldPosition = { -50.0f, 50.0f, 2.0f };
     const auto rearMovedResult = project(rearLocked);
     if (!rearLockedResult.valid || !rearLockedResult.behindCamera ||
         !rearMovedResult.valid || !rearMovedResult.behindCamera ||
@@ -124,6 +127,7 @@ int main()
 
     auto rearSeed = perspectiveInput();
     rearSeed.worldPosition = { 1.0f, -2.0f, -2.0f };
+    rearSeed.sourceBehindCamera = true;
     const auto rearSeedResult = project(rearSeed);
     if (!rearSeedResult.valid || !rearSeedResult.behindCamera ||
         !close(rearSeedResult.publishedLocalUv[0], 1.25f) ||
@@ -149,6 +153,37 @@ int main()
         return 7;
     }
 
+    auto frontWithNegativeClipW = perspectiveInput();
+    frontWithNegativeClipW.worldPosition = { 1.0f, 0.5f, -2.0f };
+    const auto frontWithNegativeClipWResult =
+        project(frontWithNegativeClipW);
+    if (!frontWithNegativeClipWResult.valid ||
+        frontWithNegativeClipWResult.behindCamera ||
+        !close(frontWithNegativeClipWResult.publishedLocalUv[0], 0.75f) ||
+        !close(frontWithNegativeClipWResult.publishedLocalUv[1], 0.625f)) {
+        std::cerr << "Native front classification did not own the phase\n";
+        return 8;
+    }
+
+    godrays::render::SunbeamsProjectionPhaseLatch phaseLatch;
+    if (phaseLatch.observe(true) !=
+            godrays::render::SunbeamsProjectionPhase::frontTracking ||
+        phaseLatch.observe(false) !=
+            godrays::render::SunbeamsProjectionPhase::rearLocked ||
+        phaseLatch.observe(true) !=
+            godrays::render::SunbeamsProjectionPhase::rearLocked ||
+        phaseLatch.observe(false) !=
+            godrays::render::SunbeamsProjectionPhase::rearLocked ||
+        phaseLatch.observe(true) !=
+            godrays::render::SunbeamsProjectionPhase::rearLocked ||
+        phaseLatch.observe(true) !=
+            godrays::render::SunbeamsProjectionPhase::rearLocked ||
+        phaseLatch.observe(true) !=
+            godrays::render::SunbeamsProjectionPhase::frontTracking) {
+        std::cerr << "Rear phase latch released on an unstable front sample\n";
+        return 9;
+    }
+
     auto extreme = identityInput();
     extreme.worldPosition = { 1000.0f, -500.0f, 0.0f };
     const auto extremeResult = project(extreme);
@@ -156,7 +191,7 @@ int main()
         extremeResult.publishedLocalUv[0] > 8.50001f ||
         extremeResult.publishedLocalUv[1] < -7.50001f) {
         std::cerr << "Extreme source exceeded the bounded ray domain\n";
-        return 8;
+        return 10;
     }
 
     auto invalid = identityInput();
@@ -164,7 +199,7 @@ int main()
         (std::numeric_limits<float>::quiet_NaN)();
     if (project(invalid).valid) {
         std::cerr << "Non-finite source was accepted\n";
-        return 9;
+        return 11;
     }
     return 0;
 }
