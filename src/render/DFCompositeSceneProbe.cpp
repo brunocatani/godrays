@@ -292,6 +292,9 @@ namespace godrays::render
         if (acceptedContract != 0 && contract != acceptedContract) {
             return;
         }
+        if (!gfsdkResourceProbeSceneInputArmed()) {
+            return;
+        }
         state.qualifyingDraws.fetch_add(1, std::memory_order_relaxed);
 
         const auto sourceAlreadyAccepted = state.sourceAccepted.load(

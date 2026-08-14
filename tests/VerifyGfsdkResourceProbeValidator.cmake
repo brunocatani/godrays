@@ -264,6 +264,20 @@ expect_dfcomposite_rejection(
   "DFComposite boundary")
 
 string(REPLACE
+  "const auto acceptedContract = state.acceptedContractPlusOne.load("
+  "state.qualifyingDraws.fetch_add(1, std::memory_order_relaxed);\n        const auto acceptedContract = state.acceptedContractPlusOne.load("
+  premature_dfcomposite_acquisition
+  "${valid_dfcomposite}")
+if(premature_dfcomposite_acquisition STREQUAL valid_dfcomposite)
+  message(FATAL_ERROR
+    "Could not construct the premature DFComposite acquisition fixture")
+endif()
+expect_dfcomposite_rejection(
+  "premature_dfcomposite_acquisition"
+  "${premature_dfcomposite_acquisition}"
+  "DFComposite acquisition must remain")
+
+string(REPLACE
   "probeBufferSize = 1u"
   "probeBufferSize = 2u"
   wrong_buffer_source

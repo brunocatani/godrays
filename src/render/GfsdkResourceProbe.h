@@ -211,6 +211,7 @@ namespace godrays::render
         const GfsdkDirectionalPassAssembly& pass) noexcept;
     [[nodiscard]] bool prepareGfsdkResourceProbe(
         ID3D11Device* device) noexcept;
+    [[nodiscard]] bool gfsdkResourceProbeSceneInputArmed() noexcept;
     void observeGfsdkDFLightDrawCompletion(
         ID3D11DeviceContext* context,
         std::uint32_t drawMethod) noexcept;

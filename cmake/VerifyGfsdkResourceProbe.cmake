@@ -114,6 +114,10 @@ function(godrays_verify_gfsdk_resource_probe
       "state.snapshot.visibleFrames"
       "acceptVisibleFrameInputs("
       "if (captureInputReadback)"
+      "std::atomic_bool sceneInputArmed"
+      "state.sceneInputArmed.store(false, std::memory_order_release)"
+      "state.sceneInputArmed.store(true, std::memory_order_release)"
+      "gfsdkResourceProbeSceneInputArmed()"
       "stageGfsdkVolumeProbe("
       "!state.volumeInputsReady"
       "!shadowMap.valid || !shadowSource || !light.valid || !pass.valid"
@@ -277,6 +281,7 @@ function(godrays_verify_gfsdk_resource_probe
       "state.sourceAccepted"
       "state.acceptedContractPlusOne"
       "contract != acceptedContract"
+      "if (!gfsdkResourceProbeSceneInputArmed())"
       "state.terminal"
       "D3D11_DEVICE_CONTEXT_IMMEDIATE"
       "The qualification frame copied the completed composite into plugin-owned eyes without modifying the game image.")
@@ -287,6 +292,20 @@ function(godrays_verify_gfsdk_resource_probe
         "GFSDK resource probe regression: DFComposite boundary '${required_text}' is absent")
     endif()
   endforeach()
+
+  string(FIND "${dfcomposite_source}"
+    "if (!gfsdkResourceProbeSceneInputArmed())" scene_arm_gate_at)
+  string(FIND "${dfcomposite_source}"
+    "state.qualifyingDraws.fetch_add(" qualifying_count_at)
+  string(FIND "${dfcomposite_source}"
+    "state.acquisitionAttempts.fetch_add(" acquisition_count_at)
+  if(scene_arm_gate_at EQUAL -1 OR qualifying_count_at EQUAL -1 OR
+      acquisition_count_at EQUAL -1 OR
+      NOT scene_arm_gate_at LESS qualifying_count_at OR
+      NOT scene_arm_gate_at LESS acquisition_count_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: DFComposite acquisition must remain dormant until the complete GFSDK volume packet is armed")
+  endif()
 
   foreach(forbidden_text IN ITEMS
       "OMSetRenderTargets("

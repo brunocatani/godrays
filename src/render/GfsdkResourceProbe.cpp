@@ -100,6 +100,7 @@ namespace godrays::render
                 2> dflightSceneTargetSampledPixels{};
             std::atomic_bool dflightSceneCaptureTerminal{};
             std::atomic_uint64_t dflightSceneDrawCompletions{};
+            std::atomic_bool sceneInputArmed{};
             bool activePrepared{};
             bool volumeInputsReady{};
             bool readbackPending{};
@@ -187,6 +188,7 @@ namespace godrays::render
             ResourceProbeState& state,
             bool publishCloseStatus) noexcept
         {
+            state.sceneInputArmed.store(false, std::memory_order_release);
             // GFSDK owns device-local resources through each opaque context.
             // Close both contexts in reverse-open order before input resource
             // release and before unloading the verified library.
@@ -1396,6 +1398,9 @@ namespace godrays::render
         state.snapshot.upsampleQuality = pass.upsampleQuality;
         state.snapshot.applyBlendFactor = pass.applyBlendFactor;
         state.snapshot.status = GfsdkResourceProbeStatus::prepared;
+        state.sceneInputArmed.store(true, std::memory_order_release);
+        logging::info(
+            "Armed exact DFComposite scene-input acquisition after the complete GFSDK shadow, light, and directional-pass packet became ready.");
     }
 
     bool prepareGfsdkResourceProbe(ID3D11Device* device) noexcept
@@ -1543,6 +1548,12 @@ namespace godrays::render
             state.snapshot.eyes[0].context,
             state.snapshot.eyes[1].context);
         return true;
+    }
+
+    bool gfsdkResourceProbeSceneInputArmed() noexcept
+    {
+        return resourceProbeState().sceneInputArmed.load(
+            std::memory_order_acquire);
     }
 
     void observeGfsdkDFLightDrawCompletion(
