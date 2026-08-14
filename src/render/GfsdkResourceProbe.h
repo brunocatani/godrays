@@ -94,11 +94,11 @@ namespace godrays::render
         std::uint64_t sampleHash{};
         std::uint64_t inputSampleHash{};
         std::uint32_t changedSamples{};
-        std::uint32_t maximumInputOutputChannelDelta{};
+        float maximumInputOutputChannelDelta{};
         float meanAbsoluteInputOutputDelta{};
-        std::array<std::uint8_t, 4> minimumChannels{};
-        std::array<std::uint8_t, 4> maximumChannels{};
-        std::array<float, 4> meanChannels{};
+        std::array<float, 3> minimumChannels{};
+        std::array<float, 3> maximumChannels{};
+        std::array<float, 3> meanChannels{};
         bool internalDepthValid{};
     };
 
@@ -178,7 +178,7 @@ namespace godrays::render
         bool readbackCompleted{};
         std::uint32_t readbackAttempts{};
         std::uint32_t differingSamples{};
-        std::uint32_t maximumChannelDelta{};
+        float maximumChannelDelta{};
         std::array<std::int32_t, 2> openStatus{
             gfsdkProbeCallNotIssued,
             gfsdkProbeCallNotIssued

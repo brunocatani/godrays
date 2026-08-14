@@ -5,6 +5,7 @@
 #include "render/SunbeamsStereoFix.h"
 
 #include "render/D3D11Bootstrap.h"
+#include "render/DFCompositeSceneProbe.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GfsdkDescriptors.h"
 #include "render/GfsdkResourceProbe.h"
@@ -3445,6 +3446,10 @@ namespace godrays::render
                     bytecode,
                     bytecodeLength,
                     *shader);
+                observeDFCompositePixelShaderCreated(
+                    bytecode,
+                    bytecodeLength,
+                    *shader);
             }
             return result;
         }
@@ -3466,6 +3471,7 @@ namespace godrays::render
                     pixelShaderResourceWitnessEnabled.load(
                         std::memory_order_acquire)) {
                     observeDFLightPixelShaderBinding(context, shader);
+                    observeDFCompositePixelShaderBinding(context, shader);
                 }
             } else if (!pixelShaderBindDispatchFailureLogged.exchange(
                            true,
@@ -3494,6 +3500,10 @@ namespace godrays::render
                     observeDFLightDrawCompletion(
                         context,
                         DFLightDrawMethod::drawIndexed);
+                    observeDFCompositeDrawCompletion(
+                        context,
+                        static_cast<std::uint32_t>(
+                            DFLightDrawMethod::drawIndexed));
                 }
             } else if (!drawIndexedDispatchFailureLogged.exchange(
                            true,
@@ -3517,6 +3527,9 @@ namespace godrays::render
                     observeDFLightDrawCompletion(
                         context,
                         DFLightDrawMethod::draw);
+                    observeDFCompositeDrawCompletion(
+                        context,
+                        static_cast<std::uint32_t>(DFLightDrawMethod::draw));
                 }
             } else if (!drawDispatchFailureLogged.exchange(
                            true,
@@ -3549,6 +3562,10 @@ namespace godrays::render
                     observeDFLightDrawCompletion(
                         context,
                         DFLightDrawMethod::drawIndexedInstanced);
+                    observeDFCompositeDrawCompletion(
+                        context,
+                        static_cast<std::uint32_t>(
+                            DFLightDrawMethod::drawIndexedInstanced));
                 }
             } else if (!drawIndexedInstancedDispatchFailureLogged.exchange(
                            true,
@@ -3579,6 +3596,10 @@ namespace godrays::render
                     observeDFLightDrawCompletion(
                         context,
                         DFLightDrawMethod::drawInstanced);
+                    observeDFCompositeDrawCompletion(
+                        context,
+                        static_cast<std::uint32_t>(
+                            DFLightDrawMethod::drawInstanced));
                 }
             } else if (!drawInstancedDispatchFailureLogged.exchange(
                            true,

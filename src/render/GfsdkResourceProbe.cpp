@@ -3,6 +3,7 @@
 #include "render/GfsdkResourceProbe.h"
 
 #include "render/GfsdkDescriptors.h"
+#include "render/HdrPackedPixelModel.h"
 #include "render/ShadowResourceDiagnostic.h"
 #include "support/Logger.h"
 
@@ -13,7 +14,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace godrays::render
 {
@@ -233,7 +236,7 @@ namespace godrays::render
             colorDescription.Height = viewer.viewportHeight;
             colorDescription.MipLevels = 1;
             colorDescription.ArraySize = 1;
-            colorDescription.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            colorDescription.Format = DXGI_FORMAT_R11G11B10_FLOAT;
             colorDescription.SampleDesc = { 1, 0 };
             colorDescription.Usage = D3D11_USAGE_DEFAULT;
             colorDescription.BindFlags =
@@ -399,7 +402,7 @@ namespace godrays::render
                 colorDescription.Height != perEyeHeight ||
                 colorDescription.MipLevels != 1 ||
                 colorDescription.ArraySize != 1 ||
-                colorDescription.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
+                colorDescription.Format != DXGI_FORMAT_R11G11B10_FLOAT ||
                 colorDescription.SampleDesc.Count != 1) {
                 return GfsdkResourceProbeStatus::sceneColorInvalid;
             }
@@ -536,9 +539,10 @@ namespace godrays::render
             output.nonZeroSamples = 0;
             output.nonBlackSamples = 0;
             output.sampleHash = 0;
-            output.minimumChannels.fill(255u);
-            output.maximumChannels.fill(0u);
-            std::array<std::uint64_t, 4> channelSums{};
+            output.minimumChannels.fill(
+                (std::numeric_limits<float>::max)());
+            output.maximumChannels.fill(0.0F);
+            std::array<double, 3> channelSums{};
             auto hash = readbackHashOffset;
             std::uint32_t sampleIndex{};
             for (std::uint32_t gridY = 0; gridY < readbackGridHeight;
@@ -568,26 +572,42 @@ namespace godrays::render
                     if (packed != 0) {
                         ++output.nonZeroSamples;
                     }
-                    if (pixel[0] != 0 || pixel[1] != 0 || pixel[2] != 0) {
+                    const auto decoded = decodeR11G11B10Float(packed);
+                    const std::array channels{
+                        decoded.red,
+                        decoded.green,
+                        decoded.blue
+                    };
+                    if (std::isfinite(decoded.red) &&
+                        std::isfinite(decoded.green) &&
+                        std::isfinite(decoded.blue) &&
+                        std::max({
+                            channels[0],
+                            channels[1],
+                            channels[2]
+                        }) > 0.000001F) {
                         ++output.nonBlackSamples;
                     }
-                    for (std::size_t channel = 0; channel < 4;
+                    for (std::size_t channel = 0; channel < 3;
                          ++channel) {
+                        if (!std::isfinite(channels[channel])) {
+                            continue;
+                        }
                         output.minimumChannels[channel] = std::min(
                             output.minimumChannels[channel],
-                            pixel[channel]);
+                            channels[channel]);
                         output.maximumChannels[channel] = std::max(
                             output.maximumChannels[channel],
-                            pixel[channel]);
-                        channelSums[channel] += pixel[channel];
+                            channels[channel]);
+                        channelSums[channel] += channels[channel];
                     }
                 }
             }
             output.sampledPixels = sampleIndex;
             output.sampleHash = hash;
-            for (std::size_t channel = 0; channel < 4; ++channel) {
+            for (std::size_t channel = 0; channel < 3; ++channel) {
                 output.meanChannels[channel] = static_cast<float>(
-                    static_cast<double>(channelSums[channel]) /
+                    channelSums[channel] /
                     static_cast<double>(sampleIndex));
             }
         }
@@ -796,24 +816,17 @@ namespace godrays::render
             for (std::size_t eye = 0; eye < snapshot.eyes.size(); ++eye) {
                 auto& output = snapshot.eyes[eye];
                 output.changedSamples = 0;
-                output.maximumInputOutputChannelDelta = 0;
-                std::uint64_t absoluteDeltaSum{};
+                output.maximumInputOutputChannelDelta = 0.0F;
+                double absoluteDeltaSum{};
                 for (std::size_t index = 0; index < readbackSampleCount;
                      ++index) {
                     const auto input = inputSamples[eye][index];
                     const auto result = outputSamples[eye][index];
-                    if ((input & 0x00FFFFFFu) !=
-                        (result & 0x00FFFFFFu)) {
+                    if (input != result) {
                         ++output.changedSamples;
                     }
-                    for (std::uint32_t shift = 0; shift < 24u;
-                         shift += 8u) {
-                        const auto inputChannel = (input >> shift) & 0xFFu;
-                        const auto resultChannel =
-                            (result >> shift) & 0xFFu;
-                        const auto delta = inputChannel > resultChannel ?
-                            inputChannel - resultChannel :
-                            resultChannel - inputChannel;
+                    for (const auto delta :
+                         absoluteHdrDifference(input, result)) {
                         output.maximumInputOutputChannelDelta = std::max(
                             output.maximumInputOutputChannelDelta,
                             delta);
@@ -821,7 +834,7 @@ namespace godrays::render
                     }
                 }
                 output.meanAbsoluteInputOutputDelta = static_cast<float>(
-                    static_cast<double>(absoluteDeltaSum) /
+                    absoluteDeltaSum /
                     static_cast<double>(readbackSampleCount * 3u));
                 if (output.changedSamples == 0) {
                     return eye == 0 ?
@@ -831,20 +844,16 @@ namespace godrays::render
             }
 
             snapshot.differingSamples = 0;
-            snapshot.maximumChannelDelta = 0;
+            snapshot.maximumChannelDelta = 0.0F;
             for (std::size_t index = 0; index < readbackSampleCount;
                  ++index) {
                 const auto first = outputSamples[0][index];
                 const auto second = outputSamples[1][index];
-                if ((first & 0x00FFFFFFu) != (second & 0x00FFFFFFu)) {
+                if (first != second) {
                     ++snapshot.differingSamples;
                 }
-                for (std::uint32_t shift = 0; shift < 24u; shift += 8u) {
-                    const auto firstChannel = (first >> shift) & 0xFFu;
-                    const auto secondChannel = (second >> shift) & 0xFFu;
-                    const auto delta = firstChannel > secondChannel ?
-                        firstChannel - secondChannel :
-                        secondChannel - firstChannel;
+                for (const auto delta :
+                     absoluteHdrDifference(first, second)) {
                     snapshot.maximumChannelDelta = std::max(
                         snapshot.maximumChannelDelta,
                         delta);
@@ -1018,7 +1027,7 @@ namespace godrays::render
             for (std::size_t eye = 0; eye < snapshot.eyes.size(); ++eye) {
                 const auto& value = snapshot.eyes[eye];
                 logging::info(
-                    "GFSDK offscreen lighting eye {}: calls=[Begin={},GetDepth={},RenderVolume={},End={},ApplyLighting={},InputMap={},OutputMap={}], context=0x{:X}, borrowedDSV=0x{:X}, resource=0x{:X}, valid={}, viewer={}x{}, DSV=[format={},dimension={}], texture=[{}x{},mips={},array={},format={},bind=0x{:X},samples={}], pixels=[sampled={},inputHash=0x{:016X},outputHash=0x{:016X},changed={},maxDelta={},meanAbsoluteDelta={},nonZero={},nonBlack={},min=[{},{},{},{}],max=[{},{},{},{}],mean=[{},{},{},{}]].",
+                    "GFSDK offscreen lighting eye {}: calls=[Begin={},GetDepth={},RenderVolume={},End={},ApplyLighting={},InputMap={},OutputMap={}], context=0x{:X}, borrowedDSV=0x{:X}, resource=0x{:X}, valid={}, viewer={}x{}, DSV=[format={},dimension={}], texture=[{}x{},mips={},array={},format={},bind=0x{:X},samples={}], HDR pixels=[sampled={},inputHash=0x{:016X},outputHash=0x{:016X},changed={},maxDelta={},meanAbsoluteDelta={},nonZero={},nonBlack={},min=[{},{},{}],max=[{},{},{}],mean=[{},{},{}]].",
                     eye,
                     value.beginStatus,
                     value.getDepthStatus,
@@ -1053,15 +1062,12 @@ namespace godrays::render
                     value.minimumChannels[0],
                     value.minimumChannels[1],
                     value.minimumChannels[2],
-                    value.minimumChannels[3],
                     value.maximumChannels[0],
                     value.maximumChannels[1],
                     value.maximumChannels[2],
-                    value.maximumChannels[3],
                     value.meanChannels[0],
                     value.meanChannels[1],
-                    value.meanChannels[2],
-                    value.meanChannels[3]);
+                    value.meanChannels[2]);
             }
             return 0;
         }
@@ -1399,7 +1405,7 @@ namespace godrays::render
             "Prepared isolated GFSDK dual-context offscreen lighting probe on plugin-owned per-eye resources: dimensions={}x{}, formats=[color={},depth={},DSV={},SRV={}], contexts=[0x{:X},0x{:X}]. Renderer entry remains one-shot, non-blocking, and waits for synchronized shadow-volume inputs.",
             state.viewers.perEyeWidth,
             state.viewers.perEyeHeight,
-            static_cast<std::uint32_t>(DXGI_FORMAT_R8G8B8A8_UNORM),
+            static_cast<std::uint32_t>(DXGI_FORMAT_R11G11B10_FLOAT),
             static_cast<std::uint32_t>(DXGI_FORMAT_R24G8_TYPELESS),
             static_cast<std::uint32_t>(DXGI_FORMAT_D24_UNORM_S8_UINT),
             static_cast<std::uint32_t>(DXGI_FORMAT_R24_UNORM_X8_TYPELESS),

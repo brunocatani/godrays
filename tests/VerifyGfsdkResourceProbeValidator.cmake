@@ -7,7 +7,11 @@ foreach(variable IN ITEMS
     COMPOSITOR_UNDER_TEST
     LOADER_UNDER_TEST
     SHADOW_UNDER_TEST
-    DFLIGHT_UNDER_TEST)
+    DFLIGHT_UNDER_TEST
+    DFCOMPOSITE_SOURCE_UNDER_TEST
+    DFCOMPOSITE_HEADER_UNDER_TEST
+    DFCOMPOSITE_MODEL_UNDER_TEST
+    HDR_MODEL_UNDER_TEST)
   if(NOT DEFINED ${variable} OR NOT EXISTS "${${variable}}")
     message(FATAL_ERROR "${variable} must name an existing source")
   endif()
@@ -23,6 +27,10 @@ file(READ "${COMPOSITOR_UNDER_TEST}" valid_compositor)
 file(READ "${LOADER_UNDER_TEST}" valid_loader)
 file(READ "${SHADOW_UNDER_TEST}" valid_shadow)
 file(READ "${DFLIGHT_UNDER_TEST}" valid_dflight)
+file(READ "${DFCOMPOSITE_SOURCE_UNDER_TEST}" valid_dfcomposite)
+file(READ "${DFCOMPOSITE_HEADER_UNDER_TEST}" valid_dfcomposite_header)
+file(READ "${DFCOMPOSITE_MODEL_UNDER_TEST}" valid_dfcomposite_model)
+file(READ "${HDR_MODEL_UNDER_TEST}" valid_hdr_model)
 
 function(expect_resource_probe_rejection fixture_name source expected_text)
   set(source_fixture "${VALIDATOR_WORK_DIR}/${fixture_name}.cpp")
@@ -45,6 +53,10 @@ function(expect_resource_probe_rejection fixture_name source expected_text)
       "-DLOADER_SOURCE=${loader_fixture}"
       "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
       "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
+      "-DDFCOMPOSITE_SCENE_PROBE_SOURCE=${DFCOMPOSITE_SOURCE_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_PROBE_HEADER=${DFCOMPOSITE_HEADER_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_MODEL_HEADER=${DFCOMPOSITE_MODEL_UNDER_TEST}"
+      "-DHDR_PACKED_PIXEL_MODEL_HEADER=${HDR_MODEL_UNDER_TEST}"
       -P "${VALIDATOR}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
@@ -77,6 +89,10 @@ function(expect_compositor_rejection fixture_name compositor expected_text)
       "-DLOADER_SOURCE=${loader_fixture}"
       "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
       "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
+      "-DDFCOMPOSITE_SCENE_PROBE_SOURCE=${DFCOMPOSITE_SOURCE_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_PROBE_HEADER=${DFCOMPOSITE_HEADER_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_MODEL_HEADER=${DFCOMPOSITE_MODEL_UNDER_TEST}"
+      "-DHDR_PACKED_PIXEL_MODEL_HEADER=${HDR_MODEL_UNDER_TEST}"
       -P "${VALIDATOR}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
@@ -109,6 +125,10 @@ function(expect_loader_rejection fixture_name loader expected_text)
       "-DLOADER_SOURCE=${loader_fixture}"
       "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
       "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
+      "-DDFCOMPOSITE_SCENE_PROBE_SOURCE=${DFCOMPOSITE_SOURCE_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_PROBE_HEADER=${DFCOMPOSITE_HEADER_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_MODEL_HEADER=${DFCOMPOSITE_MODEL_UNDER_TEST}"
+      "-DHDR_PACKED_PIXEL_MODEL_HEADER=${HDR_MODEL_UNDER_TEST}"
       -P "${VALIDATOR}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
@@ -141,6 +161,10 @@ function(expect_shadow_rejection fixture_name shadow expected_text)
       "-DLOADER_SOURCE=${loader_fixture}"
       "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
       "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
+      "-DDFCOMPOSITE_SCENE_PROBE_SOURCE=${DFCOMPOSITE_SOURCE_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_PROBE_HEADER=${DFCOMPOSITE_HEADER_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_MODEL_HEADER=${DFCOMPOSITE_MODEL_UNDER_TEST}"
+      "-DHDR_PACKED_PIXEL_MODEL_HEADER=${HDR_MODEL_UNDER_TEST}"
       -P "${VALIDATOR}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
@@ -173,6 +197,37 @@ function(expect_dflight_rejection fixture_name dflight expected_text)
       "-DLOADER_SOURCE=${loader_fixture}"
       "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${shadow_fixture}"
       "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${dflight_fixture}"
+      "-DDFCOMPOSITE_SCENE_PROBE_SOURCE=${DFCOMPOSITE_SOURCE_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_PROBE_HEADER=${DFCOMPOSITE_HEADER_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_MODEL_HEADER=${DFCOMPOSITE_MODEL_UNDER_TEST}"
+      "-DHDR_PACKED_PIXEL_MODEL_HEADER=${HDR_MODEL_UNDER_TEST}"
+      -P "${VALIDATOR}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE error)
+  string(FIND "${error}" "${expected_text}" expected_at)
+  if(result EQUAL 0 OR expected_at EQUAL -1)
+    message(FATAL_ERROR
+      "GFSDK resource probe validator did not specifically reject ${fixture_name}")
+  endif()
+endfunction()
+
+function(expect_dfcomposite_rejection fixture_name dfcomposite expected_text)
+  set(dfcomposite_fixture
+    "${VALIDATOR_WORK_DIR}/${fixture_name}_dfcomposite.cpp")
+  file(WRITE "${dfcomposite_fixture}" "${dfcomposite}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+      "-DGFSDK_RESOURCE_PROBE_SOURCE=${SOURCE_UNDER_TEST}"
+      "-DGFSDK_RESOURCE_PROBE_HEADER=${HEADER_UNDER_TEST}"
+      "-DSTEREO_DIAGNOSTIC_SOURCE=${COMPOSITOR_UNDER_TEST}"
+      "-DLOADER_SOURCE=${LOADER_UNDER_TEST}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_UNDER_TEST}"
+      "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${DFLIGHT_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_PROBE_SOURCE=${dfcomposite_fixture}"
+      "-DDFCOMPOSITE_SCENE_PROBE_HEADER=${DFCOMPOSITE_HEADER_UNDER_TEST}"
+      "-DDFCOMPOSITE_SCENE_MODEL_HEADER=${DFCOMPOSITE_MODEL_UNDER_TEST}"
+      "-DHDR_PACKED_PIXEL_MODEL_HEADER=${HDR_MODEL_UNDER_TEST}"
       -P "${VALIDATOR}"
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
@@ -199,18 +254,14 @@ expect_loader_rejection(
   "submission.submittedTargetWidth")
 
 string(REPLACE
-  "capturedD3D11Context()"
-  "nullptr"
-  missing_renderer_context_compositor
-  "${valid_compositor}")
-if(missing_renderer_context_compositor STREQUAL valid_compositor)
-  message(FATAL_ERROR
-    "Could not construct the missing renderer-context probe fixture")
-endif()
-expect_compositor_rejection(
-  "missing_renderer_context_probe"
-  "${missing_renderer_context_compositor}"
-  "capturedD3D11Context()")
+  "sceneRadianceSlot = 10"
+  "sceneRadianceSlot = 9"
+  wrong_dfcomposite_radiance_slot
+  "${valid_dfcomposite}")
+expect_dfcomposite_rejection(
+  "wrong_dfcomposite_radiance_slot"
+  "${wrong_dfcomposite_radiance_slot}"
+  "DFComposite boundary")
 
 string(REPLACE
   "probeBufferSize = 1u"
@@ -340,16 +391,6 @@ expect_resource_probe_rejection(
   "missing_scene_copy"
   "${missing_scene_copy_source}"
   "context->CopySubresourceRegion(")
-
-string(REPLACE
-  "depth.view.Get()"
-  "nullptr"
-  missing_scene_depth_compositor
-  "${valid_compositor}")
-expect_compositor_rejection(
-  "missing_scene_depth"
-  "${missing_scene_depth_compositor}"
-  "depth.view.Get()")
 
 string(REPLACE
   "runEye(state, context, 0);"

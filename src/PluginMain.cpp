@@ -3,6 +3,7 @@
 #include "Version.h"
 #include "render/D3D11Bootstrap.h"
 #include "render/DepthResourceDiagnostic.h"
+#include "render/DFCompositeSceneProbe.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GfsdkDescriptors.h"
 #include "render/GfsdkResourceProbe.h"
@@ -84,6 +85,8 @@ namespace
             godrays::render::capturedD3D11Device());
         const auto gfsdkResourceProbe =
             godrays::render::gfsdkResourceProbeSnapshot();
+        const auto dfCompositeScene =
+            godrays::render::dfCompositeSceneProbeSnapshot();
         godrays::logging::info(
             "Sunbeams availability snapshot [{}]: started={}, contract={}, configResolved={}, requested={}, stereoDiagnosticOverlay={}, settingRecord={}, availability={}, applications={}, reloads=[accepted={},rejected={}].",
             trigger ? trigger : "unknown",
@@ -196,6 +199,29 @@ namespace
             gfsdkResourceProbe.reportQueued,
             gfsdkResourceProbe.reportCompleted,
             gfsdkResourceProbe.reportQueueFailures);
+        godrays::logging::info(
+            "DFComposite scene probe snapshot [{}]: sourceAccepted={}, completed={}, terminal={}, shaders=[all={},environment={},boundary={}], environmentBindings={}, qualifyingDraws={}, attempts={}, identity=[contract={},checksum={:08X},drawMethod={}], color=[{}x{},viewFmt={},textureFmt={}], depth=[{}x{},viewFmt={},textureFmt={}].",
+            trigger ? trigger : "unknown",
+            dfCompositeScene.sourceAccepted,
+            dfCompositeScene.completed,
+            dfCompositeScene.terminal,
+            dfCompositeScene.registeredShaders,
+            dfCompositeScene.registeredEnvironmentShaders,
+            dfCompositeScene.registeredBoundaryShaders,
+            dfCompositeScene.environmentBindings,
+            dfCompositeScene.qualifyingDraws,
+            dfCompositeScene.acquisitionAttempts,
+            dfCompositeScene.contractPlusOne,
+            dfCompositeScene.checksumPrefix,
+            dfCompositeScene.drawMethod,
+            dfCompositeScene.colorWidth,
+            dfCompositeScene.colorHeight,
+            dfCompositeScene.colorViewFormat,
+            dfCompositeScene.colorTextureFormat,
+            dfCompositeScene.depthWidth,
+            dfCompositeScene.depthHeight,
+            dfCompositeScene.depthViewFormat,
+            dfCompositeScene.depthTextureFormat);
         godrays::logging::info(
             "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}, submittedTarget=[captured={},{}x{},format={}]; diagnostic enabled={}, initialized={}, initFailed={}, attempts={}, suppressed={}, draws={}, failures={}, shadow=[ready={},draws={}], overlayTarget={}x{}, format={}, result=0x{:08X}.",
             trigger ? trigger : "unknown",

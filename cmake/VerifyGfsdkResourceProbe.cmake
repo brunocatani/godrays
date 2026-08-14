@@ -4,14 +4,22 @@ function(godrays_verify_gfsdk_resource_probe
     compositor_path
     loader_path
     shadow_path
-    dflight_path)
+    dflight_path
+    dfcomposite_source_path
+    dfcomposite_header_path
+    dfcomposite_model_path
+    hdr_model_path)
   foreach(path IN ITEMS
       "${source_path}"
       "${header_path}"
       "${compositor_path}"
       "${loader_path}"
       "${shadow_path}"
-      "${dflight_path}")
+      "${dflight_path}"
+      "${dfcomposite_source_path}"
+      "${dfcomposite_header_path}"
+      "${dfcomposite_model_path}"
+      "${hdr_model_path}")
     if(NOT EXISTS "${path}")
       message(FATAL_ERROR "GFSDK resource probe input is missing: ${path}")
     endif()
@@ -23,7 +31,12 @@ function(godrays_verify_gfsdk_resource_probe
   file(READ "${loader_path}" loader_source)
   file(READ "${shadow_path}" shadow_source)
   file(READ "${dflight_path}" dflight_source)
-  set(probe_contract "${probe_header}\n${probe_source}")
+  file(READ "${dfcomposite_source_path}" dfcomposite_source)
+  file(READ "${dfcomposite_header_path}" dfcomposite_header)
+  file(READ "${dfcomposite_model_path}" dfcomposite_model)
+  file(READ "${hdr_model_path}" hdr_model)
+  set(probe_contract
+    "${probe_header}\n${probe_source}\n${dfcomposite_header}\n${dfcomposite_source}\n${dfcomposite_model}\n${hdr_model}")
 
   foreach(required_text IN ITEMS
       "probeDistanceScale = 1.0F"
@@ -34,7 +47,7 @@ function(godrays_verify_gfsdk_resource_probe
       "readbackGridWidth = 32u"
       "readbackGridHeight = 32u"
       "readbackAttemptLimit = 120u"
-      "DXGI_FORMAT_R8G8B8A8_UNORM"
+      "DXGI_FORMAT_R11G11B10_FLOAT"
       "DXGI_FORMAT_R24G8_TYPELESS"
       "DXGI_FORMAT_D24_UNORM_S8_UINT"
       "DXGI_FORMAT_R24_UNORM_X8_TYPELESS"
@@ -61,6 +74,8 @@ function(godrays_verify_gfsdk_resource_probe
       "DXGI_ERROR_WAS_STILL_DRAWING"
       "context->Unmap("
       "sampleReadback("
+      "decodeR11G11B10Float("
+      "absoluteHdrDifference("
       "sampleSceneTargetReadback("
       "finishDFLightSceneTargetReadback("
       "readbackStatus("
@@ -228,31 +243,51 @@ function(godrays_verify_gfsdk_resource_probe
     endif()
   endforeach()
 
+  string(FIND "${compositor_source}"
+    "runGfsdkResourceProbeOnRendererThread(" compositor_probe_at)
+  if(NOT compositor_probe_at EQUAL -1)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: postprocessed OpenVR submission must not race the exact DFComposite scene-input boundary")
+  endif()
+
   foreach(required_text IN ITEMS
+      "sceneRadianceSlot = 10"
+      "sceneDepthSlot = 7"
+      "maximumAcquisitionAttempts = 512"
+      "classifyDFCompositeShader("
+      "kDFCompositeEnvironmentContracts"
+      "kDFCompositeBoundaryContracts"
+      "std::array<DFCompositeShaderContract, 41>"
+      "std::array<DFCompositeShaderContract, 38>"
+      "context->PSGetShaderResources("
+      "DXGI_FORMAT_R11G11B10_FLOAT"
+      "DXGI_FORMAT_R24_UNORM_X8_TYPELESS"
+      "DXGI_FORMAT_R24G8_TYPELESS"
       "runGfsdkResourceProbeOnRendererThread("
-      "capturedD3D11Context()"
-      "acquireDepthForSubmittedTarget("
-      "depth.view.Get()"
-      "depth.frameEpoch")
-    string(FIND "${compositor_source}" "${required_text}" found_at)
+      "state.sourceAccepted"
+      "state.terminal"
+      "D3D11_DEVICE_CONTEXT_IMMEDIATE"
+      "Both packed eyes were copied to plugin-owned resources; the game image was not modified.")
+    string(FIND "${dfcomposite_source}\n${dfcomposite_model}"
+      "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
-        "GFSDK resource probe regression: compositor boundary '${required_text}' is absent from ${compositor_path}")
+        "GFSDK resource probe regression: DFComposite boundary '${required_text}' is absent")
     endif()
   endforeach()
 
-  string(FIND "${compositor_source}"
-    "runGfsdkResourceProbeOnRendererThread(" renderer_probe_at)
-  string(FIND "${compositor_source}"
-    "acquireDepthForSubmittedTarget(" scene_depth_at)
-  string(FIND "${compositor_source}"
-    "overlayEnabled.load(std::memory_order_acquire)" overlay_gate_at)
-  if(scene_depth_at EQUAL -1 OR renderer_probe_at EQUAL -1 OR
-      overlay_gate_at EQUAL -1 OR NOT scene_depth_at LESS renderer_probe_at OR
-      NOT renderer_probe_at LESS overlay_gate_at)
-    message(FATAL_ERROR
-      "GFSDK resource probe regression: current scene depth must feed the renderer-thread probe before the optional visual-overlay gate")
-  endif()
+  foreach(forbidden_text IN ITEMS
+      "OMSetRenderTargets("
+      "ClearRenderTargetView("
+      "ClearDepthStencilView("
+      "Draw("
+      "DrawIndexed(")
+    string(FIND "${dfcomposite_source}" "${forbidden_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "GFSDK resource probe regression: DFComposite acquisition contains forbidden image mutation '${forbidden_text}'")
+    endif()
+  endforeach()
 
   foreach(required_text IN ITEMS
       "stageGfsdkResourceProbe("
@@ -260,7 +295,9 @@ function(godrays_verify_gfsdk_resource_probe
       "capturedD3D11Device()"
       "submission.submittedTargetWidth"
       "submission.submittedTargetHeight"
-      "gfsdkResourceProbeSnapshot()")
+      "gfsdkResourceProbeSnapshot()"
+      "dfCompositeSceneProbeSnapshot()"
+      "DFComposite scene probe snapshot")
     string(FIND "${loader_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -361,12 +398,20 @@ if(DEFINED GFSDK_RESOURCE_PROBE_SOURCE AND
     DEFINED STEREO_DIAGNOSTIC_SOURCE AND
     DEFINED LOADER_SOURCE AND
     DEFINED SHADOW_RESOURCE_DIAGNOSTIC_SOURCE AND
-    DEFINED DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE)
+    DEFINED DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE AND
+    DEFINED DFCOMPOSITE_SCENE_PROBE_SOURCE AND
+    DEFINED DFCOMPOSITE_SCENE_PROBE_HEADER AND
+    DEFINED DFCOMPOSITE_SCENE_MODEL_HEADER AND
+    DEFINED HDR_PACKED_PIXEL_MODEL_HEADER)
   godrays_verify_gfsdk_resource_probe(
     "${GFSDK_RESOURCE_PROBE_SOURCE}"
     "${GFSDK_RESOURCE_PROBE_HEADER}"
     "${STEREO_DIAGNOSTIC_SOURCE}"
     "${LOADER_SOURCE}"
     "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
-    "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}")
+    "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
+    "${DFCOMPOSITE_SCENE_PROBE_SOURCE}"
+    "${DFCOMPOSITE_SCENE_PROBE_HEADER}"
+    "${DFCOMPOSITE_SCENE_MODEL_HEADER}"
+    "${HDR_PACKED_PIXEL_MODEL_HEADER}")
 endif()

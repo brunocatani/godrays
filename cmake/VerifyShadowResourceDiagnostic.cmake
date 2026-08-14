@@ -184,6 +184,7 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "originalDrawIndexedInstancedFor("
       "originalDrawInstancedFor("
       "observeDFLightDrawCompletion("
+      "observeDFCompositeDrawCompletion("
       "DFLightDrawMethod::drawIndexed"
       "DFLightDrawMethod::draw"
       "DFLightDrawMethod::drawIndexedInstanced"
@@ -197,6 +198,8 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "shadowResourceObservationSuppressed"
       "observeDFLightPixelShaderCreated("
       "observeDFLightPixelShaderBinding("
+      "observeDFCompositePixelShaderCreated("
+      "observeDFCompositePixelShaderBinding("
       "pixelShaderSamplerPatches"
       "pixelShaderResourceWitnessEnabled.store("
       "pixelShaderResourceWitnessEnabled.load("
@@ -401,14 +404,18 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
   string(FIND "${ps_create_hook_source}"
     "observeDFLightPixelShaderCreated(" ps_create_observer_at)
   string(FIND "${ps_create_hook_source}"
+    "observeDFCompositePixelShaderCreated(" ps_create_dfcomposite_at)
+  string(FIND "${ps_create_hook_source}"
     "!shadowResourceObservationSuppressed" ps_create_suppression_at)
   if(ps_create_original_at EQUAL -1 OR ps_create_observer_at EQUAL -1 OR
+      ps_create_dfcomposite_at EQUAL -1 OR
       ps_create_fallback_guard_at EQUAL -1 OR
       ps_create_fallback_at EQUAL -1 OR
       ps_create_suppression_at EQUAL -1 OR
       ps_create_fallback_guard_at LESS ps_create_original_at OR
       ps_create_fallback_at LESS ps_create_fallback_guard_at OR
-      ps_create_observer_at LESS ps_create_fallback_at)
+      ps_create_observer_at LESS ps_create_fallback_at OR
+      ps_create_dfcomposite_at LESS ps_create_fallback_at)
     message(FATAL_ERROR
       "Shadow-resource diagnostic contract regression: exact shader creation must be observed only after the selected D3D11 call and its guarded stock fallback return")
   endif()
@@ -439,10 +446,14 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
   string(FIND "${ps_bind_hook_source}"
     "observeDFLightPixelShaderBinding(" ps_bind_observer_at)
   string(FIND "${ps_bind_hook_source}"
+    "observeDFCompositePixelShaderBinding(" ps_bind_dfcomposite_at)
+  string(FIND "${ps_bind_hook_source}"
     "!shadowResourceObservationSuppressed" ps_bind_suppression_at)
   if(ps_bind_original_at EQUAL -1 OR ps_bind_observer_at EQUAL -1 OR
+      ps_bind_dfcomposite_at EQUAL -1 OR
       ps_bind_suppression_at EQUAL -1 OR
-      ps_bind_observer_at LESS ps_bind_original_at)
+      ps_bind_observer_at LESS ps_bind_original_at OR
+      ps_bind_dfcomposite_at LESS ps_bind_original_at)
     message(FATAL_ERROR
       "Shadow-resource diagnostic contract regression: exact shader binding must be observed only after the original D3D11 call returns")
   endif()
@@ -494,34 +505,52 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
     "original(\n                    context," draw_indexed_original_at)
   string(FIND "${draw_indexed_hook_source}"
     "DFLightDrawMethod::drawIndexed);" draw_indexed_observer_at)
+  string(FIND "${draw_indexed_hook_source}"
+    "observeDFCompositeDrawCompletion(" draw_indexed_dfcomposite_at)
   string(FIND "${draw_hook_source}"
     "original(context, vertexCount, startVertexLocation);" draw_original_at)
   string(FIND "${draw_hook_source}"
     "DFLightDrawMethod::draw);" draw_observer_at)
+  string(FIND "${draw_hook_source}"
+    "observeDFCompositeDrawCompletion(" draw_dfcomposite_at)
   string(FIND "${draw_indexed_instanced_hook_source}"
     "original(\n                    context,"
     draw_indexed_instanced_original_at)
   string(FIND "${draw_indexed_instanced_hook_source}"
     "DFLightDrawMethod::drawIndexedInstanced);"
     draw_indexed_instanced_observer_at)
+  string(FIND "${draw_indexed_instanced_hook_source}"
+    "observeDFCompositeDrawCompletion("
+    draw_indexed_instanced_dfcomposite_at)
   string(FIND "${draw_instanced_hook_source}"
     "original(\n                    context," draw_instanced_original_at)
   string(FIND "${draw_instanced_hook_source}"
     "DFLightDrawMethod::drawInstanced);" draw_instanced_observer_at)
+  string(FIND "${draw_instanced_hook_source}"
+    "observeDFCompositeDrawCompletion(" draw_instanced_dfcomposite_at)
   if(draw_indexed_original_at EQUAL -1 OR
       draw_indexed_observer_at EQUAL -1 OR
+      draw_indexed_dfcomposite_at EQUAL -1 OR
       draw_original_at EQUAL -1 OR draw_observer_at EQUAL -1 OR
+      draw_dfcomposite_at EQUAL -1 OR
       draw_indexed_instanced_original_at EQUAL -1 OR
       draw_indexed_instanced_observer_at EQUAL -1 OR
+      draw_indexed_instanced_dfcomposite_at EQUAL -1 OR
       draw_instanced_original_at EQUAL -1 OR
       draw_instanced_observer_at EQUAL -1 OR
+      draw_instanced_dfcomposite_at EQUAL -1 OR
       draw_indexed_observer_at LESS draw_indexed_original_at OR
+      draw_indexed_dfcomposite_at LESS draw_indexed_original_at OR
       draw_observer_at LESS draw_original_at OR
+      draw_dfcomposite_at LESS draw_original_at OR
       draw_indexed_instanced_observer_at LESS
         draw_indexed_instanced_original_at OR
-      draw_instanced_observer_at LESS draw_instanced_original_at)
+      draw_indexed_instanced_dfcomposite_at LESS
+        draw_indexed_instanced_original_at OR
+      draw_instanced_observer_at LESS draw_instanced_original_at OR
+      draw_instanced_dfcomposite_at LESS draw_instanced_original_at)
     message(FATAL_ERROR
-      "Shadow-resource diagnostic contract regression: DFLight draw observation must occur only after each original D3D11 draw returns")
+      "Shadow-resource diagnostic contract regression: DFLight and DFComposite observation must occur only after each original D3D11 draw returns")
   endif()
   math(EXPR draw_indexed_tail_at "${draw_indexed_original_at} + 1")
   string(SUBSTRING "${draw_indexed_hook_source}"

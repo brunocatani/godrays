@@ -6,7 +6,6 @@
 #include "render/D3D11StateGuard.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/DepthResourceDiagnostic.h"
-#include "render/GfsdkResourceProbe.h"
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticShaders.h"
 #include "support/Logger.h"
@@ -473,11 +472,6 @@ namespace godrays::render
             const auto depth = acquireDepthForSubmittedTarget(
                 texture,
                 description);
-            (void)runGfsdkResourceProbeOnRendererThread(
-                capturedD3D11Context(),
-                texture,
-                depth.view.Get(),
-                depth.frameEpoch);
             if (!overlayEnabled.load(std::memory_order_acquire)) {
                 suppressedDraws.fetch_add(1, std::memory_order_relaxed);
                 return;

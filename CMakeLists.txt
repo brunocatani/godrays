@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.61)
+set(VERSION 0.17.62)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -70,6 +70,14 @@ set(GFSDK_DESCRIPTORS_SOURCE "${SOURCE_DIR}/render/GfsdkDescriptors.cpp")
 set(GFSDK_DESCRIPTORS_HEADER "${SOURCE_DIR}/render/GfsdkDescriptors.h")
 set(GFSDK_RESOURCE_PROBE_SOURCE "${SOURCE_DIR}/render/GfsdkResourceProbe.cpp")
 set(GFSDK_RESOURCE_PROBE_HEADER "${SOURCE_DIR}/render/GfsdkResourceProbe.h")
+set(DFCOMPOSITE_SCENE_PROBE_SOURCE
+  "${SOURCE_DIR}/render/DFCompositeSceneProbe.cpp")
+set(DFCOMPOSITE_SCENE_PROBE_HEADER
+  "${SOURCE_DIR}/render/DFCompositeSceneProbe.h")
+set(DFCOMPOSITE_SCENE_MODEL_HEADER
+  "${SOURCE_DIR}/render/DFCompositeSceneModel.h")
+set(HDR_PACKED_PIXEL_MODEL_HEADER
+  "${SOURCE_DIR}/render/HdrPackedPixelModel.h")
 set(SHADOW_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/ShadowResourceDiagnostic.cpp")
 set(SUNBEAMS_STEREO_FIX_SOURCE "${SOURCE_DIR}/render/SunbeamsStereoFix.cpp")
 set(SUNBEAMS_STEREO_FIX_HEADER "${SOURCE_DIR}/render/SunbeamsStereoFix.h")
@@ -120,7 +128,11 @@ godrays_verify_gfsdk_resource_probe(
   "${STEREO_DIAGNOSTIC_SOURCE}"
   "${LOADER_SOURCE}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
-  "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}")
+  "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
+  "${DFCOMPOSITE_SCENE_PROBE_SOURCE}"
+  "${DFCOMPOSITE_SCENE_PROBE_HEADER}"
+  "${DFCOMPOSITE_SCENE_MODEL_HEADER}"
+  "${HDR_PACKED_PIXEL_MODEL_HEADER}")
 godrays_verify_shadow_resource_diagnostic(
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
@@ -159,6 +171,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${GFSDK_DESCRIPTORS_HEADER}"
   "${GFSDK_RESOURCE_PROBE_SOURCE}"
   "${GFSDK_RESOURCE_PROBE_HEADER}"
+  "${DFCOMPOSITE_SCENE_PROBE_SOURCE}"
+  "${DFCOMPOSITE_SCENE_PROBE_HEADER}"
+  "${DFCOMPOSITE_SCENE_MODEL_HEADER}"
+  "${HDR_PACKED_PIXEL_MODEL_HEADER}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${SUNBEAMS_STEREO_FIX_SOURCE}"
   "${SUNBEAMS_STEREO_FIX_HEADER}"
@@ -264,6 +280,10 @@ add_custom_target(VerifyGfsdkResourceProbe ALL
     "-DLOADER_SOURCE=${LOADER_SOURCE}"
     "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
     "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
+    "-DDFCOMPOSITE_SCENE_PROBE_SOURCE=${DFCOMPOSITE_SCENE_PROBE_SOURCE}"
+    "-DDFCOMPOSITE_SCENE_PROBE_HEADER=${DFCOMPOSITE_SCENE_PROBE_HEADER}"
+    "-DDFCOMPOSITE_SCENE_MODEL_HEADER=${DFCOMPOSITE_SCENE_MODEL_HEADER}"
+    "-DHDR_PACKED_PIXEL_MODEL_HEADER=${HDR_PACKED_PIXEL_MODEL_HEADER}"
     -P "${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake"
   COMMENT "Verifying live-scene GFSDK offscreen probe contract"
   VERBATIM)
@@ -340,6 +360,10 @@ add_library(${PROJECT_NAME} SHARED
   "${GFSDK_DESCRIPTORS_HEADER}"
   "${GFSDK_RESOURCE_PROBE_SOURCE}"
   "${GFSDK_RESOURCE_PROBE_HEADER}"
+  "${DFCOMPOSITE_SCENE_PROBE_SOURCE}"
+  "${DFCOMPOSITE_SCENE_PROBE_HEADER}"
+  "${DFCOMPOSITE_SCENE_MODEL_HEADER}"
+  "${HDR_PACKED_PIXEL_MODEL_HEADER}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${SOURCE_DIR}/render/ShadowResourceDiagnostic.h"
   "${SUNBEAMS_STEREO_FIX_SOURCE}"
@@ -452,6 +476,15 @@ if(BUILD_GODRAYS_TESTS)
     FO4VRGodraysGfsdkDescriptorsTests PRIVATE cxx_std_23)
   target_include_directories(
     FO4VRGodraysGfsdkDescriptorsTests PRIVATE "${SOURCE_DIR}")
+
+  add_executable(FO4VRGodraysDFCompositeSceneModelTests
+    "${ROOT_DIR}/tests/DFCompositeSceneModelTests.cpp"
+    "${DFCOMPOSITE_SCENE_MODEL_HEADER}"
+    "${HDR_PACKED_PIXEL_MODEL_HEADER}")
+  target_compile_features(
+    FO4VRGodraysDFCompositeSceneModelTests PRIVATE cxx_std_23)
+  target_include_directories(
+    FO4VRGodraysDFCompositeSceneModelTests PRIVATE "${SOURCE_DIR}")
 
   add_executable(FO4VRGodraysStereoDiagnosticShaderCompileTests
     "${ROOT_DIR}/tests/StereoDiagnosticShaderCompileTests.cpp"
@@ -682,6 +715,10 @@ if(BUILD_GODRAYS_TESTS)
       "-DLOADER_UNDER_TEST=${LOADER_SOURCE}"
       "-DSHADOW_UNDER_TEST=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
       "-DDFLIGHT_UNDER_TEST=${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
+      "-DDFCOMPOSITE_SOURCE_UNDER_TEST=${DFCOMPOSITE_SCENE_PROBE_SOURCE}"
+      "-DDFCOMPOSITE_HEADER_UNDER_TEST=${DFCOMPOSITE_SCENE_PROBE_HEADER}"
+      "-DDFCOMPOSITE_MODEL_UNDER_TEST=${DFCOMPOSITE_SCENE_MODEL_HEADER}"
+      "-DHDR_MODEL_UNDER_TEST=${HDR_PACKED_PIXEL_MODEL_HEADER}"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifyGfsdkResourceProbeValidator.cmake")
   add_test(NAME FO4VRGodrays.ShadowResourceDiagnosticValidatorRegression
@@ -728,6 +765,8 @@ if(BUILD_GODRAYS_TESTS)
     COMMAND FO4VRGodraysSunbeamsStereoShaderCompileTests)
   add_test(NAME FO4VRGodrays.GfsdkDescriptors
     COMMAND FO4VRGodraysGfsdkDescriptorsTests)
+  add_test(NAME FO4VRGodrays.DFCompositeSceneModel
+    COMMAND FO4VRGodraysDFCompositeSceneModelTests)
   add_test(NAME FO4VRGodrays.SunbeamsPolicy
     COMMAND FO4VRGodraysSunbeamsPolicyTests)
   add_test(NAME FO4VRGodrays.OutputMergerDetourSmoke
