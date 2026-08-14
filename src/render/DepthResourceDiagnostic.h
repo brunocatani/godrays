@@ -58,6 +58,7 @@ namespace godrays::render
     [[nodiscard]] SceneDepthFrame acquireDepthForSubmittedTarget(
         ID3D11Texture2D* texture,
         const D3D11_TEXTURE2D_DESC& description) noexcept;
+    [[nodiscard]] std::uint64_t currentDepthResourceFrameEpoch() noexcept;
     void advanceDepthResourceFrame() noexcept;
     [[nodiscard]] DepthResourceDiagnosticSnapshot
         depthResourceDiagnosticSnapshot() noexcept;

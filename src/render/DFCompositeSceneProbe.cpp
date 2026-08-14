@@ -3,6 +3,7 @@
 #include "render/DFCompositeSceneProbe.h"
 
 #include "render/DFCompositeSceneModel.h"
+#include "render/DepthResourceDiagnostic.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GfsdkDescriptors.h"
 #include "render/GfsdkResourceProbe.h"
@@ -54,7 +55,7 @@ namespace godrays::render
             std::atomic_uint64_t environmentBindings{};
             std::atomic_uint64_t qualifyingDraws{};
             std::atomic_uint32_t acquisitionAttempts{};
-            std::atomic_uint16_t acceptedContractPlusOne{};
+            std::atomic_uint64_t processedFrameEpoch{};
             std::atomic_bool sourceAccepted{};
             std::atomic_bool completed{};
             std::atomic_bool terminal{};
@@ -287,12 +288,12 @@ namespace godrays::render
                 D3D11_DEVICE_CONTEXT_IMMEDIATE) {
             return;
         }
-        const auto acceptedContract = state.acceptedContractPlusOne.load(
-            std::memory_order_acquire);
-        if (acceptedContract != 0 && contract != acceptedContract) {
+        if (!gfsdkResourceProbeSceneInputArmed()) {
             return;
         }
-        if (!gfsdkResourceProbeSceneInputArmed()) {
+        const auto frameEpoch = currentDepthResourceFrameEpoch();
+        if (frameEpoch == 0 || state.processedFrameEpoch.load(
+                std::memory_order_acquire) >= frameEpoch) {
             return;
         }
         state.qualifyingDraws.fetch_add(1, std::memory_order_relaxed);
@@ -377,6 +378,16 @@ namespace godrays::render
             }
             return;
         }
+        auto processedFrameEpoch = state.processedFrameEpoch.load(
+            std::memory_order_acquire);
+        if (processedFrameEpoch >= frameEpoch ||
+            !state.processedFrameEpoch.compare_exchange_strong(
+                processedFrameEpoch,
+                frameEpoch,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire)) {
+            return;
+        }
 
         if (!sourceAlreadyAccepted) {
             std::scoped_lock lock(state.snapshotMutex);
@@ -420,7 +431,7 @@ namespace godrays::render
             context,
             outputTexture.Get(),
             views[1].Get(),
-            state.qualifyingDraws.load(std::memory_order_relaxed),
+            frameEpoch,
             viewers,
             medium,
             light,
@@ -429,9 +440,6 @@ namespace godrays::render
         const auto sourceAcceptedNow = state.sourceAccepted.load(
             std::memory_order_acquire);
         if (!sourceAlreadyAccepted && sourceAcceptedNow) {
-            state.acceptedContractPlusOne.store(
-                contract,
-                std::memory_order_release);
             logging::info(
                 "Accepted exact DFComposite[{:02}] {:08X} integration inputs after draw method {}: PS-t10={}x{}/fmt{}, PS-t7={}x{}/viewFmt{}/textureFmt{}, OM-RT0={}x{}/viewFmt{}/textureFmt{}. The qualification frame copied the completed composite into plugin-owned eyes without modifying the game image.",
                 contract,

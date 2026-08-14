@@ -279,8 +279,9 @@ function(godrays_verify_gfsdk_resource_probe
       "runGfsdkResourceProbeOnRendererThread("
       "outputTexture.Get(),"
       "state.sourceAccepted"
-      "state.acceptedContractPlusOne"
-      "contract != acceptedContract"
+      "state.processedFrameEpoch"
+      "currentDepthResourceFrameEpoch()"
+      "state.processedFrameEpoch.compare_exchange_strong("
       "if (!gfsdkResourceProbeSceneInputArmed())"
       "state.terminal"
       "D3D11_DEVICE_CONTEXT_IMMEDIATE"
@@ -305,6 +306,20 @@ function(godrays_verify_gfsdk_resource_probe
       NOT scene_arm_gate_at LESS acquisition_count_at)
     message(FATAL_ERROR
       "GFSDK resource probe regression: DFComposite acquisition must remain dormant until the complete GFSDK volume packet is armed")
+  endif()
+
+  string(FIND "${dfcomposite_source}"
+    "const auto valid = acquireTexture(" resource_validation_at)
+  string(FIND "${dfcomposite_source}"
+    "state.processedFrameEpoch.compare_exchange_strong(" frame_claim_at)
+  string(FIND "${dfcomposite_source}"
+    "runGfsdkResourceProbeOnRendererThread(" dfcomposite_run_at)
+  if(resource_validation_at EQUAL -1 OR frame_claim_at EQUAL -1 OR
+      dfcomposite_run_at EQUAL -1 OR
+      NOT resource_validation_at LESS frame_claim_at OR
+      NOT frame_claim_at LESS dfcomposite_run_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: one real submission-frame epoch must be claimed after exact resource validation and before GFSDK execution")
   endif()
 
   foreach(forbidden_text IN ITEMS

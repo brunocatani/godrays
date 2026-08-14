@@ -46,6 +46,7 @@ function(godrays_verify_depth_resource_diagnostic source_path patch_path)
       "cachedDepthView"
       "liveCapture"
       "acquireDepthForSubmittedTarget("
+      "currentDepthResourceFrameEpoch()"
       "advanceDepthResourceFrame()"
       "frameEpoch.fetch_add("
       "ReadProcessMemory"

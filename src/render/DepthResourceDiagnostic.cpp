@@ -651,6 +651,11 @@ namespace godrays::render
         liveCapture = {};
     }
 
+    std::uint64_t currentDepthResourceFrameEpoch() noexcept
+    {
+        return frameEpoch.load(std::memory_order_acquire);
+    }
+
     DepthResourceDiagnosticSnapshot depthResourceDiagnosticSnapshot() noexcept
     {
         DepthResourceDiagnosticSnapshot result;

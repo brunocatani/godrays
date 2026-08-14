@@ -264,8 +264,8 @@ expect_dfcomposite_rejection(
   "DFComposite boundary")
 
 string(REPLACE
-  "const auto acceptedContract = state.acceptedContractPlusOne.load("
-  "state.qualifyingDraws.fetch_add(1, std::memory_order_relaxed);\n        const auto acceptedContract = state.acceptedContractPlusOne.load("
+  "if (!gfsdkResourceProbeSceneInputArmed())"
+  "state.qualifyingDraws.fetch_add(1, std::memory_order_relaxed);\n        if (!gfsdkResourceProbeSceneInputArmed())"
   premature_dfcomposite_acquisition
   "${valid_dfcomposite}")
 if(premature_dfcomposite_acquisition STREQUAL valid_dfcomposite)
@@ -276,6 +276,16 @@ expect_dfcomposite_rejection(
   "premature_dfcomposite_acquisition"
   "${premature_dfcomposite_acquisition}"
   "DFComposite acquisition must remain")
+
+string(REPLACE
+  "state.processedFrameEpoch.compare_exchange_strong("
+  "removedProcessedFrameEpochClaim("
+  missing_dfcomposite_frame_claim
+  "${valid_dfcomposite}")
+expect_dfcomposite_rejection(
+  "missing_dfcomposite_frame_claim"
+  "${missing_dfcomposite_frame_claim}"
+  "state.processedFrameEpoch.compare_exchange_strong(")
 
 string(REPLACE
   "probeBufferSize = 1u"

@@ -1718,9 +1718,11 @@ namespace godrays::render
                 queueResourceProbeReport(state);
                 return false;
             }
-            const auto finished = finishReadback(state, context);
-            return finished && state.snapshot.succeeded &&
-                state.snapshot.visibleReady;
+            if (!finishReadback(state, context) ||
+                !state.snapshot.succeeded ||
+                !state.snapshot.visibleReady) {
+                return false;
+            }
         }
         const auto visiblePass = state.snapshot.visibleReady &&
             state.snapshot.completed && state.snapshot.succeeded;
