@@ -3,7 +3,11 @@
 #include "render/DFCompositeSceneProbe.h"
 
 #include "render/DFCompositeSceneModel.h"
+#include "render/DFLightShadowDiagnostic.h"
+#include "render/GfsdkDescriptors.h"
 #include "render/GfsdkResourceProbe.h"
+#include "render/GodraysDataDiagnostic.h"
+#include "render/StereoCamera.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -22,7 +26,7 @@ namespace godrays::render
 
         constexpr UINT sceneRadianceSlot = 10;
         constexpr UINT sceneDepthSlot = 7;
-        constexpr std::size_t shaderRegistryCapacity = 128;
+        constexpr std::size_t shaderRegistryCapacity = 512;
         constexpr std::size_t contextBindingCapacity = 8;
         constexpr std::uint32_t maximumAcquisitionAttempts = 512;
 
@@ -50,6 +54,7 @@ namespace godrays::render
             std::atomic_uint64_t environmentBindings{};
             std::atomic_uint64_t qualifyingDraws{};
             std::atomic_uint32_t acquisitionAttempts{};
+            std::atomic_uint16_t acceptedContractPlusOne{};
             std::atomic_bool sourceAccepted{};
             std::atomic_bool completed{};
             std::atomic_bool terminal{};
@@ -149,7 +154,9 @@ namespace godrays::render
             const D3D11_SHADER_RESOURCE_VIEW_DESC& colorView,
             const D3D11_TEXTURE2D_DESC& color,
             const D3D11_SHADER_RESOURCE_VIEW_DESC& depthView,
-            const D3D11_TEXTURE2D_DESC& depth) noexcept
+            const D3D11_TEXTURE2D_DESC& depth,
+            const D3D11_RENDER_TARGET_VIEW_DESC& outputView,
+            const D3D11_TEXTURE2D_DESC& output) noexcept
         {
             return colorView.Format == DXGI_FORMAT_R11G11B10_FLOAT &&
                 colorView.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D &&
@@ -167,7 +174,16 @@ namespace godrays::render
                 depth.Width == color.Width && depth.Height == color.Height &&
                 depth.MipLevels == 1 && depth.ArraySize == 1 &&
                 depth.Format == DXGI_FORMAT_R24G8_TYPELESS &&
-                depth.SampleDesc.Count == 1;
+                depth.SampleDesc.Count == 1 &&
+                outputView.Format == DXGI_FORMAT_R11G11B10_FLOAT &&
+                outputView.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D &&
+                outputView.Texture2D.MipSlice == 0 &&
+                output.Width == color.Width &&
+                output.Height == color.Height && output.MipLevels == 1 &&
+                output.ArraySize == 1 &&
+                output.Format == DXGI_FORMAT_R11G11B10_FLOAT &&
+                output.SampleDesc.Count == 1 &&
+                (output.BindFlags & D3D11_BIND_RENDER_TARGET) != 0;
         }
 
         void updateCompletion(SceneProbeState& state) noexcept
@@ -178,6 +194,9 @@ namespace godrays::render
             }
             if (probe.completed) {
                 state.completed.store(true, std::memory_order_release);
+            }
+            if (probe.visibleTerminal ||
+                (probe.completed && !probe.succeeded)) {
                 state.terminal.store(true, std::memory_order_release);
             }
         }
@@ -268,22 +287,22 @@ namespace godrays::render
                 D3D11_DEVICE_CONTEXT_IMMEDIATE) {
             return;
         }
-        state.qualifyingDraws.fetch_add(1, std::memory_order_relaxed);
-
-        if (state.sourceAccepted.load(std::memory_order_acquire)) {
-            (void)runGfsdkResourceProbeOnRendererThread(
-                context,
-                nullptr,
-                nullptr,
-                0);
-            updateCompletion(state);
+        const auto acceptedContract = state.acceptedContractPlusOne.load(
+            std::memory_order_acquire);
+        if (acceptedContract != 0 && contract != acceptedContract) {
             return;
         }
+        state.qualifyingDraws.fetch_add(1, std::memory_order_relaxed);
 
-        const auto attempt = state.acquisitionAttempts.fetch_add(
-            1,
-            std::memory_order_relaxed) + 1;
-        if (attempt > maximumAcquisitionAttempts) {
+        const auto sourceAlreadyAccepted = state.sourceAccepted.load(
+            std::memory_order_acquire);
+        const auto attempt = sourceAlreadyAccepted ?
+            state.acquisitionAttempts.load(std::memory_order_relaxed) :
+            state.acquisitionAttempts.fetch_add(
+                1,
+                std::memory_order_relaxed) + 1;
+        if (!sourceAlreadyAccepted &&
+            attempt > maximumAcquisitionAttempts) {
             if (!state.terminal.exchange(true, std::memory_order_acq_rel)) {
                 logging::warn(
                     "Exact DFComposite scene-input acquisition exhausted {} qualified draws without a valid packed t10/t7 pair; GFSDK remained fail-closed.",
@@ -304,12 +323,30 @@ namespace godrays::render
         std::array<ComPtr<ID3D11ShaderResourceView>, 2> views{};
         views[0].Attach(rawViews[0]);
         views[1].Attach(rawViews[1]);
+        ID3D11RenderTargetView* rawOutputView{};
+        context->OMGetRenderTargets(1, &rawOutputView, nullptr);
+        ComPtr<ID3D11RenderTargetView> outputView;
+        outputView.Attach(rawOutputView);
         ComPtr<ID3D11Texture2D> colorTexture;
         ComPtr<ID3D11Texture2D> depthTexture;
+        ComPtr<ID3D11Texture2D> outputTexture;
         D3D11_SHADER_RESOURCE_VIEW_DESC colorViewDescription{};
         D3D11_SHADER_RESOURCE_VIEW_DESC depthViewDescription{};
+        D3D11_RENDER_TARGET_VIEW_DESC outputViewDescription{};
         D3D11_TEXTURE2D_DESC colorDescription{};
         D3D11_TEXTURE2D_DESC depthDescription{};
+        D3D11_TEXTURE2D_DESC outputDescription{};
+        ComPtr<ID3D11Resource> outputResource;
+        if (outputView) {
+            outputView->GetDesc(&outputViewDescription);
+            outputView->GetResource(&outputResource);
+            if (outputResource) {
+                (void)outputResource.As(&outputTexture);
+                if (outputTexture) {
+                    outputTexture->GetDesc(&outputDescription);
+                }
+            }
+        }
         const auto valid = acquireTexture(
                 views[0].Get(),
                 colorTexture,
@@ -320,11 +357,14 @@ namespace godrays::render
                 depthTexture,
                 depthViewDescription,
                 depthDescription) &&
+            outputTexture != nullptr &&
             exactPackedSceneContract(
                 colorViewDescription,
                 colorDescription,
                 depthViewDescription,
-                depthDescription);
+                depthDescription,
+                outputViewDescription,
+                outputDescription);
         if (!valid) {
             if (!state.invalidSourceLogged.exchange(
                     true,
@@ -335,7 +375,7 @@ namespace godrays::render
             return;
         }
 
-        {
+        if (!sourceAlreadyAccepted) {
             std::scoped_lock lock(state.snapshotMutex);
             state.acceptedSource.contractPlusOne = contract;
             state.acceptedSource.checksumPrefix = checksumPrefix(contract);
@@ -348,17 +388,49 @@ namespace godrays::render
             state.acceptedSource.depthWidth = depthDescription.Width;
             state.acceptedSource.depthHeight = depthDescription.Height;
             state.acceptedSource.depthTextureFormat = depthDescription.Format;
+            state.acceptedSource.outputViewFormat =
+                outputViewDescription.Format;
+            state.acceptedSource.outputWidth = outputDescription.Width;
+            state.acceptedSource.outputHeight = outputDescription.Height;
+            state.acceptedSource.outputTextureFormat =
+                outputDescription.Format;
         }
 
+        const auto camera = captureStereoCameraSnapshot();
+        const auto viewers = assembleGfsdkViewerDescs(
+            camera,
+            outputDescription.Width / 2u,
+            outputDescription.Height,
+            outputDescription.Width,
+            outputDescription.Height);
+        const auto godraysData = captureGodraysDataSnapshot();
+        const auto medium = assembleGfsdkMediumDesc(godraysData);
+        GfsdkLightDescAssembly light;
+        GfsdkDirectionalPassAssembly pass;
+        (void)acquireGfsdkDirectionalFrameInputs(
+            viewers,
+            godraysData.valid,
+            godraysData.intensity,
+            light,
+            pass);
         (void)runGfsdkResourceProbeOnRendererThread(
             context,
-            colorTexture.Get(),
+            outputTexture.Get(),
             views[1].Get(),
-            static_cast<std::uint64_t>(attempt));
+            state.qualifyingDraws.load(std::memory_order_relaxed),
+            viewers,
+            medium,
+            light,
+            pass);
         updateCompletion(state);
-        if (state.sourceAccepted.load(std::memory_order_acquire)) {
+        const auto sourceAcceptedNow = state.sourceAccepted.load(
+            std::memory_order_acquire);
+        if (!sourceAlreadyAccepted && sourceAcceptedNow) {
+            state.acceptedContractPlusOne.store(
+                contract,
+                std::memory_order_release);
             logging::info(
-                "Accepted exact DFComposite[{:02}] {:08X} scene inputs after draw method {}: PS-t10={}x{}/fmt{}, PS-t7={}x{}/viewFmt{}/textureFmt{}. Both packed eyes were copied to plugin-owned resources; the game image was not modified.",
+                "Accepted exact DFComposite[{:02}] {:08X} integration inputs after draw method {}: PS-t10={}x{}/fmt{}, PS-t7={}x{}/viewFmt{}/textureFmt{}, OM-RT0={}x{}/viewFmt{}/textureFmt{}. The qualification frame copied the completed composite into plugin-owned eyes without modifying the game image.",
                 contract,
                 checksumPrefix(contract),
                 drawMethod,
@@ -368,7 +440,11 @@ namespace godrays::render
                 depthDescription.Width,
                 depthDescription.Height,
                 static_cast<std::uint32_t>(depthViewDescription.Format),
-                static_cast<std::uint32_t>(depthDescription.Format));
+                static_cast<std::uint32_t>(depthDescription.Format),
+                outputDescription.Width,
+                outputDescription.Height,
+                static_cast<std::uint32_t>(outputViewDescription.Format),
+                static_cast<std::uint32_t>(outputDescription.Format));
         }
     }
 

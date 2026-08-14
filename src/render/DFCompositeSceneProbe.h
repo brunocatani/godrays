@@ -30,6 +30,10 @@ namespace godrays::render
         std::uint32_t depthWidth{};
         std::uint32_t depthHeight{};
         std::uint32_t depthTextureFormat{};
+        std::uint32_t outputViewFormat{};
+        std::uint32_t outputWidth{};
+        std::uint32_t outputHeight{};
+        std::uint32_t outputTextureFormat{};
     };
 
     void observeDFCompositePixelShaderCreated(

@@ -153,7 +153,7 @@ namespace
             gfsdkProbe.firstCloseStatus,
             gfsdkProbe.win32Error);
         godrays::logging::info(
-            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], report=[queued={},completed={},failures={}].",
+            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], visible=[ready={},composed={},terminal={},attempts={},frames={},inputRejects={},failures={}], report=[qualification={}/{}/{},visible={}/{}/{}].",
             trigger ? trigger : "unknown",
             gfsdkResourceProbe.staged,
             gfsdkResourceProbe.volumeStaged,
@@ -196,11 +196,21 @@ namespace
             gfsdkResourceProbe.readbackAttempts,
             gfsdkResourceProbe.differingSamples,
             gfsdkResourceProbe.maximumChannelDelta,
+            gfsdkResourceProbe.visibleReady,
+            gfsdkResourceProbe.visibleComposed,
+            gfsdkResourceProbe.visibleTerminal,
+            gfsdkResourceProbe.visibleAttempts,
+            gfsdkResourceProbe.visibleFrames,
+            gfsdkResourceProbe.visibleInputRejects,
+            gfsdkResourceProbe.visibleFailures,
             gfsdkResourceProbe.reportQueued,
             gfsdkResourceProbe.reportCompleted,
-            gfsdkResourceProbe.reportQueueFailures);
+            gfsdkResourceProbe.reportQueueFailures,
+            gfsdkResourceProbe.visibleReportQueued,
+            gfsdkResourceProbe.visibleReportCompleted,
+            gfsdkResourceProbe.visibleReportQueueFailures);
         godrays::logging::info(
-            "DFComposite scene probe snapshot [{}]: sourceAccepted={}, completed={}, terminal={}, shaders=[all={},environment={},boundary={}], environmentBindings={}, qualifyingDraws={}, attempts={}, identity=[contract={},checksum={:08X},drawMethod={}], color=[{}x{},viewFmt={},textureFmt={}], depth=[{}x{},viewFmt={},textureFmt={}].",
+            "DFComposite scene probe snapshot [{}]: sourceAccepted={}, completed={}, terminal={}, shaders=[all={},environment={},boundary={}], environmentBindings={}, qualifyingDraws={}, attempts={}, identity=[contract={},checksum={:08X},drawMethod={}], color=[{}x{},viewFmt={},textureFmt={}], depth=[{}x{},viewFmt={},textureFmt={}], output=[{}x{},viewFmt={},textureFmt={}].",
             trigger ? trigger : "unknown",
             dfCompositeScene.sourceAccepted,
             dfCompositeScene.completed,
@@ -221,7 +231,11 @@ namespace
             dfCompositeScene.depthWidth,
             dfCompositeScene.depthHeight,
             dfCompositeScene.depthViewFormat,
-            dfCompositeScene.depthTextureFormat);
+            dfCompositeScene.depthTextureFormat,
+            dfCompositeScene.outputWidth,
+            dfCompositeScene.outputHeight,
+            dfCompositeScene.outputViewFormat,
+            dfCompositeScene.outputTextureFormat);
         godrays::logging::info(
             "Stereo submission snapshot [{}]: installed={}, fullOwned={}, specialOwned={}, invocations={}, full=0x{:X}, special=0x{:X}, original=0x{:X}, submittedTarget=[captured={},{}x{},format={}]; diagnostic enabled={}, initialized={}, initFailed={}, attempts={}, suppressed={}, draws={}, failures={}, shadow=[ready={},draws={}], overlayTarget={}x{}, format={}, result=0x{:08X}.",
             trigger ? trigger : "unknown",

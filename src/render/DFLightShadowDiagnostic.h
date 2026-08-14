@@ -320,5 +320,11 @@ namespace godrays::render
     [[nodiscard]] bool acquireGfsdkDirectionalProbeInputs(
         GfsdkLightDescAssembly& light,
         GfsdkDirectionalPassAssembly& pass) noexcept;
+    [[nodiscard]] bool acquireGfsdkDirectionalFrameInputs(
+        const GfsdkViewerDescPair& viewers,
+        bool godraysDataValid,
+        float intensity,
+        GfsdkLightDescAssembly& light,
+        GfsdkDirectionalPassAssembly& pass) noexcept;
     void logDFLightShadowDiagnosticSnapshot(const char* trigger) noexcept;
 }

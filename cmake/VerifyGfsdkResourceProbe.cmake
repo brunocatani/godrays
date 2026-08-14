@@ -106,7 +106,14 @@ function(godrays_verify_gfsdk_resource_probe
       "state.pass.upsampleQuality"
       "state.pass.applyBlendFactor"
       "ApplyLighting=[upsampleQuality={},blend={},blendState=null]"
-      "Plugin-owned color targets were not submitted."
+      "Qualification completed on plugin-owned eye targets"
+      "copyVisibleOutputs("
+      "static_cast<UINT>(eye) * perEyeWidth"
+      "state.snapshot.visibleReady"
+      "state.snapshot.visibleTerminal"
+      "state.snapshot.visibleFrames"
+      "acceptVisibleFrameInputs("
+      "if (captureInputReadback)"
       "stageGfsdkVolumeProbe("
       "!state.volumeInputsReady"
       "!shadowMap.valid || !shadowSource || !light.valid || !pass.valid"
@@ -123,7 +130,6 @@ function(godrays_verify_gfsdk_resource_probe
       "first.internalDepthView == second.internalDepthView"
       "first.internalDepthResource == second.internalDepthResource"
       "closeContextsReverse(state, publishCloseStatus)"
-      "releaseGfsdkExecutionState(state, true)"
       "QueueUserWorkItem(")
     string(FIND "${probe_contract}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -209,18 +215,20 @@ function(godrays_verify_gfsdk_resource_probe
   string(FIND "${renderer_body}" "context->CopyResource(" copy_at)
   string(FIND "${renderer_body}" "copySceneInputs(" scene_copy_at)
   string(FIND "${renderer_body}" "runEye(state, context, 0)" first_eye_at)
+  string(FIND "${renderer_body}" "runEye(state, context, 1)" second_eye_at)
   string(FIND "${renderer_body}"
-    "releaseGfsdkExecutionState(state, true)" execution_release_at)
+    "visibleCopyIssued = copyVisibleOutputs(" visible_copy_at)
   if(scene_copy_at EQUAL -1 OR first_eye_at EQUAL -1 OR
       NOT isolated_state_at LESS scene_copy_at OR
       NOT scene_copy_at LESS first_eye_at)
     message(FATAL_ERROR
       "GFSDK resource probe regression: live scene inputs must be copied inside isolated context state before either GFSDK eye runs")
   endif()
-  if(copy_at EQUAL -1 OR execution_release_at EQUAL -1 OR
-      NOT copy_at LESS execution_release_at)
+  if(copy_at EQUAL -1 OR second_eye_at EQUAL -1 OR
+      visible_copy_at EQUAL -1 OR NOT first_eye_at LESS second_eye_at OR
+      NOT second_eye_at LESS visible_copy_at)
     message(FATAL_ERROR
-      "GFSDK resource probe regression: owned output copies must be issued before GFSDK execution state is released")
+      "GFSDK resource probe regression: both eye transactions must complete before the visible packed-stereo copy")
   endif()
   string(FIND "${renderer_body}" "if (state.readbackPending)" poll_at)
   string(FIND "${renderer_body}" "if (!state.activePrepared" active_gate_at)
@@ -260,14 +268,18 @@ function(godrays_verify_gfsdk_resource_probe
       "std::array<DFCompositeShaderContract, 41>"
       "std::array<DFCompositeShaderContract, 38>"
       "context->PSGetShaderResources("
+      "context->OMGetRenderTargets("
       "DXGI_FORMAT_R11G11B10_FLOAT"
       "DXGI_FORMAT_R24_UNORM_X8_TYPELESS"
       "DXGI_FORMAT_R24G8_TYPELESS"
       "runGfsdkResourceProbeOnRendererThread("
+      "outputTexture.Get(),"
       "state.sourceAccepted"
+      "state.acceptedContractPlusOne"
+      "contract != acceptedContract"
       "state.terminal"
       "D3D11_DEVICE_CONTEXT_IMMEDIATE"
-      "Both packed eyes were copied to plugin-owned resources; the game image was not modified.")
+      "The qualification frame copied the completed composite into plugin-owned eyes without modifying the game image.")
     string(FIND "${dfcomposite_source}\n${dfcomposite_model}"
       "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -319,6 +331,7 @@ function(godrays_verify_gfsdk_resource_probe
   foreach(required_text IN ITEMS
       "assembleGfsdkDirectionalProbeInputs("
       "acquireGfsdkDirectionalProbeInputs("
+      "acquireGfsdkDirectionalFrameInputs("
       "qualifiedImmediateDFLightDrawContext"
       "state->packetQualifiedForCurrentShader = false"
       "observeDFLightDrawCompletion("
@@ -331,6 +344,30 @@ function(godrays_verify_gfsdk_resource_probe
         "GFSDK resource probe regression: directional-input boundary '${required_text}' is absent from ${dflight_path}")
     endif()
   endforeach()
+
+  string(FIND "${dflight_source}"
+    "bool acquireGfsdkDirectionalFrameInputs(" frame_input_start)
+  string(FIND "${dflight_source}"
+    "bool installDFLightShadowDiagnostic(" frame_input_end)
+  if(frame_input_start EQUAL -1 OR frame_input_end EQUAL -1 OR
+      NOT frame_input_start LESS frame_input_end)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: live directional frame-input boundary cannot be isolated")
+  endif()
+  math(EXPR frame_input_length "${frame_input_end} - ${frame_input_start}")
+  string(SUBSTRING "${dflight_source}" ${frame_input_start}
+    ${frame_input_length} frame_input_body)
+  string(FIND "${frame_input_body}"
+    "readGpuBindingSnapshot(binding)" live_binding_at)
+  string(FIND "${frame_input_body}"
+    "dFLightShadowDiagnosticSnapshot()" diagnostic_snapshot_at)
+  string(FIND "${frame_input_body}"
+    "std::scoped_lock" frame_lock_at)
+  if(live_binding_at EQUAL -1 OR NOT diagnostic_snapshot_at EQUAL -1 OR
+      NOT frame_lock_at EQUAL -1)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: live directional frame inputs must use the lock-free GPU-binding snapshot without the diagnostic census")
+  endif()
 
   string(FIND "${dflight_source}"
     "void observeDFLightPixelShaderBinding(" dflight_binding_start)

@@ -383,7 +383,8 @@ namespace godrays::render
             ID3D11DeviceContext* context,
             ID3D11Texture2D* submittedColor,
             ID3D11ShaderResourceView* submittedDepth,
-            std::uint64_t sceneDepthFrameEpoch) noexcept
+            std::uint64_t sceneDepthFrameEpoch,
+            bool captureInputReadback) noexcept
         {
             if (!submittedColor || !submittedDepth ||
                 sceneDepthFrameEpoch == 0) {
@@ -459,9 +460,11 @@ namespace godrays::render
                     depthTexture.Get(),
                     0,
                     &eyeRegion);
-                context->CopyResource(
-                    resources.inputReadbackTexture.Get(),
-                    resources.colorTexture.Get());
+                if (captureInputReadback) {
+                    context->CopyResource(
+                        resources.inputReadbackTexture.Get(),
+                        resources.colorTexture.Get());
+                }
             }
             state.snapshot.sceneInputsCopied = true;
             state.snapshot.sceneDepthFrameEpoch = sceneDepthFrameEpoch;
@@ -477,6 +480,17 @@ namespace godrays::render
             const auto& resources = state.resources[eyeIndex];
             const auto& api = state.library.api();
             auto* const context = state.contexts[eyeIndex];
+
+            output.beginStatus = gfsdkProbeCallNotIssued;
+            output.getDepthStatus = gfsdkProbeCallNotIssued;
+            output.renderVolumeStatus = gfsdkProbeCallNotIssued;
+            output.endStatus = gfsdkProbeCallNotIssued;
+            output.applyLightingStatus = gfsdkProbeCallNotIssued;
+            output.internalDepthView = 0;
+            output.internalDepthResource = 0;
+            output.internalDepthValid = false;
+            output.viewerWidth = state.viewers.eyes[eyeIndex].viewportWidth;
+            output.viewerHeight = state.viewers.eyes[eyeIndex].viewportHeight;
 
             output.beginStatus = api.beginAccumulation(
                 context,
@@ -526,6 +540,72 @@ namespace godrays::render
                         nullptr);
                 }
             }
+        }
+
+        [[nodiscard]] bool acceptVisibleFrameInputs(
+            ResourceProbeState& state,
+            const GfsdkViewerDescPair& viewers,
+            const GfsdkMediumDescAssembly& medium,
+            const GfsdkLightDescAssembly& light,
+            const GfsdkDirectionalPassAssembly& pass) noexcept
+        {
+            if (!viewers.valid || !medium.valid || !light.valid ||
+                !pass.valid || viewers.perEyeWidth == 0 ||
+                viewers.perEyeHeight == 0 ||
+                viewers.perEyeWidth != state.viewers.perEyeWidth ||
+                viewers.perEyeHeight != state.viewers.perEyeHeight) {
+                ++state.snapshot.visibleInputRejects;
+                return false;
+            }
+            state.viewers = viewers;
+            state.medium = medium;
+            state.light = light;
+            state.pass = pass;
+            return true;
+        }
+
+        [[nodiscard]] bool copyVisibleOutputs(
+            ResourceProbeState& state,
+            ID3D11DeviceContext* context,
+            ID3D11Texture2D* packedOutput) noexcept
+        {
+            if (!context || !packedOutput) {
+                return false;
+            }
+            D3D11_TEXTURE2D_DESC outputDescription{};
+            packedOutput->GetDesc(&outputDescription);
+            const auto perEyeWidth = state.viewers.perEyeWidth;
+            const auto perEyeHeight = state.viewers.perEyeHeight;
+            if (perEyeWidth == 0 || perEyeHeight == 0 ||
+                outputDescription.Width != perEyeWidth * 2u ||
+                outputDescription.Height != perEyeHeight ||
+                outputDescription.MipLevels != 1 ||
+                outputDescription.ArraySize != 1 ||
+                outputDescription.Format != DXGI_FORMAT_R11G11B10_FLOAT ||
+                outputDescription.SampleDesc.Count != 1) {
+                return false;
+            }
+
+            const D3D11_BOX sourceRegion{
+                .left = 0,
+                .top = 0,
+                .front = 0,
+                .right = perEyeWidth,
+                .bottom = perEyeHeight,
+                .back = 1
+            };
+            for (std::size_t eye = 0; eye < state.resources.size(); ++eye) {
+                context->CopySubresourceRegion(
+                    packedOutput,
+                    0,
+                    static_cast<UINT>(eye) * perEyeWidth,
+                    0,
+                    0,
+                    state.resources[eye].colorTexture.Get(),
+                    0,
+                    &sourceRegion);
+            }
+            return true;
         }
 
         void sampleReadback(
@@ -931,7 +1011,7 @@ namespace godrays::render
                 snapshot = state.snapshot;
             }
             logging::info(
-                "GFSDK dual-context offscreen lighting probe: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], report=[queued={},completed={},failures={}]. Plugin-owned color targets were not submitted.",
+                "GFSDK dual-context offscreen lighting qualification: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], report=[queued={},completed={},failures={}]. Qualification completed on plugin-owned eye targets; any later visible transition is reported separately.",
                 snapshot.staged,
                 snapshot.volumeStaged,
                 snapshot.prepared,
@@ -1084,6 +1164,52 @@ namespace godrays::render
             }
         }
 
+        DWORD WINAPI reportVisibleComposition(void*) noexcept
+        {
+            GfsdkResourceProbeSnapshot snapshot;
+            {
+                auto& state = resourceProbeState();
+                std::scoped_lock lock(state.mutex);
+                state.snapshot.visibleReportCompleted = true;
+                snapshot = state.snapshot;
+            }
+            logging::info(
+                "GFSDK stereo-visible DFComposite integration: ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, failures={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}]. Each eye was written to its matching half of the qualified packed R11G11B10_FLOAT OM-RT0; the OpenVR submission texture was not addressed directly.",
+                snapshot.visibleReady,
+                snapshot.visibleComposed,
+                snapshot.visibleTerminal,
+                snapshot.visibleAttempts,
+                snapshot.visibleFrames,
+                snapshot.visibleInputRejects,
+                snapshot.visibleFailures,
+                snapshot.eyes[0].beginStatus,
+                snapshot.eyes[0].getDepthStatus,
+                snapshot.eyes[0].renderVolumeStatus,
+                snapshot.eyes[0].endStatus,
+                snapshot.eyes[0].applyLightingStatus,
+                snapshot.eyes[1].beginStatus,
+                snapshot.eyes[1].getDepthStatus,
+                snapshot.eyes[1].renderVolumeStatus,
+                snapshot.eyes[1].endStatus,
+                snapshot.eyes[1].applyLightingStatus);
+            return 0;
+        }
+
+        void queueVisibleCompositionReport(ResourceProbeState& state) noexcept
+        {
+            if (state.snapshot.visibleReportQueued) {
+                return;
+            }
+            state.snapshot.visibleReportQueued = true;
+            if (!QueueUserWorkItem(
+                    reportVisibleComposition,
+                    nullptr,
+                    WT_EXECUTEDEFAULT)) {
+                state.snapshot.visibleReportQueued = false;
+                ++state.snapshot.visibleReportQueueFailures;
+            }
+        }
+
         [[nodiscard]] bool finishReadback(
             ResourceProbeState& state,
             ID3D11DeviceContext* context) noexcept
@@ -1204,7 +1330,12 @@ namespace godrays::render
             state.snapshot.succeeded =
                 state.snapshot.status == GfsdkResourceProbeStatus::succeeded;
             state.snapshot.completed = true;
-            releasePreparedState(state, false);
+            state.readbackPending = false;
+            if (state.snapshot.succeeded) {
+                state.snapshot.visibleReady = true;
+            } else {
+                releasePreparedState(state, true);
+            }
             queueResourceProbeReport(state);
             return true;
         }
@@ -1552,7 +1683,11 @@ namespace godrays::render
         ID3D11DeviceContext* context,
         ID3D11Texture2D* submittedColor,
         ID3D11ShaderResourceView* submittedDepth,
-        std::uint64_t sceneDepthFrameEpoch) noexcept
+        std::uint64_t sceneDepthFrameEpoch,
+        const GfsdkViewerDescPair& viewers,
+        const GfsdkMediumDescAssembly& medium,
+        const GfsdkLightDescAssembly& light,
+        const GfsdkDirectionalPassAssembly& pass) noexcept
     {
         auto& state = resourceProbeState();
         std::unique_lock lock(state.mutex, std::try_to_lock);
@@ -1573,35 +1708,71 @@ namespace godrays::render
                 return false;
             }
             const auto finished = finishReadback(state, context);
-            return finished && state.snapshot.succeeded;
+            return finished && state.snapshot.succeeded &&
+                state.snapshot.visibleReady;
         }
-        if (!state.activePrepared ||
-            !state.volumeInputsReady || state.snapshot.attempted) {
+        const auto visiblePass = state.snapshot.visibleReady &&
+            state.snapshot.completed && state.snapshot.succeeded;
+        if (!state.activePrepared || !state.volumeInputsReady ||
+            (state.snapshot.attempted && !visiblePass) ||
+            state.snapshot.visibleTerminal) {
             return false;
         }
         if (!context) {
-            state.snapshot.attempted = true;
+            if (visiblePass) {
+                ++state.snapshot.visibleFailures;
+                state.snapshot.visibleTerminal = true;
+                state.snapshot.visibleReady = false;
+            } else {
+                state.snapshot.attempted = true;
+            }
             state.snapshot.status =
                 GfsdkResourceProbeStatus::deviceUnavailable;
             state.snapshot.completed = true;
             releasePreparedState(state, true);
-            queueResourceProbeReport(state);
+            if (visiblePass) {
+                queueVisibleCompositionReport(state);
+            } else {
+                queueResourceProbeReport(state);
+            }
             return false;
         }
         if (context != state.immediateContext.Get() || !state.context1 ||
             !state.isolatedContextState) {
-            state.snapshot.attempted = true;
+            if (visiblePass) {
+                ++state.snapshot.visibleFailures;
+                state.snapshot.visibleTerminal = true;
+                state.snapshot.visibleReady = false;
+            } else {
+                state.snapshot.attempted = true;
+            }
             state.snapshot.status =
                 GfsdkResourceProbeStatus::stateIsolationUnavailable;
             state.snapshot.completed = true;
             releasePreparedState(state, true);
-            queueResourceProbeReport(state);
+            if (visiblePass) {
+                queueVisibleCompositionReport(state);
+            } else {
+                queueResourceProbeReport(state);
+            }
             return false;
+        }
+        if (!acceptVisibleFrameInputs(
+                state,
+                viewers,
+                medium,
+                light,
+                pass)) {
+            return false;
+        }
+        if (visiblePass) {
+            ++state.snapshot.visibleAttempts;
         }
 
         auto sceneInputStatus =
             GfsdkResourceProbeStatus::waitingForSceneInputs;
         bool isolatedRunEntered{};
+        bool visibleCopyIssued{};
         {
             ScopedShadowResourceObservationSuppression
                 observationSuppression;
@@ -1619,21 +1790,31 @@ namespace godrays::render
                     context,
                     submittedColor,
                     submittedDepth,
-                    sceneDepthFrameEpoch);
+                    sceneDepthFrameEpoch,
+                    !visiblePass);
                 state.snapshot.status = sceneInputStatus;
                 if (sceneInputStatus ==
                     GfsdkResourceProbeStatus::prepared) {
-                    state.snapshot.attempted = true;
+                    if (!visiblePass) {
+                        state.snapshot.attempted = true;
+                    }
                     runEye(state, context, 0);
                     runEye(state, context, 1);
                     if (completedStatus(state.snapshot) ==
                         GfsdkResourceProbeStatus::succeeded) {
-                        for (auto& resources : state.resources) {
-                            context->CopyResource(
-                                resources.readbackTexture.Get(),
-                                resources.colorTexture.Get());
+                        if (visiblePass) {
+                            visibleCopyIssued = copyVisibleOutputs(
+                                state,
+                                context,
+                                submittedColor);
+                        } else {
+                            for (auto& resources : state.resources) {
+                                context->CopyResource(
+                                    resources.readbackTexture.Get(),
+                                    resources.colorTexture.Get());
+                            }
+                            state.snapshot.readbackIssued = true;
                         }
-                        state.snapshot.readbackIssued = true;
                     }
                 }
             }
@@ -1643,7 +1824,14 @@ namespace godrays::render
                 GfsdkResourceProbeStatus::stateIsolationUnavailable;
             state.snapshot.completed = true;
             releasePreparedState(state, true);
-            queueResourceProbeReport(state);
+            if (visiblePass) {
+                ++state.snapshot.visibleFailures;
+                state.snapshot.visibleTerminal = true;
+                state.snapshot.visibleReady = false;
+                queueVisibleCompositionReport(state);
+            } else {
+                queueResourceProbeReport(state);
+            }
             return false;
         }
         if (sceneInputStatus ==
@@ -1651,6 +1839,10 @@ namespace godrays::render
             return false;
         }
         if (sceneInputStatus != GfsdkResourceProbeStatus::prepared) {
+            if (visiblePass) {
+                ++state.snapshot.visibleInputRejects;
+                return false;
+            }
             state.snapshot.attempted = true;
             state.snapshot.completed = true;
             releasePreparedState(state, true);
@@ -1659,11 +1851,20 @@ namespace godrays::render
         }
 
         state.snapshot.status = completedStatus(state.snapshot);
-        releaseGfsdkExecutionState(state, true);
-        if (state.snapshot.status == GfsdkResourceProbeStatus::succeeded &&
-            (state.snapshot.closeStatus[0] != gfsdkSuccess ||
-                state.snapshot.closeStatus[1] != gfsdkSuccess)) {
-            state.snapshot.status = GfsdkResourceProbeStatus::closeFailed;
+        if (visiblePass) {
+            if (state.snapshot.status == GfsdkResourceProbeStatus::succeeded &&
+                visibleCopyIssued) {
+                state.snapshot.visibleComposed = true;
+                ++state.snapshot.visibleFrames;
+                queueVisibleCompositionReport(state);
+                return true;
+            }
+            ++state.snapshot.visibleFailures;
+            state.snapshot.visibleTerminal = true;
+            state.snapshot.visibleReady = false;
+            releasePreparedState(state, true);
+            queueVisibleCompositionReport(state);
+            return false;
         }
         if (state.snapshot.status == GfsdkResourceProbeStatus::succeeded &&
             state.snapshot.readbackIssued) {
@@ -1675,7 +1876,7 @@ namespace godrays::render
         state.snapshot.succeeded =
             state.snapshot.status == GfsdkResourceProbeStatus::succeeded;
         state.snapshot.completed = true;
-        releasePreparedState(state, false);
+        releasePreparedState(state, true);
         queueResourceProbeReport(state);
         return state.snapshot.succeeded;
     }

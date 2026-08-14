@@ -393,6 +393,36 @@ expect_resource_probe_rejection(
   "context->CopySubresourceRegion(")
 
 string(REPLACE
+  "if (captureInputReadback)"
+  "if (true)"
+  unconditional_visible_readback_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "unconditional_visible_readback"
+  "${unconditional_visible_readback_source}"
+  "if (captureInputReadback)")
+
+string(REPLACE
+  "static_cast<UINT>(eye) * perEyeWidth"
+  "0u"
+  collapsed_visible_eye_placement_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "collapsed_visible_eye_placement"
+  "${collapsed_visible_eye_placement_source}"
+  "static_cast<UINT>(eye) * perEyeWidth")
+
+string(REPLACE
+  "visibleCopyIssued = copyVisibleOutputs("
+  "visibleCopyIssued = false && copyVisibleOutputs("
+  missing_visible_copy_source
+  "${valid_source}")
+expect_resource_probe_rejection(
+  "missing_visible_copy"
+  "${missing_visible_copy_source}"
+  "both eye transactions must complete")
+
+string(REPLACE
   "runEye(state, context, 0);"
   "context->ClearRenderTargetView(nullptr, nullptr); runEye(state, context, 0);"
   cleared_scene_input_source
@@ -421,6 +451,26 @@ expect_dflight_rejection(
   "missing_dflight_acquire"
   "${missing_dflight_acquire}"
   "acquireGfsdkDirectionalProbeInputs(")
+
+string(REPLACE
+  "readGpuBindingSnapshot(binding)"
+  "dFLightShadowDiagnosticSnapshot()"
+  blocking_live_frame_input
+  "${valid_dflight}")
+expect_dflight_rejection(
+  "blocking_live_frame_input"
+  "${blocking_live_frame_input}"
+  "lock-free GPU-binding snapshot")
+
+string(REPLACE
+  "outputTexture.Get(),"
+  "colorTexture.Get(),"
+  wrong_dfcomposite_output_source
+  "${valid_dfcomposite}")
+expect_dfcomposite_rejection(
+  "wrong_dfcomposite_output"
+  "${wrong_dfcomposite_output_source}"
+  "outputTexture.Get(),")
 
 string(REPLACE
   "observeGfsdkDFLightDrawCompletion("

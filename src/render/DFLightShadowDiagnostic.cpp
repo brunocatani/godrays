@@ -660,7 +660,8 @@ namespace godrays::render
         [[nodiscard]] GfsdkDirectionalProbeInputAssembly
             assembleGfsdkDirectionalProbeInputs(
                 const DFLightGpuBindingSnapshot::DirectionalLightConstants&
-                    directionalConstants) noexcept
+                    directionalConstants,
+                GfsdkDirectionalPassInputs directionalPassInputs) noexcept
         {
             GfsdkDirectionalLightSource directionalLightSource{
                 .valid = directionalConstants.valid
@@ -681,11 +682,6 @@ namespace godrays::render
             GfsdkDirectionalProbeInputAssembly result{};
             result.light =
                 assembleGfsdkDirectionalLightDesc(directionalLightSource);
-            GfsdkDirectionalPassInputs directionalPassInputs;
-            {
-                std::scoped_lock lock(gfsdkDirectionalPassInputsMutex);
-                directionalPassInputs = stagedGfsdkDirectionalPassInputs;
-            }
             result.published = directionalPassInputs.published;
             directionalPassInputs.source.valid =
                 directionalPassInputs.published &&
@@ -699,6 +695,21 @@ namespace godrays::render
                 directionalPassInputs.viewers,
                 directionalPassInputs.source);
             return result;
+        }
+
+        [[nodiscard]] GfsdkDirectionalProbeInputAssembly
+            assembleStagedGfsdkDirectionalProbeInputs(
+                const DFLightGpuBindingSnapshot::DirectionalLightConstants&
+                    directionalConstants) noexcept
+        {
+            GfsdkDirectionalPassInputs directionalPassInputs;
+            {
+                std::scoped_lock lock(gfsdkDirectionalPassInputsMutex);
+                directionalPassInputs = stagedGfsdkDirectionalPassInputs;
+            }
+            return assembleGfsdkDirectionalProbeInputs(
+                directionalConstants,
+                directionalPassInputs);
         }
         TechniqueSetupFunction originalTechniqueSetup{};
         PacketResourceStageFunction originalPixelResourcePacketStage{};
@@ -3303,8 +3314,40 @@ namespace godrays::render
         GfsdkDirectionalPassAssembly& pass) noexcept
     {
         const auto snapshot = dFLightShadowDiagnosticSnapshot();
-        const auto inputs = assembleGfsdkDirectionalProbeInputs(
+        const auto inputs = assembleStagedGfsdkDirectionalProbeInputs(
             snapshot.gpuBinding.directionalLightConstants);
+        light = inputs.light;
+        pass = inputs.pass;
+        return inputs.published && light.valid && pass.valid;
+    }
+
+    bool acquireGfsdkDirectionalFrameInputs(
+        const GfsdkViewerDescPair& viewers,
+        bool godraysDataValid,
+        float intensity,
+        GfsdkLightDescAssembly& light,
+        GfsdkDirectionalPassAssembly& pass) noexcept
+    {
+        DFLightGpuBindingSnapshot binding;
+        if (!readGpuBindingSnapshot(binding)) {
+            light = {};
+            pass = {};
+            return false;
+        }
+        const GfsdkDirectionalPassInputs frameInputs{
+            .published = true,
+            .viewers = viewers,
+            .source = {
+                .valid = godraysDataValid,
+                .qualityIndex = 3u,
+                .gridDivisor = 1u,
+                .intensity = intensity,
+                .atmosphericFogEnabled = false
+            }
+        };
+        const auto inputs = assembleGfsdkDirectionalProbeInputs(
+            binding.directionalLightConstants,
+            frameInputs);
         light = inputs.light;
         pass = inputs.pass;
         return inputs.published && light.valid && pass.valid;
@@ -4975,7 +5018,8 @@ namespace godrays::render
             directionalConstants.color[2],
             directionalConstants.color[3]);
         const auto directionalProbeInputs =
-            assembleGfsdkDirectionalProbeInputs(directionalConstants);
+            assembleStagedGfsdkDirectionalProbeInputs(
+                directionalConstants);
         const auto& directionalLight = directionalProbeInputs.light;
         logging::info(
             "GFSDK directional LightDesc assembly [{}]: valid={}, status={}, type={}, direction=[{},{},{}], color=[{},{},{}], sourceNorm=[{},{}], eyeDifference={}, assembledNorm={}, lightToEyeDepth={}.",

@@ -179,6 +179,16 @@ namespace godrays::render
         std::uint32_t readbackAttempts{};
         std::uint32_t differingSamples{};
         float maximumChannelDelta{};
+        bool visibleReady{};
+        bool visibleComposed{};
+        bool visibleTerminal{};
+        bool visibleReportQueued{};
+        bool visibleReportCompleted{};
+        std::uint64_t visibleAttempts{};
+        std::uint64_t visibleFrames{};
+        std::uint64_t visibleInputRejects{};
+        std::uint64_t visibleFailures{};
+        std::uint64_t visibleReportQueueFailures{};
         std::array<std::int32_t, 2> openStatus{
             gfsdkProbeCallNotIssued,
             gfsdkProbeCallNotIssued
@@ -208,7 +218,11 @@ namespace godrays::render
         ID3D11DeviceContext* context,
         ID3D11Texture2D* submittedColor,
         ID3D11ShaderResourceView* submittedDepth,
-        std::uint64_t sceneDepthFrameEpoch) noexcept;
+        std::uint64_t sceneDepthFrameEpoch,
+        const GfsdkViewerDescPair& viewers,
+        const GfsdkMediumDescAssembly& medium,
+        const GfsdkLightDescAssembly& light,
+        const GfsdkDirectionalPassAssembly& pass) noexcept;
     [[nodiscard]] GfsdkResourceProbeSnapshot
         gfsdkResourceProbeSnapshot() noexcept;
     [[nodiscard]] const char* gfsdkResourceProbeStatusName(
