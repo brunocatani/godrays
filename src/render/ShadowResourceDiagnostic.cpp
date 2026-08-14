@@ -2,6 +2,7 @@
 
 #include "render/ShadowResourceDiagnostic.h"
 
+#include "render/SunbeamsDrawDiagnostic.h"
 #include "render/SunbeamsStereoFix.h"
 
 #include "render/D3D11Bootstrap.h"
@@ -3437,7 +3438,8 @@ namespace godrays::render
                 selection,
                 replacementResult,
                 stockFallbackAttempted,
-                result);
+                result,
+                shader ? *shader : nullptr);
             if (!shadowResourceObservationSuppressed &&
                 SUCCEEDED(result) && shader && *shader &&
                 pixelShaderResourceWitnessEnabled.load(
@@ -3474,6 +3476,7 @@ namespace godrays::render
                     shader,
                     classInstances,
                     classInstanceCount);
+                observeSunbeamsPixelShaderBinding(context, shader);
                 if (observationEnabled) {
                     observeDFLightPixelShaderBinding(context, shader);
                     observeDFCompositePixelShaderBinding(context, shader);
@@ -3494,6 +3497,9 @@ namespace godrays::render
         {
             const auto original = originalDrawIndexedFor(context);
             if (original) {
+                observeSunbeamsDraw(
+                    context,
+                    SunbeamsDrawMethod::drawIndexed);
                 original(
                     context,
                     indexCount,
@@ -3525,6 +3531,9 @@ namespace godrays::render
         {
             const auto original = originalDrawFor(context);
             if (original) {
+                observeSunbeamsDraw(
+                    context,
+                    SunbeamsDrawMethod::draw);
                 original(context, vertexCount, startVertexLocation);
                 if (!shadowResourceObservationSuppressed &&
                     pixelShaderResourceWitnessEnabled.load(
@@ -3554,6 +3563,9 @@ namespace godrays::render
         {
             const auto original = originalDrawIndexedInstancedFor(context);
             if (original) {
+                observeSunbeamsDraw(
+                    context,
+                    SunbeamsDrawMethod::drawIndexedInstanced);
                 original(
                     context,
                     indexCountPerInstance,
@@ -3589,6 +3601,9 @@ namespace godrays::render
         {
             const auto original = originalDrawInstancedFor(context);
             if (original) {
+                observeSunbeamsDraw(
+                    context,
+                    SunbeamsDrawMethod::drawInstanced);
                 original(
                     context,
                     vertexCountPerInstance,

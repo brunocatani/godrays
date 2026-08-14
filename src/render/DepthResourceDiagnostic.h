@@ -52,12 +52,25 @@ namespace godrays::render
         }
     };
 
+    struct CurrentSceneDepthObservation
+    {
+        bool available{};
+        std::uintptr_t view{};
+        std::uint64_t currentEpoch{};
+        std::uint64_t capturedEpoch{};
+        std::uint32_t comparison{};
+        std::uint32_t width{};
+        std::uint32_t height{};
+    };
+
     [[nodiscard]] bool installDepthResourceDiagnostic() noexcept;
     [[nodiscard]] bool ownsDepthResourceDiagnosticHook() noexcept;
     void noteSubmittedDepthTarget(ID3D11Texture2D* texture) noexcept;
     [[nodiscard]] SceneDepthFrame acquireDepthForSubmittedTarget(
         ID3D11Texture2D* texture,
         const D3D11_TEXTURE2D_DESC& description) noexcept;
+    [[nodiscard]] CurrentSceneDepthObservation
+        inspectCurrentSceneDepth() noexcept;
     [[nodiscard]] std::uint64_t currentDepthResourceFrameEpoch() noexcept;
     void advanceDepthResourceFrame() noexcept;
     [[nodiscard]] DepthResourceDiagnosticSnapshot

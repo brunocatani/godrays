@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.76)
+set(VERSION 0.17.77)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -82,6 +82,10 @@ set(SHADOW_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/ShadowResourceDiagno
 set(SUNBEAMS_STEREO_FIX_SOURCE "${SOURCE_DIR}/render/SunbeamsStereoFix.cpp")
 set(SUNBEAMS_STEREO_FIX_HEADER "${SOURCE_DIR}/render/SunbeamsStereoFix.h")
 set(SUNBEAMS_STEREO_SHADER_SOURCE "${SOURCE_DIR}/render/SunbeamsStereoShaders.h")
+set(SUNBEAMS_DRAW_DIAGNOSTIC_SOURCE
+  "${SOURCE_DIR}/render/SunbeamsDrawDiagnostic.cpp")
+set(SUNBEAMS_DRAW_DIAGNOSTIC_HEADER
+  "${SOURCE_DIR}/render/SunbeamsDrawDiagnostic.h")
 set(SUNBEAMS_WORLD_FIX_SOURCE "${SOURCE_DIR}/render/SunbeamsWorldFix.cpp")
 set(SUNBEAMS_WORLD_FIX_HEADER "${SOURCE_DIR}/render/SunbeamsWorldFix.h")
 set(SUNBEAMS_PROJECTION_MODEL_HEADER
@@ -103,6 +107,7 @@ include("${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake")
 include("${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake")
 include("${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake")
+include("${ROOT_DIR}/cmake/VerifySunbeamsDrawDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsWorldFix.cmake")
 include("${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoCamera.cmake")
@@ -147,6 +152,15 @@ godrays_verify_sunbeams_stereo_fix(
   "${SUNBEAMS_STEREO_SHADER_SOURCE}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${LOADER_SOURCE}")
+godrays_verify_sunbeams_draw_diagnostic(
+  "${SUNBEAMS_DRAW_DIAGNOSTIC_SOURCE}"
+  "${SUNBEAMS_DRAW_DIAGNOSTIC_HEADER}"
+  "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+  "${SUNBEAMS_STEREO_FIX_SOURCE}"
+  "${SUNBEAMS_STEREO_FIX_HEADER}"
+  "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
+  "${SOURCE_DIR}/render/DepthResourceDiagnostic.h"
+  "${STEREO_CAMERA_SOURCE}")
 godrays_verify_sunbeams_world_fix(
   "${SUNBEAMS_WORLD_FIX_SOURCE}"
   "${SUNBEAMS_WORLD_FIX_HEADER}"
@@ -327,6 +341,19 @@ add_custom_target(VerifySunbeamsStereoFix ALL
     -P "${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake"
   COMMENT "Verifying exact retained Sunbeams stereo correction contract"
   VERBATIM)
+add_custom_target(VerifySunbeamsDrawDiagnostic ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSUNBEAMS_DRAW_DIAGNOSTIC_SOURCE=${SUNBEAMS_DRAW_DIAGNOSTIC_SOURCE}"
+    "-DSUNBEAMS_DRAW_DIAGNOSTIC_HEADER=${SUNBEAMS_DRAW_DIAGNOSTIC_HEADER}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+    "-DSUNBEAMS_STEREO_FIX_SOURCE=${SUNBEAMS_STEREO_FIX_SOURCE}"
+    "-DSUNBEAMS_STEREO_FIX_HEADER=${SUNBEAMS_STEREO_FIX_HEADER}"
+    "-DDEPTH_RESOURCE_DIAGNOSTIC_SOURCE=${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
+    "-DDEPTH_RESOURCE_DIAGNOSTIC_HEADER=${SOURCE_DIR}/render/DepthResourceDiagnostic.h"
+    "-DSTEREO_CAMERA_SOURCE=${STEREO_CAMERA_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifySunbeamsDrawDiagnostic.cmake"
+  COMMENT "Verifying exact retained Sunbeams draw-input diagnostic"
+  VERBATIM)
 add_custom_target(VerifySunbeamsWorldFix ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DSUNBEAMS_WORLD_FIX_SOURCE=${SUNBEAMS_WORLD_FIX_SOURCE}"
@@ -396,6 +423,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SUNBEAMS_STEREO_FIX_SOURCE}"
   "${SUNBEAMS_STEREO_FIX_HEADER}"
   "${SUNBEAMS_STEREO_SHADER_SOURCE}"
+  "${SUNBEAMS_DRAW_DIAGNOSTIC_SOURCE}"
+  "${SUNBEAMS_DRAW_DIAGNOSTIC_HEADER}"
   "${SUNBEAMS_WORLD_FIX_SOURCE}"
   "${SUNBEAMS_WORLD_FIX_HEADER}"
   "${SUNBEAMS_PROJECTION_MODEL_HEADER}"
@@ -424,6 +453,7 @@ add_dependencies(${PROJECT_NAME}
   VerifyGfsdkResourceProbe
   VerifyShadowResourceDiagnostic
   VerifySunbeamsStereoFix
+  VerifySunbeamsDrawDiagnostic
   VerifySunbeamsWorldFix
   VerifyDFLightShadowDiagnostic
   VerifyStereoCamera
@@ -669,6 +699,17 @@ if(BUILD_GODRAYS_TESTS)
       "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
       "-DLOADER_SOURCE=${LOADER_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake")
+  add_test(NAME FO4VRGodrays.SunbeamsDrawDiagnosticSourceContract
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSUNBEAMS_DRAW_DIAGNOSTIC_SOURCE=${SUNBEAMS_DRAW_DIAGNOSTIC_SOURCE}"
+      "-DSUNBEAMS_DRAW_DIAGNOSTIC_HEADER=${SUNBEAMS_DRAW_DIAGNOSTIC_HEADER}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+      "-DSUNBEAMS_STEREO_FIX_SOURCE=${SUNBEAMS_STEREO_FIX_SOURCE}"
+      "-DSUNBEAMS_STEREO_FIX_HEADER=${SUNBEAMS_STEREO_FIX_HEADER}"
+      "-DDEPTH_RESOURCE_DIAGNOSTIC_SOURCE=${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
+      "-DDEPTH_RESOURCE_DIAGNOSTIC_HEADER=${SOURCE_DIR}/render/DepthResourceDiagnostic.h"
+      "-DSTEREO_CAMERA_SOURCE=${STEREO_CAMERA_SOURCE}"
+      -P "${ROOT_DIR}/cmake/VerifySunbeamsDrawDiagnostic.cmake")
   add_test(NAME FO4VRGodrays.SunbeamsWorldFixSourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DSUNBEAMS_WORLD_FIX_SOURCE=${SUNBEAMS_WORLD_FIX_SOURCE}"
@@ -786,6 +827,19 @@ if(BUILD_GODRAYS_TESTS)
       "-DLOADER_UNDER_TEST=${LOADER_SOURCE}"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifySunbeamsStereoFixValidator.cmake")
+  add_test(NAME FO4VRGodrays.SunbeamsDrawDiagnosticValidatorRegression
+    COMMAND "${CMAKE_COMMAND}"
+      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifySunbeamsDrawDiagnostic.cmake"
+      "-DSOURCE_UNDER_TEST=${SUNBEAMS_DRAW_DIAGNOSTIC_SOURCE}"
+      "-DHEADER_UNDER_TEST=${SUNBEAMS_DRAW_DIAGNOSTIC_HEADER}"
+      "-DHOOK_UNDER_TEST=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+      "-DFIX_SOURCE_UNDER_TEST=${SUNBEAMS_STEREO_FIX_SOURCE}"
+      "-DFIX_HEADER_UNDER_TEST=${SUNBEAMS_STEREO_FIX_HEADER}"
+      "-DDEPTH_SOURCE_UNDER_TEST=${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
+      "-DDEPTH_HEADER_UNDER_TEST=${SOURCE_DIR}/render/DepthResourceDiagnostic.h"
+      "-DCAMERA_UNDER_TEST=${STEREO_CAMERA_SOURCE}"
+      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
+      -P "${ROOT_DIR}/tests/VerifySunbeamsDrawDiagnosticValidator.cmake")
   add_test(NAME FO4VRGodrays.SunbeamsWorldFixValidatorRegression
     COMMAND "${CMAKE_COMMAND}"
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifySunbeamsWorldFix.cmake"

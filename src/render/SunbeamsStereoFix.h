@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+struct ID3D11PixelShader;
+
 namespace godrays::render
 {
     struct SunbeamsPixelShaderSelection
@@ -38,7 +40,10 @@ namespace godrays::render
         const SunbeamsPixelShaderSelection& selection,
         std::int32_t replacementResult,
         bool stockFallbackAttempted,
-        std::int32_t finalResult) noexcept;
+        std::int32_t finalResult,
+        ID3D11PixelShader* finalShader) noexcept;
+    [[nodiscard]] bool isSunbeamsStereoPixelShader(
+        ID3D11PixelShader* shader) noexcept;
     [[nodiscard]] SunbeamsStereoFixSnapshot
         sunbeamsStereoFixSnapshot() noexcept;
 }

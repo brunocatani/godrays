@@ -5,6 +5,7 @@
 #include "render/SunbeamsStereoShaders.h"
 #include "support/Logger.h"
 
+#include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
@@ -33,13 +34,17 @@ namespace godrays::render
         struct SunbeamsStereoFixState
         {
             std::mutex preparationMutex;
+            std::mutex shaderOwnerMutex;
             Microsoft::WRL::ComPtr<ID3DBlob> replacementBytecode;
+            Microsoft::WRL::ComPtr<ID3D11PixelShader>
+                replacementShaderOwner;
             std::atomic<bool> preparationAttempted{};
             std::atomic<bool> replacementReady{};
             std::atomic<bool> replacementEnabled{};
             std::atomic<std::int32_t> compileResult{E_PENDING};
             std::atomic<const void*> publishedBytecode{};
             std::atomic<std::size_t> publishedBytecodeLength{};
+            std::atomic<ID3D11PixelShader*> replacementShader{};
             std::atomic<std::uint64_t> stockMatches{};
             std::atomic<std::uint64_t> replacementAttempts{};
             std::atomic<std::uint64_t> replacementCreations{};
@@ -190,14 +195,22 @@ namespace godrays::render
         const SunbeamsPixelShaderSelection& selection,
         const std::int32_t replacementResult,
         const bool stockFallbackAttempted,
-        const std::int32_t finalResult) noexcept
+        const std::int32_t finalResult,
+        ID3D11PixelShader* finalShader) noexcept
     {
         if (!selection.replacementSelected) {
             return;
         }
 
         auto& fix = state();
-        if (replacementResult >= 0) {
+        if (replacementResult >= 0 && finalShader) {
+            {
+                std::scoped_lock lock(fix.shaderOwnerMutex);
+                fix.replacementShaderOwner = finalShader;
+                fix.replacementShader.store(
+                    finalShader,
+                    std::memory_order_release);
+            }
             fix.replacementCreations.fetch_add(1, std::memory_order_relaxed);
             if (!fix.firstCreationLogged.exchange(
                     true,
@@ -228,6 +241,13 @@ namespace godrays::render
                 stockFallbackAttempted,
                 static_cast<std::uint32_t>(finalResult));
         }
+    }
+
+    bool isSunbeamsStereoPixelShader(
+        ID3D11PixelShader* shader) noexcept
+    {
+        return shader && shader == state().replacementShader.load(
+            std::memory_order_acquire);
     }
 
     SunbeamsStereoFixSnapshot sunbeamsStereoFixSnapshot() noexcept

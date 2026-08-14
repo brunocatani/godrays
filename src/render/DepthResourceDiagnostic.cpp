@@ -640,6 +640,31 @@ namespace godrays::render
         return result;
     }
 
+    CurrentSceneDepthObservation inspectCurrentSceneDepth() noexcept
+    {
+        CurrentSceneDepthObservation result;
+        if (!captureRequested.load(std::memory_order_acquire)) {
+            return result;
+        }
+
+        result.currentEpoch = frameEpoch.load(std::memory_order_acquire);
+        std::scoped_lock lock(captureMutex);
+        result.capturedEpoch = liveCapture.frameEpoch;
+        result.available = liveCapture.frameEpoch == result.currentEpoch &&
+            liveCapture.shaderResourceView && liveCapture.width != 0 &&
+            liveCapture.height != 0;
+        if (!result.available) {
+            return result;
+        }
+        result.view = reinterpret_cast<std::uintptr_t>(
+            liveCapture.shaderResourceView.Get());
+        result.comparison = static_cast<std::uint32_t>(
+            liveCapture.comparison);
+        result.width = liveCapture.width;
+        result.height = liveCapture.height;
+        return result;
+    }
+
     void advanceDepthResourceFrame() noexcept
     {
         if (!captureRequested.load(std::memory_order_acquire)) {
