@@ -11,10 +11,14 @@
 namespace
 {
     using godrays::render::DFCompositeShaderContract;
+    using godrays::render::DFCompositePassState;
+    using godrays::render::DFCompositeShaderBinding;
+    using godrays::render::advanceDFCompositePass;
     using godrays::render::classifyDFCompositeShader;
     using godrays::render::decodeR11G11B10Float;
     using godrays::render::kDFCompositeBoundaryContracts;
     using godrays::render::kDFCompositeEnvironmentContracts;
+    using godrays::render::shouldCompleteDFCompositePass;
 
     [[nodiscard]] std::vector<std::uint8_t> bytecodeFor(
         const DFCompositeShaderContract& contract)
@@ -83,6 +87,33 @@ int main()
             !classifyDFCompositeShader(altered.data(), altered.size())
                  .isDFComposite,
             "altered DXBC checksum was accepted");
+
+        constexpr DFCompositeShaderBinding environment{ true, 20 };
+        constexpr DFCompositeShaderBinding boundary{ true, 0 };
+        constexpr DFCompositeShaderBinding outside{};
+        constexpr auto environmentState = advanceDFCompositePass(
+            DFCompositePassState{},
+            environment);
+        static_assert(environmentState.inDFComposite);
+        static_assert(
+            environmentState.lastEnvironmentContractPlusOne == 20);
+        constexpr auto boundaryState = advanceDFCompositePass(
+            environmentState,
+            boundary);
+        static_assert(boundaryState.inDFComposite);
+        static_assert(
+            boundaryState.lastEnvironmentContractPlusOne == 20);
+        static_assert(!shouldCompleteDFCompositePass(
+            environmentState,
+            boundary));
+        static_assert(shouldCompleteDFCompositePass(
+            boundaryState,
+            outside));
+        static_assert(!advanceDFCompositePass(boundaryState, outside)
+                           .inDFComposite);
+        static_assert(!shouldCompleteDFCompositePass(
+            advanceDFCompositePass(DFCompositePassState{}, boundary),
+            outside));
 
         const auto zero = decodeR11G11B10Float(0);
         require(

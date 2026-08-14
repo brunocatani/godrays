@@ -199,6 +199,7 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "observeDFLightPixelShaderCreated("
       "observeDFLightPixelShaderBinding("
       "observeDFCompositePixelShaderCreated("
+      "observeDFCompositePixelShaderTransition("
       "observeDFCompositePixelShaderBinding("
       "pixelShaderSamplerPatches"
       "pixelShaderResourceWitnessEnabled.store("
@@ -431,31 +432,44 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "Shadow-resource diagnostic contract regression: CreatePixelShader hook contains an unbounded call beyond its selected creation and guarded stock fallback")
   endif()
 
-  string(FIND "${diagnostic_source}"
-    "class ScopedDirectionalShadowCapture" ps_bind_hook_end)
-  if(ps_bind_hook_end EQUAL -1 OR ps_bind_hook_end LESS ps_bind_hook_at)
+  string(SUBSTRING "${diagnostic_source}"
+    "${ps_bind_hook_at}" -1 ps_bind_hook_tail)
+  string(FIND "${ps_bind_hook_tail}"
+    "void STDMETHODCALLTYPE hookDrawIndexed(" ps_bind_hook_length)
+  if(ps_bind_hook_length EQUAL -1)
     message(FATAL_ERROR
       "Shadow-resource diagnostic contract regression: PSSetShader hook boundary could not be isolated")
   endif()
-  math(EXPR ps_bind_hook_length
-    "${ps_bind_hook_end} - ${ps_bind_hook_at}")
-  string(SUBSTRING "${diagnostic_source}"
-    "${ps_bind_hook_at}" "${ps_bind_hook_length}" ps_bind_hook_source)
+  string(SUBSTRING "${ps_bind_hook_tail}"
+    0 "${ps_bind_hook_length}" ps_bind_hook_source)
   string(FIND "${ps_bind_hook_source}"
     "original(" ps_bind_original_at)
   string(FIND "${ps_bind_hook_source}"
     "observeDFLightPixelShaderBinding(" ps_bind_observer_at)
   string(FIND "${ps_bind_hook_source}"
+    "observeDFCompositePixelShaderTransition(" ps_bind_transition_at)
+  string(FIND "${ps_bind_hook_source}"
     "observeDFCompositePixelShaderBinding(" ps_bind_dfcomposite_at)
   string(FIND "${ps_bind_hook_source}"
     "!shadowResourceObservationSuppressed" ps_bind_suppression_at)
   if(ps_bind_original_at EQUAL -1 OR ps_bind_observer_at EQUAL -1 OR
+      ps_bind_transition_at EQUAL -1 OR
       ps_bind_dfcomposite_at EQUAL -1 OR
       ps_bind_suppression_at EQUAL -1 OR
+      NOT ps_bind_transition_at LESS ps_bind_original_at OR
       ps_bind_observer_at LESS ps_bind_original_at OR
       ps_bind_dfcomposite_at LESS ps_bind_original_at)
     message(FATAL_ERROR
-      "Shadow-resource diagnostic contract regression: exact shader binding must be observed only after the original D3D11 call returns")
+      "Shadow-resource diagnostic contract regression: DFComposite family completion must run before the original PSSetShader call, while new shader bindings must be observed only after it returns")
+  endif()
+  math(EXPR ps_bind_original_tail_at "${ps_bind_original_at} + 1")
+  string(SUBSTRING "${ps_bind_hook_source}"
+    "${ps_bind_original_tail_at}" -1 ps_bind_original_tail)
+  string(FIND "${ps_bind_original_tail}"
+    "original(" ps_bind_second_original_at)
+  if(NOT ps_bind_second_original_at EQUAL -1)
+    message(FATAL_ERROR
+      "Shadow-resource diagnostic contract regression: PSSetShader hook must forward the original D3D11 call exactly once")
   endif()
 
   string(FIND "${diagnostic_source}"

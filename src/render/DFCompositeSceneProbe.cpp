@@ -38,10 +38,25 @@ namespace godrays::render
             DFCompositeShaderBinding binding{};
         };
 
+        struct EnvironmentDrawCandidate
+        {
+            ComPtr<ID3D11ShaderResourceView> depthView;
+            D3D11_SHADER_RESOURCE_VIEW_DESC colorViewDescription{};
+            D3D11_SHADER_RESOURCE_VIEW_DESC depthViewDescription{};
+            D3D11_TEXTURE2D_DESC colorDescription{};
+            D3D11_TEXTURE2D_DESC depthDescription{};
+            std::uint16_t contractPlusOne{};
+            std::uint32_t drawMethod{};
+        };
+
         struct ContextBinding
         {
             std::atomic<ID3D11DeviceContext*> context{};
             std::atomic_uint16_t environmentContractPlusOne{};
+            std::atomic_bool passInvalidated{};
+            std::mutex passMutex;
+            DFCompositePassState passState{};
+            EnvironmentDrawCandidate candidate{};
         };
 
         struct SceneProbeState
@@ -258,10 +273,32 @@ namespace godrays::render
         if (!contextBinding) {
             return;
         }
-        const auto binding = bindingForShader(state, shader);
-        const auto contract = binding.isDFComposite ?
-            binding.environmentContractPlusOne :
+        const auto shaderBinding = bindingForShader(state, shader);
+        const auto contract = shaderBinding.isDFComposite ?
+            shaderBinding.environmentContractPlusOne :
             std::uint16_t{};
+        contextBinding->environmentContractPlusOne.store(
+            0,
+            std::memory_order_release);
+        std::unique_lock lock(contextBinding->passMutex, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            contextBinding->passInvalidated.store(
+                true,
+                std::memory_order_release);
+            return;
+        }
+        if (contextBinding->passInvalidated.exchange(
+                false,
+                std::memory_order_acq_rel)) {
+            contextBinding->passState = {};
+            contextBinding->candidate = {};
+        }
+        contextBinding->passState = advanceDFCompositePass(
+            contextBinding->passState,
+            shaderBinding);
+        if (!shaderBinding.isDFComposite) {
+            contextBinding->candidate = {};
+        }
         contextBinding->environmentContractPlusOne.store(
             contract,
             std::memory_order_release);
@@ -289,29 +326,6 @@ namespace godrays::render
             return;
         }
         if (!gfsdkResourceProbeSceneInputArmed()) {
-            return;
-        }
-        const auto frameEpoch = currentDepthResourceFrameEpoch();
-        if (frameEpoch == 0 || state.processedFrameEpoch.load(
-                std::memory_order_acquire) >= frameEpoch) {
-            return;
-        }
-        state.qualifyingDraws.fetch_add(1, std::memory_order_relaxed);
-
-        const auto sourceAlreadyAccepted = state.sourceAccepted.load(
-            std::memory_order_acquire);
-        const auto attempt = sourceAlreadyAccepted ?
-            state.acquisitionAttempts.load(std::memory_order_relaxed) :
-            state.acquisitionAttempts.fetch_add(
-                1,
-                std::memory_order_relaxed) + 1;
-        if (!sourceAlreadyAccepted &&
-            attempt > maximumAcquisitionAttempts) {
-            if (!state.terminal.exchange(true, std::memory_order_acq_rel)) {
-                logging::warn(
-                    "Exact DFComposite scene-input acquisition exhausted {} qualified draws without a valid packed t10/t7 pair; GFSDK remained fail-closed.",
-                    maximumAcquisitionAttempts);
-            }
             return;
         }
 
@@ -369,12 +383,140 @@ namespace godrays::render
                 depthDescription,
                 outputViewDescription,
                 outputDescription);
+        std::unique_lock lock(binding->passMutex, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            binding->passInvalidated.store(true, std::memory_order_release);
+            return;
+        }
+        if (binding->passInvalidated.exchange(
+                false,
+                std::memory_order_acq_rel)) {
+            binding->passState = {};
+            binding->candidate = {};
+            return;
+        }
+        if (!binding->passState.inDFComposite ||
+            binding->passState.lastEnvironmentContractPlusOne != contract) {
+            binding->candidate = {};
+            return;
+        }
         if (!valid) {
+            binding->candidate = {};
             if (!state.invalidSourceLogged.exchange(
                     true,
                     std::memory_order_acq_rel)) {
                 logging::info(
                     "Exact DFComposite environment draw observed before a compatible packed t10/t7 pair; acquisition remains armed for later draws.");
+            }
+            return;
+        }
+        binding->candidate.depthView = views[1];
+        binding->candidate.colorViewDescription = colorViewDescription;
+        binding->candidate.depthViewDescription = depthViewDescription;
+        binding->candidate.colorDescription = colorDescription;
+        binding->candidate.depthDescription = depthDescription;
+        binding->candidate.contractPlusOne = contract;
+        binding->candidate.drawMethod = drawMethod;
+    }
+
+    void observeDFCompositePixelShaderTransition(
+        ID3D11DeviceContext* context,
+        ID3D11PixelShader* nextShader) noexcept
+    {
+        auto& state = sceneProbeState();
+        if (!context || context->GetType() !=
+                D3D11_DEVICE_CONTEXT_IMMEDIATE ||
+            state.terminal.load(std::memory_order_acquire)) {
+            return;
+        }
+        auto* binding = contextBindingFor(state, context);
+        if (!binding) {
+            return;
+        }
+        const auto nextBinding = bindingForShader(state, nextShader);
+        EnvironmentDrawCandidate candidate;
+        {
+            std::unique_lock lock(binding->passMutex, std::try_to_lock);
+            if (!lock.owns_lock()) {
+                binding->passInvalidated.store(true, std::memory_order_release);
+                return;
+            }
+            if (binding->passInvalidated.exchange(
+                    false,
+                    std::memory_order_acq_rel)) {
+                binding->passState = {};
+                binding->candidate = {};
+                return;
+            }
+            if (!shouldCompleteDFCompositePass(
+                    binding->passState,
+                    nextBinding)) {
+                return;
+            }
+            candidate = binding->candidate;
+            binding->candidate = {};
+        }
+
+        if (!gfsdkResourceProbeSceneInputArmed()) {
+            return;
+        }
+        const auto frameEpoch = currentDepthResourceFrameEpoch();
+        if (frameEpoch == 0 || state.processedFrameEpoch.load(
+                std::memory_order_acquire) >= frameEpoch) {
+            return;
+        }
+        state.qualifyingDraws.fetch_add(1, std::memory_order_relaxed);
+
+        const auto sourceAlreadyAccepted = state.sourceAccepted.load(
+            std::memory_order_acquire);
+        const auto attempt = sourceAlreadyAccepted ?
+            state.acquisitionAttempts.load(std::memory_order_relaxed) :
+            state.acquisitionAttempts.fetch_add(
+                1,
+                std::memory_order_relaxed) + 1;
+        if (!sourceAlreadyAccepted &&
+            attempt > maximumAcquisitionAttempts) {
+            if (!state.terminal.exchange(true, std::memory_order_acq_rel)) {
+                logging::warn(
+                    "Exact DFComposite scene-input acquisition exhausted {} complete family exits without a valid packed t10/t7/OM target; GFSDK remained fail-closed.",
+                    maximumAcquisitionAttempts);
+            }
+            return;
+        }
+
+        ID3D11RenderTargetView* rawOutputView{};
+        context->OMGetRenderTargets(1, &rawOutputView, nullptr);
+        ComPtr<ID3D11RenderTargetView> outputView;
+        outputView.Attach(rawOutputView);
+        ComPtr<ID3D11Texture2D> outputTexture;
+        D3D11_RENDER_TARGET_VIEW_DESC outputViewDescription{};
+        D3D11_TEXTURE2D_DESC outputDescription{};
+        ComPtr<ID3D11Resource> outputResource;
+        if (outputView) {
+            outputView->GetDesc(&outputViewDescription);
+            outputView->GetResource(&outputResource);
+            if (outputResource) {
+                (void)outputResource.As(&outputTexture);
+                if (outputTexture) {
+                    outputTexture->GetDesc(&outputDescription);
+                }
+            }
+        }
+        const auto valid = candidate.depthView.Get() != nullptr &&
+            candidate.contractPlusOne != 0 && outputTexture != nullptr &&
+            exactPackedSceneContract(
+                candidate.colorViewDescription,
+                candidate.colorDescription,
+                candidate.depthViewDescription,
+                candidate.depthDescription,
+                outputViewDescription,
+                outputDescription);
+        if (!valid) {
+            if (!state.invalidSourceLogged.exchange(
+                    true,
+                    std::memory_order_acq_rel)) {
+                logging::info(
+                    "Complete DFComposite family exit lacked a compatible retained environment depth and packed OM target; acquisition remains armed for a later family.");
             }
             return;
         }
@@ -391,17 +533,24 @@ namespace godrays::render
 
         if (!sourceAlreadyAccepted) {
             std::scoped_lock lock(state.snapshotMutex);
-            state.acceptedSource.contractPlusOne = contract;
-            state.acceptedSource.checksumPrefix = checksumPrefix(contract);
-            state.acceptedSource.drawMethod = drawMethod;
-            state.acceptedSource.colorViewFormat = colorViewDescription.Format;
-            state.acceptedSource.colorWidth = colorDescription.Width;
-            state.acceptedSource.colorHeight = colorDescription.Height;
-            state.acceptedSource.colorTextureFormat = colorDescription.Format;
-            state.acceptedSource.depthViewFormat = depthViewDescription.Format;
-            state.acceptedSource.depthWidth = depthDescription.Width;
-            state.acceptedSource.depthHeight = depthDescription.Height;
-            state.acceptedSource.depthTextureFormat = depthDescription.Format;
+            state.acceptedSource.contractPlusOne = candidate.contractPlusOne;
+            state.acceptedSource.checksumPrefix = checksumPrefix(
+                candidate.contractPlusOne);
+            state.acceptedSource.drawMethod = candidate.drawMethod;
+            state.acceptedSource.colorViewFormat =
+                candidate.colorViewDescription.Format;
+            state.acceptedSource.colorWidth = candidate.colorDescription.Width;
+            state.acceptedSource.colorHeight =
+                candidate.colorDescription.Height;
+            state.acceptedSource.colorTextureFormat =
+                candidate.colorDescription.Format;
+            state.acceptedSource.depthViewFormat =
+                candidate.depthViewDescription.Format;
+            state.acceptedSource.depthWidth = candidate.depthDescription.Width;
+            state.acceptedSource.depthHeight =
+                candidate.depthDescription.Height;
+            state.acceptedSource.depthTextureFormat =
+                candidate.depthDescription.Format;
             state.acceptedSource.outputViewFormat =
                 outputViewDescription.Format;
             state.acceptedSource.outputWidth = outputDescription.Width;
@@ -430,7 +579,7 @@ namespace godrays::render
         (void)runGfsdkResourceProbeOnRendererThread(
             context,
             outputTexture.Get(),
-            views[1].Get(),
+            candidate.depthView.Get(),
             frameEpoch,
             viewers,
             medium,
@@ -441,17 +590,20 @@ namespace godrays::render
             std::memory_order_acquire);
         if (!sourceAlreadyAccepted && sourceAcceptedNow) {
             logging::info(
-                "Accepted exact DFComposite[{:02}] {:08X} integration inputs after draw method {}: PS-t10={}x{}/fmt{}, PS-t7={}x{}/viewFmt{}/textureFmt{}, OM-RT0={}x{}/viewFmt{}/textureFmt{}. The qualification frame copied the completed composite into plugin-owned eyes without modifying the game image.",
-                contract,
-                checksumPrefix(contract),
-                drawMethod,
-                colorDescription.Width,
-                colorDescription.Height,
-                static_cast<std::uint32_t>(colorDescription.Format),
-                depthDescription.Width,
-                depthDescription.Height,
-                static_cast<std::uint32_t>(depthViewDescription.Format),
-                static_cast<std::uint32_t>(depthDescription.Format),
+                "Accepted complete DFComposite family exit after environment[{:02}] {:08X} draw method {}: retained PS-t10={}x{}/fmt{}, retained PS-t7={}x{}/viewFmt{}/textureFmt{}, final OM-RT0={}x{}/viewFmt{}/textureFmt{}. The qualification frame copied the family-complete composite into plugin-owned eyes without modifying the game image.",
+                candidate.contractPlusOne,
+                checksumPrefix(candidate.contractPlusOne),
+                candidate.drawMethod,
+                candidate.colorDescription.Width,
+                candidate.colorDescription.Height,
+                static_cast<std::uint32_t>(
+                    candidate.colorDescription.Format),
+                candidate.depthDescription.Width,
+                candidate.depthDescription.Height,
+                static_cast<std::uint32_t>(
+                    candidate.depthViewDescription.Format),
+                static_cast<std::uint32_t>(
+                    candidate.depthDescription.Format),
                 outputDescription.Width,
                 outputDescription.Height,
                 static_cast<std::uint32_t>(outputViewDescription.Format),

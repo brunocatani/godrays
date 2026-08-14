@@ -3462,14 +3462,19 @@ namespace godrays::render
         {
             const auto original = originalPixelShaderBindFor(context);
             if (original) {
+                const auto observationEnabled =
+                    !shadowResourceObservationSuppressed &&
+                    pixelShaderResourceWitnessEnabled.load(
+                        std::memory_order_acquire);
+                if (observationEnabled) {
+                    observeDFCompositePixelShaderTransition(context, shader);
+                }
                 original(
                     context,
                     shader,
                     classInstances,
                     classInstanceCount);
-                if (!shadowResourceObservationSuppressed &&
-                    pixelShaderResourceWitnessEnabled.load(
-                        std::memory_order_acquire)) {
+                if (observationEnabled) {
                     observeDFLightPixelShaderBinding(context, shader);
                     observeDFCompositePixelShaderBinding(context, shader);
                 }

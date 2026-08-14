@@ -288,6 +288,16 @@ expect_dfcomposite_rejection(
   "state.processedFrameEpoch.compare_exchange_strong(")
 
 string(REPLACE
+  "shouldCompleteDFCompositePass("
+  "removedCompleteDFCompositePass("
+  missing_dfcomposite_family_gate
+  "${valid_dfcomposite}")
+expect_dfcomposite_rejection(
+  "missing_dfcomposite_family_gate"
+  "${missing_dfcomposite_family_gate}"
+  "complete DFComposite family-exit gate")
+
+string(REPLACE
   "probeBufferSize = 1u"
   "probeBufferSize = 2u"
   wrong_buffer_source

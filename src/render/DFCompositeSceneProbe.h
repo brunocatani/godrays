@@ -40,6 +40,9 @@ namespace godrays::render
         const void* bytecode,
         std::size_t bytecodeLength,
         ID3D11PixelShader* shader) noexcept;
+    void observeDFCompositePixelShaderTransition(
+        ID3D11DeviceContext* context,
+        ID3D11PixelShader* nextShader) noexcept;
     void observeDFCompositePixelShaderBinding(
         ID3D11DeviceContext* context,
         ID3D11PixelShader* shader) noexcept;

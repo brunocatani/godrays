@@ -267,10 +267,16 @@ function(godrays_verify_gfsdk_resource_probe
       "sceneDepthSlot = 7"
       "maximumAcquisitionAttempts = 512"
       "classifyDFCompositeShader("
+      "DFCompositePassState"
+      "shouldCompleteDFCompositePass("
+      "advanceDFCompositePass("
       "kDFCompositeEnvironmentContracts"
       "kDFCompositeBoundaryContracts"
       "std::array<DFCompositeShaderContract, 41>"
       "std::array<DFCompositeShaderContract, 38>"
+      "EnvironmentDrawCandidate"
+      "candidate.depthView"
+      "observeDFCompositePixelShaderTransition("
       "context->PSGetShaderResources("
       "context->OMGetRenderTargets("
       "DXGI_FORMAT_R11G11B10_FLOAT"
@@ -285,7 +291,8 @@ function(godrays_verify_gfsdk_resource_probe
       "if (!gfsdkResourceProbeSceneInputArmed())"
       "state.terminal"
       "D3D11_DEVICE_CONTEXT_IMMEDIATE"
-      "The qualification frame copied the completed composite into plugin-owned eyes without modifying the game image.")
+      "Accepted complete DFComposite family exit after environment["
+      "The qualification frame copied the family-complete composite into plugin-owned eyes without modifying the game image.")
     string(FIND "${dfcomposite_source}\n${dfcomposite_model}"
       "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -295,10 +302,45 @@ function(godrays_verify_gfsdk_resource_probe
   endforeach()
 
   string(FIND "${dfcomposite_source}"
+    "void observeDFCompositeDrawCompletion(" draw_completion_at)
+  string(FIND "${dfcomposite_source}"
+    "void observeDFCompositePixelShaderTransition(" transition_at)
+  string(FIND "${dfcomposite_source}"
+    "DFCompositeSceneProbeSnapshot dfCompositeSceneProbeSnapshot()" transition_end_at)
+  if(draw_completion_at EQUAL -1 OR transition_at EQUAL -1 OR
+      transition_end_at EQUAL -1 OR
+      NOT draw_completion_at LESS transition_at OR
+      NOT transition_at LESS transition_end_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: DFComposite draw and complete-family transition boundaries could not be isolated")
+  endif()
+  math(EXPR draw_completion_length "${transition_at} - ${draw_completion_at}")
+  string(SUBSTRING "${dfcomposite_source}"
+    ${draw_completion_at} ${draw_completion_length} draw_completion_source)
+  math(EXPR transition_length "${transition_end_at} - ${transition_at}")
+  string(SUBSTRING "${dfcomposite_source}"
+    ${transition_at} ${transition_length} transition_source)
+  string(FIND "${draw_completion_source}"
+    "runGfsdkResourceProbeOnRendererThread(" draw_completion_run_at)
+  if(NOT draw_completion_run_at EQUAL -1)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: GFSDK execution must not occur immediately after an environment draw")
+  endif()
+  string(FIND "${transition_source}"
+    "shouldCompleteDFCompositePass(" complete_family_gate_at)
+  string(FIND "${transition_source}"
+    "runGfsdkResourceProbeOnRendererThread(" transition_run_at)
+  if(complete_family_gate_at EQUAL -1 OR transition_run_at EQUAL -1 OR
+      NOT complete_family_gate_at LESS transition_run_at)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: GFSDK execution must remain behind the complete DFComposite family-exit gate")
+  endif()
+
+  string(FIND "${transition_source}"
     "if (!gfsdkResourceProbeSceneInputArmed())" scene_arm_gate_at)
-  string(FIND "${dfcomposite_source}"
+  string(FIND "${transition_source}"
     "state.qualifyingDraws.fetch_add(" qualifying_count_at)
-  string(FIND "${dfcomposite_source}"
+  string(FIND "${transition_source}"
     "state.acquisitionAttempts.fetch_add(" acquisition_count_at)
   if(scene_arm_gate_at EQUAL -1 OR qualifying_count_at EQUAL -1 OR
       acquisition_count_at EQUAL -1 OR
@@ -308,11 +350,11 @@ function(godrays_verify_gfsdk_resource_probe
       "GFSDK resource probe regression: DFComposite acquisition must remain dormant until the complete GFSDK volume packet is armed")
   endif()
 
-  string(FIND "${dfcomposite_source}"
-    "const auto valid = acquireTexture(" resource_validation_at)
-  string(FIND "${dfcomposite_source}"
+  string(FIND "${transition_source}"
+    "const auto valid = candidate.depthView.Get() != nullptr" resource_validation_at)
+  string(FIND "${transition_source}"
     "state.processedFrameEpoch.compare_exchange_strong(" frame_claim_at)
-  string(FIND "${dfcomposite_source}"
+  string(FIND "${transition_source}"
     "runGfsdkResourceProbeOnRendererThread(" dfcomposite_run_at)
   if(resource_validation_at EQUAL -1 OR frame_claim_at EQUAL -1 OR
       dfcomposite_run_at EQUAL -1 OR

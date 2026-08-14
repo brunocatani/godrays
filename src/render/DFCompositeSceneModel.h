@@ -18,6 +18,37 @@ namespace godrays::render
         std::uint16_t environmentContractPlusOne{};
     };
 
+    struct DFCompositePassState
+    {
+        bool inDFComposite{};
+        std::uint16_t lastEnvironmentContractPlusOne{};
+    };
+
+    [[nodiscard]] constexpr bool shouldCompleteDFCompositePass(
+        DFCompositePassState previous,
+        DFCompositeShaderBinding next) noexcept
+    {
+        return previous.inDFComposite && !next.isDFComposite &&
+            previous.lastEnvironmentContractPlusOne != 0;
+    }
+
+    [[nodiscard]] constexpr DFCompositePassState advanceDFCompositePass(
+        DFCompositePassState previous,
+        DFCompositeShaderBinding next) noexcept
+    {
+        if (!next.isDFComposite) {
+            return {};
+        }
+        return {
+            true,
+            next.environmentContractPlusOne != 0 ?
+                next.environmentContractPlusOne :
+                (previous.inDFComposite ?
+                    previous.lastEnvironmentContractPlusOne :
+                    std::uint16_t{})
+        };
+    }
+
     namespace detail
     {
         [[nodiscard]] consteval std::uint8_t hexNibble(char value)
