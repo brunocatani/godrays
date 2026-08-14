@@ -29,6 +29,17 @@ namespace
         return input;
     }
 
+    [[nodiscard]] godrays::render::SunbeamsProjectionInput
+        perspectiveInput() noexcept
+    {
+        auto input = identityInput();
+        for (auto& eye : input.eyes) {
+            eye.projection[15] = 0.0f;
+            eye.projection[11] = 1.0f;
+        }
+        return input;
+    }
+
     [[nodiscard]] bool close(
         const float first,
         const float second,
@@ -73,13 +84,10 @@ int main()
         return 3;
     }
 
-    auto behind = identityInput();
+    auto behind = perspectiveInput();
     behind.worldPosition = { 0.0f, 0.0f, -2.0f };
     behind.behindCameraFallbackDirection = { 0.0f, -1.0f };
-    for (auto& eye : behind.eyes) {
-        eye.projection[15] = 0.0f;
-        eye.projection[11] = 1.0f;
-    }
+    behind.behindCameraFallbackValid = true;
     const auto behindResult = project(behind);
     if (!behindResult.valid || !behindResult.behindCamera ||
         !close(behindResult.publishedLocalUv[0], 0.5f) ||
@@ -90,6 +98,57 @@ int main()
         return 4;
     }
 
+    auto rearLocked = perspectiveInput();
+    rearLocked.worldPosition = { 1.0f, 0.5f, -2.0f };
+    rearLocked.behindCameraFallbackDirection = { 0.6f, -0.8f };
+    rearLocked.behindCameraFallbackValid = true;
+    const auto rearLockedResult = project(rearLocked);
+    rearLocked.worldPosition = { -50.0f, 50.0f, -2.0f };
+    const auto rearMovedResult = project(rearLocked);
+    if (!rearLockedResult.valid || !rearLockedResult.behindCamera ||
+        !rearMovedResult.valid || !rearMovedResult.behindCamera ||
+        !close(rearLockedResult.publishedLocalUv[0], 1.625f) ||
+        !close(rearLockedResult.publishedLocalUv[1], -1.0f) ||
+        !close(
+            rearMovedResult.publishedLocalUv[0],
+            rearLockedResult.publishedLocalUv[0]) ||
+        !close(
+            rearMovedResult.publishedLocalUv[1],
+            rearLockedResult.publishedLocalUv[1]) ||
+        !close(rearMovedResult.stableDirection[0], 0.6f) ||
+        !close(rearMovedResult.stableDirection[1], -0.8f)) {
+        std::cerr <<
+            "Behind-camera head motion changed the locked ray direction\n";
+        return 5;
+    }
+
+    auto rearSeed = perspectiveInput();
+    rearSeed.worldPosition = { 1.0f, -2.0f, -2.0f };
+    const auto rearSeedResult = project(rearSeed);
+    if (!rearSeedResult.valid || !rearSeedResult.behindCamera ||
+        !close(rearSeedResult.publishedLocalUv[0], 1.25f) ||
+        !close(rearSeedResult.publishedLocalUv[1], -1.0f) ||
+        !close(
+            rearSeedResult.stableDirection[0],
+            1.0f / std::sqrt(5.0f)) ||
+        !close(
+            rearSeedResult.stableDirection[1],
+            -2.0f / std::sqrt(5.0f))) {
+        std::cerr << "Initial rear observation did not seed one direction\n";
+        return 6;
+    }
+
+    auto forwardPerspective = perspectiveInput();
+    forwardPerspective.worldPosition = { 1.0f, 0.5f, 2.0f };
+    const auto forwardPerspectiveResult = project(forwardPerspective);
+    if (!forwardPerspectiveResult.valid ||
+        forwardPerspectiveResult.behindCamera ||
+        !close(forwardPerspectiveResult.publishedLocalUv[0], 0.75f) ||
+        !close(forwardPerspectiveResult.publishedLocalUv[1], 0.625f)) {
+        std::cerr << "Forward perspective projection changed\n";
+        return 7;
+    }
+
     auto extreme = identityInput();
     extreme.worldPosition = { 1000.0f, -500.0f, 0.0f };
     const auto extremeResult = project(extreme);
@@ -97,7 +156,7 @@ int main()
         extremeResult.publishedLocalUv[0] > 8.50001f ||
         extremeResult.publishedLocalUv[1] < -7.50001f) {
         std::cerr << "Extreme source exceeded the bounded ray domain\n";
-        return 5;
+        return 8;
     }
 
     auto invalid = identityInput();
@@ -105,7 +164,7 @@ int main()
         (std::numeric_limits<float>::quiet_NaN)();
     if (project(invalid).valid) {
         std::cerr << "Non-finite source was accepted\n";
-        return 6;
+        return 9;
     }
     return 0;
 }

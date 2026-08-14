@@ -19,6 +19,7 @@ namespace godrays::render
         std::array<float, 3> worldPosition{};
         std::array<SunbeamsProjectionEye, 2> eyes{};
         std::array<float, 2> behindCameraFallbackDirection{ 1.0f, 0.0f };
+        bool behindCameraFallbackValid{};
     };
 
     struct SunbeamsProjectionResult final
@@ -139,24 +140,21 @@ namespace godrays::render
                 const bool behind =
                     clipPosition[3] <= minimumProjectionDenominator;
                 result.behindCamera = result.behindCamera || behind;
-                const auto denominator = (std::max)(
-                    std::fabs(clipPosition[3]),
-                    minimumProjectionDenominator);
-                std::array<float, 2> offset{
-                    0.5f * clipPosition[0] / denominator,
-                    0.5f * clipPosition[1] / denominator
-                };
-                if (!finiteValues(offset.data(), offset.size())) {
-                    return {};
-                }
-
-                auto direction = normalizedDirection(
-                    offset,
-                    input.behindCameraFallbackDirection);
-                auto maximumComponent = (std::max)(
-                    std::fabs(offset[0]),
-                    std::fabs(offset[1]));
-                if (behind && maximumComponent < minimumBehindOffset) {
+                std::array<float, 2> offset{};
+                std::array<float, 2> direction{};
+                float maximumComponent{};
+                if (behind) {
+                    // Bethesda rejects non-positive depth and has no rear
+                    // screen coordinate. Lock the retained radial pass to
+                    // the last front-facing direction so rear head motion
+                    // cannot steer the shafts through the headset.
+                    direction = input.behindCameraFallbackValid ?
+                        normalizedDirection(
+                            input.behindCameraFallbackDirection,
+                            { 1.0f, 0.0f }) :
+                        normalizedDirection(
+                            { clipPosition[0], clipPosition[1] },
+                            input.behindCameraFallbackDirection);
                     const auto directionMaximumComponent = (std::max)(
                         std::fabs(direction[0]),
                         std::fabs(direction[1]));
@@ -167,6 +165,23 @@ namespace godrays::render
                         direction[1] * scale
                     };
                     maximumComponent = minimumBehindOffset;
+                } else {
+                    const auto denominator = (std::max)(
+                        clipPosition[3],
+                        minimumProjectionDenominator);
+                    offset = {
+                        0.5f * clipPosition[0] / denominator,
+                        0.5f * clipPosition[1] / denominator
+                    };
+                    if (!finiteValues(offset.data(), offset.size())) {
+                        return {};
+                    }
+                    direction = normalizedDirection(
+                        offset,
+                        input.behindCameraFallbackDirection);
+                    maximumComponent = (std::max)(
+                        std::fabs(offset[0]),
+                        std::fabs(offset[1]));
                 }
                 if (maximumComponent > maximumProjectionOffset) {
                     const auto scale = maximumProjectionOffset /

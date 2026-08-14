@@ -49,6 +49,7 @@ namespace godrays::render
         SunbeamsWriter originalWriter{};
         runtime::ExecutableBranchPatch branchPatch;
         std::array<float, 2> lastStableDirection{ 1.0f, 0.0f };
+        bool lastStableDirectionValid{};
         SunbeamsWorldFixSnapshot latestSnapshot{};
 
         [[nodiscard]] bool validRendererState(
@@ -144,6 +145,7 @@ namespace godrays::render
                 reinterpret_cast<volatile char*>(effectEnabled),
                 1);
             lastStableDirection = projection.stableDirection;
+            lastStableDirectionValid = true;
 
             std::unique_lock snapshotLock(
                 snapshotMutex,
@@ -199,7 +201,8 @@ namespace godrays::render
 
             SunbeamsProjectionInput input{
                 .worldPosition = worldPosition,
-                .behindCameraFallbackDirection = lastStableDirection
+                .behindCameraFallbackDirection = lastStableDirection,
+                .behindCameraFallbackValid = lastStableDirectionValid
             };
             if (!captureSunbeamsProjectionEyes(input.eyes)) {
                 std::unique_lock snapshotLock(

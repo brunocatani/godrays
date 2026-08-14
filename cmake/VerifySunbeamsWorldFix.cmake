@@ -43,6 +43,8 @@ function(godrays_verify_sunbeams_world_fix
       "trampoline.write_branch<5>("
       "branchPatch.captureInstalledBytes()"
       "branchPatch.rollback()"
+      "lastStableDirectionValid = true"
+      "behindCameraFallbackValid = lastStableDirectionValid"
       "captureSunbeamsProjectionEyes(input.eyes)"
       "sunbeams_projection_model::project(input)"
       "InterlockedExchange8("
@@ -60,11 +62,15 @@ function(godrays_verify_sunbeams_world_fix
       "minimumProjectionDenominator = 1.0e-4f"
       "minimumBehindOffset = 1.5f"
       "maximumProjectionOffset = 8.0f"
+      "bool behindCameraFallbackValid{}"
       "input.worldPosition[0] - eye.origin[0]"
       "transformRowVector("
       "clipPosition[3] <= minimumProjectionDenominator"
-      "std::fabs(clipPosition[3])"
-      "maximumComponent < minimumBehindOffset"
+      "if (behind) {"
+      "direction = input.behindCameraFallbackValid ?"
+      "{ clipPosition[0], clipPosition[1] }"
+      "clipPosition[3],\n                        minimumProjectionDenominator"
+      "minimumBehindOffset /"
       "maximumComponent > maximumProjectionOffset"
       "result.publishedLocalUv[0] +="
       "result.stableDirection = normalizedDirection(")
@@ -149,6 +155,15 @@ function(godrays_verify_sunbeams_world_fix
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
         "Retained Sunbeams world-projection regression: forbidden implementation '${forbidden_fix_text}' appears in ${fix_path}")
+    endif()
+  endforeach()
+
+  foreach(forbidden_model_text IN ITEMS
+      "std::fabs(clipPosition[3])")
+    string(FIND "${model_source}" "${forbidden_model_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams rear-projection regression: forbidden implementation '${forbidden_model_text}' appears in ${model_path}")
     endif()
   endforeach()
 endfunction()

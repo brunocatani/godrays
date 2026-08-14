@@ -84,6 +84,44 @@ expect_rejection(
   "1.5f' is absent")
 
 string(REPLACE
+  "direction = input.behindCameraFallbackValid ?"
+  "direction = false ?"
+  moving_behind_direction_model
+  "${valid_model}")
+expect_rejection(
+  missing_rear_direction_lock
+  valid_source
+  moving_behind_direction_model
+  valid_loader
+  "input.behindCameraFallbackValid ?' is absent")
+
+string(REPLACE
+  "clipPosition[3],
+                        minimumProjectionDenominator"
+  "std::fabs(clipPosition[3]),
+                        minimumProjectionDenominator"
+  absolute_rear_denominator_model
+  "${valid_model}")
+expect_rejection(
+  restored_absolute_rear_projection
+  valid_source
+  absolute_rear_denominator_model
+  valid_loader
+  "minimumProjectionDenominator' is absent")
+
+string(REPLACE
+  "lastStableDirectionValid = true"
+  "lastStableDirectionValid = false"
+  missing_stable_direction_source
+  "${valid_source}")
+expect_rejection(
+  missing_stable_direction_publication
+  missing_stable_direction_source
+  valid_model
+  valid_loader
+  "lastStableDirectionValid = true' is absent")
+
+string(REPLACE
   "captureSunbeamsProjectionEyes(input.eyes)"
   "false"
   missing_stereo_source
