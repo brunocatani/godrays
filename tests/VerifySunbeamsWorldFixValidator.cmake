@@ -60,6 +60,18 @@ expect_rejection(
   "0x00D84FA0' is absent")
 
 string(REPLACE
+  "0x0288CECB"
+  "0x0288CECC"
+  wrong_camera_params_call_source
+  "${valid_source}")
+expect_rejection(
+  wrong_camera_params_call
+  wrong_camera_params_call_source
+  valid_model
+  valid_loader
+  "0x0288CECB' is absent")
+
+string(REPLACE
   "observedBranchTarget == writerTarget"
   "true"
   missing_target_source
@@ -70,6 +82,20 @@ expect_rejection(
   valid_model
   valid_loader
   "writerTarget' is absent")
+
+string(REPLACE
+  "runtime::callTargets(
+                cameraParamsCallsite,
+                constantVectorWriterTarget)"
+  "true"
+  missing_camera_params_target_source
+  "${valid_source}")
+expect_rejection(
+  missing_camera_params_target_identity
+  missing_camera_params_target_source
+  valid_model
+  valid_loader
+  "constantVectorWriterTarget)' is absent")
 
 string(REPLACE
   "minimumBehindOffset = 1.5f"

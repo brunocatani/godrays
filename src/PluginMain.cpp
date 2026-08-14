@@ -118,10 +118,11 @@ namespace
             sunbeamsStereo.stockFallbacks,
             sunbeamsStereo.stockFallbackFailures);
         godrays::logging::info(
-            "Retained Sunbeams world snapshot [{}]: installed={}, owned={}, sourceValid={}, projectionValid={}, behindCamera={}, invocations={}, overrides={}, rejected=[source={},projection={}], world=[{},{},{}], eyeUv=[[{},{}],[{},{}]], publishedUv=[{},{}].",
+            "Retained Sunbeams world snapshot [{}]: installed={}, owned=[branch={},cameraParams={}], sourceValid={}, projectionValid={}, behindCamera={}, invocations={}, overrides={}, rejected=[source={},projection={}], coordinateUploads=[calls={},stereo={},monoFallback={}], world=[{},{},{}], eyeUv=[[{},{}],[{},{}]], publishedUv=[{},{}].",
             trigger ? trigger : "unknown",
             sunbeamsWorld.installed,
             sunbeamsWorld.branchOwned,
+            sunbeamsWorld.cameraParamsCallOwned,
             sunbeamsWorld.sourceValid,
             sunbeamsWorld.projectionValid,
             sunbeamsWorld.behindCamera,
@@ -129,6 +130,9 @@ namespace
             sunbeamsWorld.overrides,
             sunbeamsWorld.rejectedSources,
             sunbeamsWorld.rejectedProjections,
+            sunbeamsWorld.cameraParamsInvocations,
+            sunbeamsWorld.stereoCoordinateUploads,
+            sunbeamsWorld.monoCoordinateFallbacks,
             sunbeamsWorld.sourceWorldPosition[0],
             sunbeamsWorld.sourceWorldPosition[1],
             sunbeamsWorld.sourceWorldPosition[2],
@@ -738,7 +742,9 @@ namespace
             godrays::logging::critical(
                 "Depth-resource callsite ownership was lost after installation.");
         }
-        if (sunbeamsWorld.installed && !sunbeamsWorld.branchOwned) {
+        if (sunbeamsWorld.installed &&
+            (!sunbeamsWorld.branchOwned ||
+                !sunbeamsWorld.cameraParamsCallOwned)) {
             godrays::logging::critical(
                 "Retained Sunbeams world-projection callsite ownership was lost after installation.");
         }

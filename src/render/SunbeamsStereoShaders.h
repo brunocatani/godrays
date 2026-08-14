@@ -6,9 +6,10 @@ namespace godrays::render::sunbeams_stereo_shaders
     // shader receives a side-by-side render target but traces both halves in
     // the full packed UV domain toward one mono SunParams.x coordinate. Keep
     // Bethesda's mask, sample count, intensity, fade, and image contribution.
-    // Convert the horizontal ray to an eye-local domain, preserve the
-    // unclamped off-screen source published by SunbeamsWorldFix, and clamp
-    // only the mask lookup so an off-axis ray never reads the other eye.
+    // Convert the ray to an eye-local domain. SunbeamsWorldFix replaces the
+    // otherwise-unused CameraParams vector with left.xy/right.xy so each eye
+    // traces toward its own unclamped projected source. Clamp only the mask
+    // lookup so an off-axis ray never reads the other eye.
     inline constexpr char pixel[] = R"(
 cbuffer ImageSpaceConstants : register(b2)
 {
@@ -38,12 +39,13 @@ float4 main(PixelInput input) : SV_Target
     const float eyeIndex = packedUv.x >= 0.5f ? 1.0f : 0.0f;
     const float eyeBase = eyeIndex * 0.5f;
     const float eyeLocalX = saturate((packedUv.x - eyeBase) * 2.0f);
-    const float sunLocalX = SunParams.x;
+    const float2 sunLocal = eyeIndex > 0.5f ?
+        CameraParams.zw : CameraParams.xy;
     const float eyeMinX = eyeBase + TexelSize.x * 0.5f;
     const float eyeMaxX = eyeBase + 0.5f - TexelSize.x * 0.5f;
     const float2 rayStep = float2(
-        (sunLocalX - eyeLocalX) * 0.5f,
-        (1.0f - SunParams.y) - packedUv.y) / 128.0f;
+        (sunLocal.x - eyeLocalX) * 0.5f,
+        (1.0f - sunLocal.y) - packedUv.y) / 128.0f;
 
     float2 sampleUv = packedUv;
     float visibleSamples = 0.0f;

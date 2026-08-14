@@ -59,8 +59,8 @@ expect_rejection(
   "wrong_sunbeams_identity")
 
 string(REPLACE
-  "(sunLocalX - eyeLocalX) * 0.5f"
-  "(sunLocalX - eyeLocalX)"
+  "(sunLocal.x - eyeLocalX) * 0.5f"
+  "(sunLocal.x - eyeLocalX)"
   packed_domain_shader
   "${valid_shader}")
 if(packed_domain_shader STREQUAL valid_shader)
@@ -74,8 +74,8 @@ expect_rejection(
   "missing_eye_pack_scale")
 
 string(REPLACE
-  "sunLocalX = SunParams.x"
-  "sunLocalX = saturate(SunParams.x)"
+  "CameraParams.zw : CameraParams.xy"
+  "saturate(CameraParams.zw) : saturate(CameraParams.xy)"
   clamped_offscreen_shader
   "${valid_shader}")
 if(clamped_offscreen_shader STREQUAL valid_shader)

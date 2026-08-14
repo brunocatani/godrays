@@ -62,11 +62,12 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "packedUv.x >= 0.5f ? 1.0f : 0.0f"
       "eyeBase = eyeIndex * 0.5f"
       "eyeLocalX = saturate((packedUv.x - eyeBase) * 2.0f)"
-      "sunLocalX = SunParams.x"
+      "sunLocal = eyeIndex > 0.5f ?"
+      "CameraParams.zw : CameraParams.xy"
       "eyeMinX = eyeBase + TexelSize.x * 0.5f"
       "eyeMaxX = eyeBase + 0.5f - TexelSize.x * 0.5f"
-      "(sunLocalX - eyeLocalX) * 0.5f"
-      "(1.0f - SunParams.y) - packedUv.y"
+      "(sunLocal.x - eyeLocalX) * 0.5f"
+      "(1.0f - sunLocal.y) - packedUv.y"
       "sampleIndex < 128u"
       "clamp(sampleUv.x, eyeMinX, eyeMaxX)"
       "saturate(sampleUv.y)"
@@ -113,6 +114,8 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "visibleSamples * 0.5f"
       "Image.SampleLevel("
       "saturate(SunParams.x)"
+      "saturate(CameraParams"
+      "sunLocalX = SunParams.x"
       "discard;")
     string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
     if(NOT found_at EQUAL -1)

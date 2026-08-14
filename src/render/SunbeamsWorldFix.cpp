@@ -8,6 +8,7 @@
 #include "support/Logger.h"
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -20,6 +21,12 @@ namespace godrays::render
         // 0x140D04A57 and the writer itself at 0x140D84FA0.
         constexpr std::uintptr_t sunbeamsWriterTailBranchRva = 0x00D04A57;
         constexpr std::uintptr_t sunbeamsWriterRva = 0x00D84FA0;
+        // ImageSpaceEffectSunbeams::UpdateParams writes its otherwise-unused
+        // CameraParams float4 through this exact E8 before writing SunParams.
+        // FO4VR 1.2.72.0: E8 E0 53 F8 FF -> 0x1428122B0.
+        constexpr std::uintptr_t sunbeamsCameraParamsCallsiteRva =
+            0x0288CECB;
+        constexpr std::uintptr_t constantVectorWriterRva = 0x028122B0;
         constexpr std::uintptr_t skyRootPointerRva = 0x05B042C0;
         constexpr std::uintptr_t imageSpaceManagerPointerRva = 0x068789E8;
         constexpr std::uintptr_t sunbeamsIntensityRva = 0x0689AC90;
@@ -35,6 +42,16 @@ namespace godrays::render
         };
 
         using SunbeamsWriter = void (*)(void* rendererState);
+        using ConstantVectorWriter = void (*)(
+            void* parameterBuffer,
+            std::uint32_t vectorIndex,
+            float x,
+            float y,
+            float z,
+            float w);
+
+        static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+        static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 
         std::mutex lifecycleMutex;
         std::mutex snapshotMutex;
@@ -43,13 +60,144 @@ namespace godrays::render
         std::atomic<std::uint64_t> overrides{};
         std::atomic<std::uint64_t> rejectedSources{};
         std::atomic<std::uint64_t> rejectedProjections{};
+        std::atomic<std::uint64_t> cameraParamsInvocations{};
+        std::atomic<std::uint64_t> stereoCoordinateUploads{};
+        std::atomic<std::uint64_t> monoCoordinateFallbacks{};
+        std::atomic<std::uint64_t> eyeCoordinateSequence{};
+        std::atomic<bool> eyeCoordinatesValid{};
+        std::array<std::atomic<std::uint32_t>, 4> eyeCoordinateBits{};
         std::uintptr_t moduleBase{};
         std::uintptr_t writerTailBranch{};
         std::uintptr_t writerTarget{};
+        std::uintptr_t cameraParamsCallsite{};
+        std::uintptr_t constantVectorWriterTarget{};
         SunbeamsWriter originalWriter{};
+        ConstantVectorWriter originalConstantVectorWriter{};
         runtime::ExecutableBranchPatch branchPatch;
+        runtime::ExecutableCallPatch cameraParamsCallPatch;
         std::array<float, 2> lastStableDirection{ 1.0f, 0.0f };
         SunbeamsWorldFixSnapshot latestSnapshot{};
+
+        void invalidateEyeCoordinates() noexcept
+        {
+            eyeCoordinateSequence.fetch_add(1, std::memory_order_acq_rel);
+            eyeCoordinatesValid.store(false, std::memory_order_relaxed);
+            eyeCoordinateSequence.fetch_add(1, std::memory_order_release);
+        }
+
+        void publishEyeCoordinates(
+            const std::array<std::array<float, 2>, 2>& coordinates) noexcept
+        {
+            eyeCoordinateSequence.fetch_add(1, std::memory_order_acq_rel);
+            for (std::size_t eye = 0; eye < coordinates.size(); ++eye) {
+                for (std::size_t component = 0;
+                     component < coordinates[eye].size();
+                     ++component) {
+                    eyeCoordinateBits[eye * 2 + component].store(
+                        std::bit_cast<std::uint32_t>(
+                            coordinates[eye][component]),
+                        std::memory_order_relaxed);
+                }
+            }
+            eyeCoordinatesValid.store(true, std::memory_order_relaxed);
+            eyeCoordinateSequence.fetch_add(1, std::memory_order_release);
+        }
+
+        [[nodiscard]] bool readEyeCoordinates(
+            std::array<float, 4>& coordinates) noexcept
+        {
+            constexpr std::uint32_t maximumAttempts = 4;
+            for (std::uint32_t attempt = 0;
+                 attempt < maximumAttempts;
+                 ++attempt) {
+                const auto sequenceBefore = eyeCoordinateSequence.load(
+                    std::memory_order_acquire);
+                if ((sequenceBefore & 1) != 0) {
+                    continue;
+                }
+                const auto valid = eyeCoordinatesValid.load(
+                    std::memory_order_relaxed);
+                std::array<std::uint32_t, 4> bits{};
+                for (std::size_t index = 0; index < bits.size(); ++index) {
+                    bits[index] = eyeCoordinateBits[index].load(
+                        std::memory_order_relaxed);
+                }
+                const auto sequenceAfter = eyeCoordinateSequence.load(
+                    std::memory_order_acquire);
+                if (sequenceBefore != sequenceAfter ||
+                    (sequenceAfter & 1) != 0) {
+                    continue;
+                }
+                if (!valid) {
+                    return false;
+                }
+                for (std::size_t index = 0;
+                     index < coordinates.size();
+                     ++index) {
+                    coordinates[index] = std::bit_cast<float>(bits[index]);
+                }
+                return sunbeams_projection_model::finiteValues(
+                    coordinates.data(),
+                    coordinates.size());
+            }
+            return false;
+        }
+
+        [[nodiscard]] std::array<float, 4>
+            monoSunCoordinates() noexcept
+        {
+            const auto* const position = reinterpret_cast<const float*>(
+                moduleBase + sunbeamsPositionRva);
+            if (position && sunbeams_projection_model::finiteValues(
+                    position,
+                    2)) {
+                return {
+                    position[0],
+                    position[1],
+                    position[0],
+                    position[1]
+                };
+            }
+            return { 0.5f, 0.5f, 0.5f, 0.5f };
+        }
+
+        void hookSunbeamsCameraParams(
+            void* parameterBuffer,
+            const std::uint32_t vectorIndex,
+            const float x,
+            const float y,
+            const float z,
+            const float w) noexcept
+        {
+            const auto writer = originalConstantVectorWriter;
+            if (!writer) {
+                return;
+            }
+            cameraParamsInvocations.fetch_add(1, std::memory_order_relaxed);
+            if (vectorIndex != 1) {
+                writer(parameterBuffer, vectorIndex, x, y, z, w);
+                return;
+            }
+
+            std::array<float, 4> coordinates{};
+            if (readEyeCoordinates(coordinates)) {
+                stereoCoordinateUploads.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            } else {
+                coordinates = monoSunCoordinates();
+                monoCoordinateFallbacks.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            writer(
+                parameterBuffer,
+                vectorIndex,
+                coordinates[0],
+                coordinates[1],
+                coordinates[2],
+                coordinates[3]);
+        }
 
         [[nodiscard]] bool validRendererState(
             const void* rendererState) noexcept
@@ -131,6 +279,7 @@ namespace godrays::render
                 moduleBase + sunbeamsIntensityRva);
             auto* const position = reinterpret_cast<float*>(
                 moduleBase + sunbeamsPositionRva);
+            publishEyeCoordinates(projection.eyeLocalUv);
             *intensity = 1.0f;
             position[0] = projection.publishedLocalUv[0];
             position[1] = projection.publishedLocalUv[1];
@@ -167,6 +316,7 @@ namespace godrays::render
                 writer(rendererState);
             }
             invocations.fetch_add(1, std::memory_order_relaxed);
+            invalidateEyeCoordinates();
 
             const auto* const availability =
                 reinterpret_cast<const std::uint8_t*>(
@@ -242,7 +392,12 @@ namespace godrays::render
             GetModuleHandleW(nullptr));
         writerTailBranch = moduleBase + sunbeamsWriterTailBranchRva;
         writerTarget = moduleBase + sunbeamsWriterRva;
+        cameraParamsCallsite =
+            moduleBase + sunbeamsCameraParamsCallsiteRva;
+        constantVectorWriterTarget =
+            moduleBase + constantVectorWriterRva;
         std::array<std::uint8_t, 5> originalBranch{};
+        std::array<std::uint8_t, 5> originalCameraParamsCall{};
         std::array<std::uint8_t, sunbeamsWriterIdentity.size()>
             observedWriter{};
         const auto writerReadable = moduleBase != 0 &&
@@ -265,7 +420,16 @@ namespace godrays::render
         const auto branchMatches = branchReadable &&
             runtime::branchTargets(writerTailBranch, writerTarget) &&
             observedBranchTarget == writerTarget;
-        if (!moduleBase || !writerMatches || !branchMatches) {
+        const auto cameraParamsCallReadable = moduleBase != 0 &&
+            runtime::readProcessBytes(
+                cameraParamsCallsite,
+                originalCameraParamsCall);
+        const auto cameraParamsCallMatches = cameraParamsCallReadable &&
+            runtime::callTargets(
+                cameraParamsCallsite,
+                constantVectorWriterTarget);
+        if (!moduleBase || !writerMatches || !branchMatches ||
+            !cameraParamsCallMatches) {
             logging::critical(
                 "FO4VR retained Sunbeams writer identity rejected: readable={}, match={}, address=0x{:X}, observed=[{:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X}].",
                 writerReadable,
@@ -304,37 +468,78 @@ namespace godrays::render
                 originalBranch[4],
                 observedBranchTarget,
                 writerTarget);
+            logging::critical(
+                "FO4VR retained Sunbeams CameraParams call identity rejected: readable={}, directE8={}, match={}, address=0x{:X}, observed=[{:02X} {:02X} {:02X} {:02X} {:02X}], expectedTarget=0x{:X}; no unknown hook was chained or overwritten.",
+                cameraParamsCallReadable,
+                cameraParamsCallReadable &&
+                    originalCameraParamsCall[0] == 0xE8,
+                cameraParamsCallMatches,
+                cameraParamsCallsite,
+                originalCameraParamsCall[0],
+                originalCameraParamsCall[1],
+                originalCameraParamsCall[2],
+                originalCameraParamsCall[3],
+                originalCameraParamsCall[4],
+                constantVectorWriterTarget);
             return false;
         }
 
         originalWriter = reinterpret_cast<SunbeamsWriter>(writerTarget);
+        originalConstantVectorWriter =
+            reinterpret_cast<ConstantVectorWriter>(
+                constantVectorWriterTarget);
         branchPatch.configure(writerTailBranch, originalBranch);
+        cameraParamsCallPatch.configure(
+            cameraParamsCallsite,
+            originalCameraParamsCall);
         try {
             auto& trampoline = F4SE::GetTrampoline();
+            cameraParamsCallPatch.markPotentiallyInstalled();
+            const auto observedCameraParamsTarget =
+                trampoline.write_call<5>(
+                    cameraParamsCallsite,
+                    hookSunbeamsCameraParams);
+            if (observedCameraParamsTarget !=
+                    constantVectorWriterTarget ||
+                !cameraParamsCallPatch.captureInstalledBytes()) {
+                const auto cameraRestored =
+                    cameraParamsCallPatch.rollback();
+                logging::critical(
+                    "FO4VR retained Sunbeams CameraParams hook returned an unexpected target; rollback={}",
+                    cameraRestored);
+                return false;
+            }
             branchPatch.markPotentiallyInstalled();
             const auto observedTarget = trampoline.write_branch<5>(
                 writerTailBranch,
                 hookSunbeamsWriter);
             if (observedTarget != writerTarget ||
                 !branchPatch.captureInstalledBytes()) {
-                const auto restored = branchPatch.rollback();
+                const auto branchRestored = branchPatch.rollback();
+                const auto cameraRestored =
+                    cameraParamsCallPatch.rollback();
                 logging::critical(
-                    "FO4VR retained Sunbeams tail-branch hook returned an unexpected target; rollback={}",
-                    restored);
+                    "FO4VR retained Sunbeams tail-branch hook returned an unexpected target; rollback=[branch={},cameraParams={}].",
+                    branchRestored,
+                    cameraRestored);
                 return false;
             }
         } catch (const std::exception& error) {
-            const auto restored = branchPatch.rollback();
+            const auto branchRestored = branchPatch.rollback();
+            const auto cameraRestored = cameraParamsCallPatch.rollback();
             logging::critical(
-                "FO4VR retained Sunbeams writer hook installation failed (rollback={}): {}",
-                restored,
+                "FO4VR retained Sunbeams hook installation failed (rollback=[branch={},cameraParams={}]): {}",
+                branchRestored,
+                cameraRestored,
                 error.what());
             return false;
         } catch (...) {
-            const auto restored = branchPatch.rollback();
+            const auto branchRestored = branchPatch.rollback();
+            const auto cameraRestored = cameraParamsCallPatch.rollback();
             logging::critical(
-                "FO4VR retained Sunbeams writer hook installation failed with an unknown exception (rollback={}).",
-                restored);
+                "FO4VR retained Sunbeams hook installation failed with an unknown exception (rollback=[branch={},cameraParams={}]).",
+                branchRestored,
+                cameraRestored);
             return false;
         }
 
@@ -344,16 +549,19 @@ namespace godrays::render
         }
         installed.store(true, std::memory_order_release);
         logging::info(
-            "Installed guarded FO4VR retained Sunbeams stereo world-projection hook: tailBranch=0x{:X}, writer=0x{:X}.",
+            "Installed guarded FO4VR retained Sunbeams stereo world-projection hooks: tailBranch=0x{:X}, writer=0x{:X}, cameraParamsCall=0x{:X}, constantWriter=0x{:X}.",
             writerTailBranch,
-            writerTarget);
+            writerTarget,
+            cameraParamsCallsite,
+            constantVectorWriterTarget);
         return true;
     }
 
     bool ownsSunbeamsWorldFixHook() noexcept
     {
         std::scoped_lock lock(lifecycleMutex);
-        return branchPatch.ownsCode();
+        return branchPatch.ownsCode() &&
+            cameraParamsCallPatch.ownsCode();
     }
 
     SunbeamsWorldFixSnapshot sunbeamsWorldFixSnapshot() noexcept
@@ -362,11 +570,18 @@ namespace godrays::render
         auto result = latestSnapshot;
         result.installed = installed.load(std::memory_order_acquire);
         result.branchOwned = branchPatch.ownsCode();
+        result.cameraParamsCallOwned = cameraParamsCallPatch.ownsCode();
         result.invocations = invocations.load(std::memory_order_relaxed);
         result.overrides = overrides.load(std::memory_order_relaxed);
         result.rejectedSources = rejectedSources.load(
             std::memory_order_relaxed);
         result.rejectedProjections = rejectedProjections.load(
+            std::memory_order_relaxed);
+        result.cameraParamsInvocations = cameraParamsInvocations.load(
+            std::memory_order_relaxed);
+        result.stereoCoordinateUploads = stereoCoordinateUploads.load(
+            std::memory_order_relaxed);
+        result.monoCoordinateFallbacks = monoCoordinateFallbacks.load(
             std::memory_order_relaxed);
         return result;
     }

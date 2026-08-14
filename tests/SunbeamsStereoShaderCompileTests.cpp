@@ -106,6 +106,21 @@ int main()
         std::cerr << "Sunbeams b2 layout is not five float4 registers\n";
         return 1;
     }
+    auto* cameraParams = constants->GetVariableByName("CameraParams");
+    auto* sunParams = constants->GetVariableByName("SunParams");
+    D3D11_SHADER_VARIABLE_DESC cameraParamsDescription{};
+    D3D11_SHADER_VARIABLE_DESC sunParamsDescription{};
+    if (!cameraParams || !sunParams ||
+        FAILED(cameraParams->GetDesc(&cameraParamsDescription)) ||
+        FAILED(sunParams->GetDesc(&sunParamsDescription)) ||
+        cameraParamsDescription.StartOffset != 2 * sizeof(float) * 4 ||
+        cameraParamsDescription.Size != sizeof(float) * 4 ||
+        sunParamsDescription.StartOffset != 3 * sizeof(float) * 4 ||
+        sunParamsDescription.Size != sizeof(float) * 4) {
+        std::cerr <<
+            "Sunbeams per-eye coordinate carrier ABI changed\n";
+        return 1;
+    }
     if (!bindingMatches(
             reflection.Get(),
             "ImageSpaceConstants",
@@ -171,6 +186,12 @@ int main()
                 "Off-screen Sunbeams mask lookup crossed the stereo seam\n";
             return 1;
         }
+    }
+    if (!validatePackedEyeRay(0.25f, -2.0f, false, false) ||
+        !validatePackedEyeRay(0.75f, 3.0f, true, false)) {
+        std::cerr <<
+            "Distinct per-eye Sunbeams sources were not preserved\n";
+        return 1;
     }
     return 0;
 }
