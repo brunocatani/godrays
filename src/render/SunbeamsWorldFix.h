@@ -8,7 +8,7 @@ namespace godrays::render
     struct SunbeamsWorldFixSnapshot final
     {
         bool installed{};
-        bool callOwned{};
+        bool branchOwned{};
         bool sourceValid{};
         bool projectionValid{};
         bool behindCamera{};

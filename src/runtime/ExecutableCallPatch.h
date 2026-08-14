@@ -44,8 +44,11 @@ namespace godrays::runtime
     [[nodiscard]] bool callTargets(
         std::uintptr_t callsite,
         std::uintptr_t expectedTarget) noexcept;
+    [[nodiscard]] bool branchTargets(
+        std::uintptr_t branchSite,
+        std::uintptr_t expectedTarget) noexcept;
 
-    class ExecutableCallPatch final
+    class ExecutableRelativePatch final
     {
     public:
         void configure(
@@ -62,4 +65,7 @@ namespace godrays::runtime
         std::array<std::uint8_t, 5> installedBytes_{};
         bool escaped_{};
     };
+
+    using ExecutableCallPatch = ExecutableRelativePatch;
+    using ExecutableBranchPatch = ExecutableRelativePatch;
 }

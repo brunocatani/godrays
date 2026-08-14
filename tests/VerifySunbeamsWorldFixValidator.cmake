@@ -60,7 +60,7 @@ expect_rejection(
   "0x00D84FA0' is absent")
 
 string(REPLACE
-  "observedCallTarget == writerTarget"
+  "observedBranchTarget == writerTarget"
   "true"
   missing_target_source
   "${valid_source}")

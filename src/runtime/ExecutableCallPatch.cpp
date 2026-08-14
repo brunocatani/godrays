@@ -69,7 +69,25 @@ namespace godrays::runtime
         return relativeCallTarget(callsite, displacement) == expectedTarget;
     }
 
-    void ExecutableCallPatch::configure(
+    bool branchTargets(
+        const std::uintptr_t branchSite,
+        const std::uintptr_t expectedTarget) noexcept
+    {
+        std::array<std::uint8_t, 5> instruction{};
+        if (!readProcessBytes(branchSite, instruction) ||
+            instruction[0] != 0xE9) {
+            return false;
+        }
+        std::int32_t displacement{};
+        std::memcpy(
+            &displacement,
+            instruction.data() + 1,
+            sizeof(displacement));
+        return relativeCallTarget(branchSite, displacement) ==
+            expectedTarget;
+    }
+
+    void ExecutableRelativePatch::configure(
         std::uintptr_t callsite,
         const std::array<std::uint8_t, 5>& originalBytes) noexcept
     {
@@ -79,13 +97,13 @@ namespace godrays::runtime
         escaped_ = false;
     }
 
-    void ExecutableCallPatch::markPotentiallyInstalled() noexcept
+    void ExecutableRelativePatch::markPotentiallyInstalled() noexcept
     {
         escaped_ = true;
         installedBytes_ = {};
     }
 
-    bool ExecutableCallPatch::captureInstalledBytes() noexcept
+    bool ExecutableRelativePatch::captureInstalledBytes() noexcept
     {
         escaped_ = true;
         if (!readProcessBytes(callsite_, installedBytes_)) {
@@ -97,10 +115,12 @@ namespace godrays::runtime
             escaped_ = false;
             return false;
         }
-        return installedBytes_[0] == 0xE8;
+        const auto originalOpcode = originalBytes_[0];
+        return (originalOpcode == 0xE8 || originalOpcode == 0xE9) &&
+            installedBytes_[0] == originalOpcode;
     }
 
-    bool ExecutableCallPatch::rollback() noexcept
+    bool ExecutableRelativePatch::rollback() noexcept
     {
         if (!escaped_) {
             return true;
@@ -128,7 +148,7 @@ namespace godrays::runtime
         return replaced;
     }
 
-    bool ExecutableCallPatch::ownsCode() const noexcept
+    bool ExecutableRelativePatch::ownsCode() const noexcept
     {
         if (!escaped_) {
             return false;

@@ -121,7 +121,7 @@ namespace
             "Retained Sunbeams world snapshot [{}]: installed={}, owned={}, sourceValid={}, projectionValid={}, behindCamera={}, invocations={}, overrides={}, rejected=[source={},projection={}], world=[{},{},{}], eyeUv=[[{},{}],[{},{}]], publishedUv=[{},{}].",
             trigger ? trigger : "unknown",
             sunbeamsWorld.installed,
-            sunbeamsWorld.callOwned,
+            sunbeamsWorld.branchOwned,
             sunbeamsWorld.sourceValid,
             sunbeamsWorld.projectionValid,
             sunbeamsWorld.behindCamera,
@@ -738,7 +738,7 @@ namespace
             godrays::logging::critical(
                 "Depth-resource callsite ownership was lost after installation.");
         }
-        if (sunbeamsWorld.installed && !sunbeamsWorld.callOwned) {
+        if (sunbeamsWorld.installed && !sunbeamsWorld.branchOwned) {
             godrays::logging::critical(
                 "Retained Sunbeams world-projection callsite ownership was lost after installation.");
         }

@@ -21,7 +21,7 @@ function(godrays_verify_sunbeams_world_fix
   file(READ "${loader_path}" loader_source)
 
   foreach(required_fix_text IN ITEMS
-      "sunbeamsWriterCallsiteRva = 0x00D04A57"
+      "sunbeamsWriterTailBranchRva = 0x00D04A57"
       "sunbeamsWriterRva = 0x00D84FA0"
       "skyRootPointerRva = 0x05B042C0"
       "imageSpaceManagerPointerRva = 0x068789E8"
@@ -31,16 +31,18 @@ function(godrays_verify_sunbeams_world_fix
       "sunbeamsGlareColorRva = 0x0689ACA0"
       "std::array<std::uint8_t, 20> sunbeamsWriterIdentity"
       "0x48, 0x83, 0xEC, 0x48"
-      "runtime::readProcessBytes(writerCallsite, originalCall)"
+      "runtime::readProcessBytes(writerTailBranch, originalBranch)"
       "runtime::readProcessBytes(writerTarget, observedWriter)"
       "observedWriter == sunbeamsWriterIdentity"
-      "observedCallTarget = runtime::relativeCallTarget("
-      "observedCallTarget == writerTarget"
+      "runtime::branchTargets(writerTailBranch, writerTarget)"
+      "observedBranchTarget = runtime::relativeCallTarget("
+      "observedBranchTarget == writerTarget"
       "no unknown hook was chained or overwritten"
-      "callPatch.configure(writerCallsite, originalCall)"
-      "trampoline.write_call<5>("
-      "callPatch.captureInstalledBytes()"
-      "callPatch.rollback()"
+      "runtime::ExecutableBranchPatch branchPatch"
+      "branchPatch.configure(writerTailBranch, originalBranch)"
+      "trampoline.write_branch<5>("
+      "branchPatch.captureInstalledBytes()"
+      "branchPatch.rollback()"
       "captureSunbeamsProjectionEyes(input.eyes)"
       "sunbeams_projection_model::project(input)"
       "InterlockedExchange8("
@@ -88,6 +90,9 @@ function(godrays_verify_sunbeams_world_fix
 
   foreach(required_patch_text IN ITEMS
       "relativeCallTarget("
+      "branchTargets("
+      "ExecutableRelativePatch::captureInstalledBytes()"
+      "originalOpcode == 0xE8 || originalOpcode == 0xE9"
       "matchesProcessBytes(address, owned)"
       "FlushInstructionCache("
       "VirtualProtect(")

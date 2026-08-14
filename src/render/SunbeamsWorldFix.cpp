@@ -15,10 +15,10 @@ namespace godrays::render
 {
     namespace
     {
-        // Fallout4VR.exe 1.2.72.0. Ghidra identifies the sole direct call to
-        // the retained Sunbeams parameter writer at 0x140D04A57 and the
-        // writer itself at 0x140D84FA0.
-        constexpr std::uintptr_t sunbeamsWriterCallsiteRva = 0x00D04A57;
+        // Fallout4VR.exe 1.2.72.0. The unpacked executable identifies the
+        // E9 tail branch to the retained Sunbeams parameter writer at
+        // 0x140D04A57 and the writer itself at 0x140D84FA0.
+        constexpr std::uintptr_t sunbeamsWriterTailBranchRva = 0x00D04A57;
         constexpr std::uintptr_t sunbeamsWriterRva = 0x00D84FA0;
         constexpr std::uintptr_t skyRootPointerRva = 0x05B042C0;
         constexpr std::uintptr_t imageSpaceManagerPointerRva = 0x068789E8;
@@ -44,10 +44,10 @@ namespace godrays::render
         std::atomic<std::uint64_t> rejectedSources{};
         std::atomic<std::uint64_t> rejectedProjections{};
         std::uintptr_t moduleBase{};
-        std::uintptr_t writerCallsite{};
+        std::uintptr_t writerTailBranch{};
         std::uintptr_t writerTarget{};
         SunbeamsWriter originalWriter{};
-        runtime::ExecutableCallPatch callPatch;
+        runtime::ExecutableBranchPatch branchPatch;
         std::array<float, 2> lastStableDirection{ 1.0f, 0.0f };
         SunbeamsWorldFixSnapshot latestSnapshot{};
 
@@ -240,32 +240,32 @@ namespace godrays::render
 
         moduleBase = reinterpret_cast<std::uintptr_t>(
             GetModuleHandleW(nullptr));
-        writerCallsite = moduleBase + sunbeamsWriterCallsiteRva;
+        writerTailBranch = moduleBase + sunbeamsWriterTailBranchRva;
         writerTarget = moduleBase + sunbeamsWriterRva;
-        std::array<std::uint8_t, 5> originalCall{};
+        std::array<std::uint8_t, 5> originalBranch{};
         std::array<std::uint8_t, sunbeamsWriterIdentity.size()>
             observedWriter{};
         const auto writerReadable = moduleBase != 0 &&
             runtime::readProcessBytes(writerTarget, observedWriter);
         const auto writerMatches = writerReadable &&
             observedWriter == sunbeamsWriterIdentity;
-        const auto callReadable = moduleBase != 0 &&
-            runtime::readProcessBytes(writerCallsite, originalCall);
-        std::uintptr_t observedCallTarget{};
-        if (callReadable && originalCall[0] == 0xE8) {
+        const auto branchReadable = moduleBase != 0 &&
+            runtime::readProcessBytes(writerTailBranch, originalBranch);
+        std::uintptr_t observedBranchTarget{};
+        if (branchReadable && originalBranch[0] == 0xE9) {
             std::int32_t displacement{};
             std::memcpy(
                 &displacement,
-                originalCall.data() + 1,
+                originalBranch.data() + 1,
                 sizeof(displacement));
-            observedCallTarget = runtime::relativeCallTarget(
-                writerCallsite,
+            observedBranchTarget = runtime::relativeCallTarget(
+                writerTailBranch,
                 displacement);
         }
-        const auto callMatches = callReadable &&
-            originalCall[0] == 0xE8 &&
-            observedCallTarget == writerTarget;
-        if (!moduleBase || !writerMatches || !callMatches) {
+        const auto branchMatches = branchReadable &&
+            runtime::branchTargets(writerTailBranch, writerTarget) &&
+            observedBranchTarget == writerTarget;
+        if (!moduleBase || !writerMatches || !branchMatches) {
             logging::critical(
                 "FO4VR retained Sunbeams writer identity rejected: readable={}, match={}, address=0x{:X}, observed=[{:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X}].",
                 writerReadable,
@@ -292,46 +292,46 @@ namespace godrays::render
                 observedWriter[18],
                 observedWriter[19]);
             logging::critical(
-                "FO4VR retained Sunbeams callsite identity rejected: readable={}, directE8={}, match={}, address=0x{:X}, observed=[{:02X} {:02X} {:02X} {:02X} {:02X}], observedTarget=0x{:X}, expectedTarget=0x{:X}; no unknown hook was chained or overwritten.",
-                callReadable,
-                callReadable && originalCall[0] == 0xE8,
-                callMatches,
-                writerCallsite,
-                originalCall[0],
-                originalCall[1],
-                originalCall[2],
-                originalCall[3],
-                originalCall[4],
-                observedCallTarget,
+                "FO4VR retained Sunbeams tail-branch identity rejected: readable={}, directE9={}, match={}, address=0x{:X}, observed=[{:02X} {:02X} {:02X} {:02X} {:02X}], observedTarget=0x{:X}, expectedTarget=0x{:X}; no unknown hook was chained or overwritten.",
+                branchReadable,
+                branchReadable && originalBranch[0] == 0xE9,
+                branchMatches,
+                writerTailBranch,
+                originalBranch[0],
+                originalBranch[1],
+                originalBranch[2],
+                originalBranch[3],
+                originalBranch[4],
+                observedBranchTarget,
                 writerTarget);
             return false;
         }
 
         originalWriter = reinterpret_cast<SunbeamsWriter>(writerTarget);
-        callPatch.configure(writerCallsite, originalCall);
+        branchPatch.configure(writerTailBranch, originalBranch);
         try {
             auto& trampoline = F4SE::GetTrampoline();
-            callPatch.markPotentiallyInstalled();
-            const auto observedTarget = trampoline.write_call<5>(
-                writerCallsite,
+            branchPatch.markPotentiallyInstalled();
+            const auto observedTarget = trampoline.write_branch<5>(
+                writerTailBranch,
                 hookSunbeamsWriter);
             if (observedTarget != writerTarget ||
-                !callPatch.captureInstalledBytes()) {
-                const auto restored = callPatch.rollback();
+                !branchPatch.captureInstalledBytes()) {
+                const auto restored = branchPatch.rollback();
                 logging::critical(
-                    "FO4VR retained Sunbeams writer hook returned an unexpected target; rollback={}",
+                    "FO4VR retained Sunbeams tail-branch hook returned an unexpected target; rollback={}",
                     restored);
                 return false;
             }
         } catch (const std::exception& error) {
-            const auto restored = callPatch.rollback();
+            const auto restored = branchPatch.rollback();
             logging::critical(
                 "FO4VR retained Sunbeams writer hook installation failed (rollback={}): {}",
                 restored,
                 error.what());
             return false;
         } catch (...) {
-            const auto restored = callPatch.rollback();
+            const auto restored = branchPatch.rollback();
             logging::critical(
                 "FO4VR retained Sunbeams writer hook installation failed with an unknown exception (rollback={}).",
                 restored);
@@ -344,8 +344,8 @@ namespace godrays::render
         }
         installed.store(true, std::memory_order_release);
         logging::info(
-            "Installed guarded FO4VR retained Sunbeams stereo world-projection hook: callsite=0x{:X}, writer=0x{:X}.",
-            writerCallsite,
+            "Installed guarded FO4VR retained Sunbeams stereo world-projection hook: tailBranch=0x{:X}, writer=0x{:X}.",
+            writerTailBranch,
             writerTarget);
         return true;
     }
@@ -353,7 +353,7 @@ namespace godrays::render
     bool ownsSunbeamsWorldFixHook() noexcept
     {
         std::scoped_lock lock(lifecycleMutex);
-        return callPatch.ownsCode();
+        return branchPatch.ownsCode();
     }
 
     SunbeamsWorldFixSnapshot sunbeamsWorldFixSnapshot() noexcept
@@ -361,7 +361,7 @@ namespace godrays::render
         std::scoped_lock lock(lifecycleMutex, snapshotMutex);
         auto result = latestSnapshot;
         result.installed = installed.load(std::memory_order_acquire);
-        result.callOwned = callPatch.ownsCode();
+        result.branchOwned = branchPatch.ownsCode();
         result.invocations = invocations.load(std::memory_order_relaxed);
         result.overrides = overrides.load(std::memory_order_relaxed);
         result.rejectedSources = rejectedSources.load(
