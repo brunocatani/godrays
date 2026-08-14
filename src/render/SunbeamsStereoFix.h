@@ -17,6 +17,7 @@ namespace godrays::render
     {
         bool preparationAttempted{};
         bool replacementReady{};
+        bool replacementEnabled{};
         std::int32_t compileResult{};
         std::size_t replacementBytecodeLength{};
         std::uint64_t stockMatches{};
@@ -28,6 +29,7 @@ namespace godrays::render
     };
 
     [[nodiscard]] bool prepareSunbeamsStereoFix() noexcept;
+    void setSunbeamsStereoFixEnabled(bool enabled) noexcept;
     [[nodiscard]] SunbeamsPixelShaderSelection
         selectSunbeamsStereoPixelShader(
             const void* bytecode,

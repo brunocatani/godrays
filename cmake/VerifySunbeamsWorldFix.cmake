@@ -31,9 +31,12 @@ function(godrays_verify_sunbeams_world_fix
       "sunbeamsGlareColorRva = 0x0689ACA0"
       "std::array<std::uint8_t, 20> sunbeamsWriterIdentity"
       "0x48, 0x83, 0xEC, 0x48"
-      "runtime::matchesProcessBytes("
-      "runtime::callTargets(writerCallsite, writerTarget)"
       "runtime::readProcessBytes(writerCallsite, originalCall)"
+      "runtime::readProcessBytes(writerTarget, observedWriter)"
+      "observedWriter == sunbeamsWriterIdentity"
+      "observedCallTarget = runtime::relativeCallTarget("
+      "observedCallTarget == writerTarget"
+      "no unknown hook was chained or overwritten"
       "callPatch.configure(writerCallsite, originalCall)"
       "trampoline.write_call<5>("
       "callPatch.captureInstalledBytes()"
@@ -98,6 +101,7 @@ function(godrays_verify_sunbeams_world_fix
   foreach(required_loader_text IN ITEMS
       "F4SE::AllocTrampoline(256)"
       "installSunbeamsWorldFix()"
+      "setSunbeamsStereoFixEnabled(\n            sunbeamsWorldInstalled)"
       "installStereoSubmissionHooks()"
       "ownsSunbeamsWorldFixHook()")
     string(FIND "${loader_source}" "${required_loader_text}" found_at)
@@ -112,11 +116,22 @@ function(godrays_verify_sunbeams_world_fix
     "installSunbeamsWorldFix()" world_fix_at)
   string(FIND "${loader_source}"
     "installStereoSubmissionHooks()" submission_at)
+  string(FIND "${loader_source}"
+    "if (!sunbeamsWorldInstalled)" world_fix_failure_at)
   if(trampoline_at EQUAL -1 OR world_fix_at EQUAL -1 OR
-      submission_at EQUAL -1 OR world_fix_at LESS trampoline_at OR
+      submission_at EQUAL -1 OR world_fix_failure_at EQUAL -1 OR
+      world_fix_at LESS trampoline_at OR
       submission_at LESS world_fix_at)
     message(FATAL_ERROR
       "Retained Sunbeams world-projection hook must be installed after trampoline allocation and before downstream renderer callsites")
+  endif()
+  math(EXPR world_fix_failure_length
+    "${submission_at} - ${world_fix_failure_at}")
+  string(SUBSTRING "${loader_source}" "${world_fix_failure_at}"
+    "${world_fix_failure_length}" world_fix_failure_source)
+  if(world_fix_failure_source MATCHES "return[ \t\r\n]")
+    message(FATAL_ERROR
+      "Retained Sunbeams identity rejection must not abort the independent renderer pipeline")
   endif()
 
   foreach(forbidden_fix_text IN ITEMS

@@ -36,6 +36,7 @@ namespace godrays::render
             Microsoft::WRL::ComPtr<ID3DBlob> replacementBytecode;
             std::atomic<bool> preparationAttempted{};
             std::atomic<bool> replacementReady{};
+            std::atomic<bool> replacementEnabled{};
             std::atomic<std::int32_t> compileResult{E_PENDING};
             std::atomic<const void*> publishedBytecode{};
             std::atomic<std::size_t> publishedBytecodeLength{};
@@ -143,6 +144,18 @@ namespace godrays::render
         return true;
     }
 
+    void setSunbeamsStereoFixEnabled(const bool enabled) noexcept
+    {
+        auto& fix = state();
+        const auto accepted = enabled &&
+            fix.replacementReady.load(std::memory_order_acquire);
+        fix.replacementEnabled.store(accepted, std::memory_order_release);
+        logging::info(
+            "Retained Sunbeams replacement activation changed: requested={}, enabled={}.",
+            enabled,
+            accepted);
+    }
+
     SunbeamsPixelShaderSelection selectSunbeamsStereoPixelShader(
         const void* bytecode,
         const std::size_t bytecodeLength) noexcept
@@ -154,6 +167,7 @@ namespace godrays::render
             false};
         auto& fix = state();
         if (!fix.replacementReady.load(std::memory_order_acquire) ||
+            !fix.replacementEnabled.load(std::memory_order_acquire) ||
             !matchesStockSunbeamsPixelShader(bytecode, bytecodeLength)) {
             return selection;
         }
@@ -222,6 +236,7 @@ namespace godrays::render
         return {
             fix.preparationAttempted.load(std::memory_order_acquire),
             fix.replacementReady.load(std::memory_order_acquire),
+            fix.replacementEnabled.load(std::memory_order_acquire),
             fix.compileResult.load(std::memory_order_relaxed),
             fix.publishedBytecodeLength.load(std::memory_order_relaxed),
             fix.stockMatches.load(std::memory_order_relaxed),

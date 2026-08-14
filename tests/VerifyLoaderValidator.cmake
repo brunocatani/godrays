@@ -28,6 +28,7 @@ bool F4SEPlugin_Load() {
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installSunbeamsWorldFix();
+  setSunbeamsStereoFixEnabled();
   installStereoSubmissionHooks();
   installDepthResourceDiagnostic();
   installShadowResourceDiagnostic();
@@ -87,6 +88,7 @@ bool F4SEPlugin_Load() {
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installSunbeamsWorldFix();
+  setSunbeamsStereoFixEnabled();
   installStereoSubmissionHooks();
   installDepthResourceDiagnostic();
   installShadowResourceDiagnostic();
@@ -136,6 +138,7 @@ bool F4SEPlugin_Load() {
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
   installSunbeamsWorldFix();
+  setSunbeamsStereoFixEnabled();
   installStereoSubmissionHooks();
   installDepthResourceDiagnostic();
   installShadowResourceDiagnostic();

@@ -42,6 +42,7 @@ function(godrays_verify_fo4vr_loader source_path)
       "installEarlyD3D11Bootstrap()"
       "F4SE::AllocTrampoline(256)"
       "installSunbeamsWorldFix()"
+      "setSunbeamsStereoFixEnabled("
       "installStereoSubmissionHooks()"
       "installDepthResourceDiagnostic()"
       "installShadowResourceDiagnostic()"
@@ -86,6 +87,8 @@ function(godrays_verify_fo4vr_loader source_path)
   string(FIND "${load_source}"
     "installSunbeamsWorldFix()" sunbeams_world_at)
   string(FIND "${load_source}"
+    "setSunbeamsStereoFixEnabled(" sunbeams_replacement_at)
+  string(FIND "${load_source}"
     "installStereoSubmissionHooks()" submission_at)
   string(FIND "${load_source}"
     "installDepthResourceDiagnostic()" depth_at)
@@ -100,6 +103,7 @@ function(godrays_verify_fo4vr_loader source_path)
       bootstrap_at EQUAL -1 OR
       trampoline_at EQUAL -1 OR
       sunbeams_world_at EQUAL -1 OR
+      sunbeams_replacement_at EQUAL -1 OR
       submission_at EQUAL -1 OR depth_at EQUAL -1 OR
       shadow_at EQUAL -1 OR dflight_at EQUAL -1 OR
       listener_at EQUAL -1 OR
@@ -109,7 +113,8 @@ function(godrays_verify_fo4vr_loader source_path)
       bootstrap_at LESS sunbeams_at OR
       trampoline_at LESS bootstrap_at OR
       sunbeams_world_at LESS trampoline_at OR
-      submission_at LESS sunbeams_world_at OR
+      sunbeams_replacement_at LESS sunbeams_world_at OR
+      submission_at LESS sunbeams_replacement_at OR
       depth_at LESS submission_at OR
       shadow_at LESS depth_at OR
       dflight_at LESS shadow_at OR

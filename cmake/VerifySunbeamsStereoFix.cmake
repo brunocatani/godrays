@@ -31,6 +31,8 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "D3DCOMPILE_WARNINGS_ARE_ERRORS"
       "D3DCOMPILE_OPTIMIZATION_LEVEL3"
       "replacementReady.store(true, std::memory_order_release)"
+      "replacementEnabled.store(accepted, std::memory_order_release)"
+      "setSunbeamsStereoFixEnabled("
       "selectSunbeamsStereoPixelShader("
       "recordSunbeamsStereoPixelShaderCreation(")
     string(FIND "${fix_source}\n${header_source}"
@@ -38,6 +40,16 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Retained Sunbeams exact-identity regression: '${required_fix_text}' is absent")
+    endif()
+  endforeach()
+
+  foreach(required_selection_text IN ITEMS
+      "!fix.replacementReady.load(std::memory_order_acquire)"
+      "!fix.replacementEnabled.load(std::memory_order_acquire)")
+    string(FIND "${fix_source}" "${required_selection_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams activation regression: '${required_selection_text}' is absent")
     endif()
   endforeach()
 

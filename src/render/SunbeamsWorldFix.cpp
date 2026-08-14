@@ -243,14 +243,67 @@ namespace godrays::render
         writerCallsite = moduleBase + sunbeamsWriterCallsiteRva;
         writerTarget = moduleBase + sunbeamsWriterRva;
         std::array<std::uint8_t, 5> originalCall{};
-        if (!moduleBase ||
-            !runtime::matchesProcessBytes(
-                writerTarget,
-                sunbeamsWriterIdentity) ||
-            !runtime::callTargets(writerCallsite, writerTarget) ||
-            !runtime::readProcessBytes(writerCallsite, originalCall)) {
+        std::array<std::uint8_t, sunbeamsWriterIdentity.size()>
+            observedWriter{};
+        const auto writerReadable = moduleBase != 0 &&
+            runtime::readProcessBytes(writerTarget, observedWriter);
+        const auto writerMatches = writerReadable &&
+            observedWriter == sunbeamsWriterIdentity;
+        const auto callReadable = moduleBase != 0 &&
+            runtime::readProcessBytes(writerCallsite, originalCall);
+        std::uintptr_t observedCallTarget{};
+        if (callReadable && originalCall[0] == 0xE8) {
+            std::int32_t displacement{};
+            std::memcpy(
+                &displacement,
+                originalCall.data() + 1,
+                sizeof(displacement));
+            observedCallTarget = runtime::relativeCallTarget(
+                writerCallsite,
+                displacement);
+        }
+        const auto callMatches = callReadable &&
+            originalCall[0] == 0xE8 &&
+            observedCallTarget == writerTarget;
+        if (!moduleBase || !writerMatches || !callMatches) {
             logging::critical(
-                "FO4VR retained Sunbeams world-projection identity gate failed; the parameter writer was not patched.");
+                "FO4VR retained Sunbeams writer identity rejected: readable={}, match={}, address=0x{:X}, observed=[{:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X} {:02X}].",
+                writerReadable,
+                writerMatches,
+                writerTarget,
+                observedWriter[0],
+                observedWriter[1],
+                observedWriter[2],
+                observedWriter[3],
+                observedWriter[4],
+                observedWriter[5],
+                observedWriter[6],
+                observedWriter[7],
+                observedWriter[8],
+                observedWriter[9],
+                observedWriter[10],
+                observedWriter[11],
+                observedWriter[12],
+                observedWriter[13],
+                observedWriter[14],
+                observedWriter[15],
+                observedWriter[16],
+                observedWriter[17],
+                observedWriter[18],
+                observedWriter[19]);
+            logging::critical(
+                "FO4VR retained Sunbeams callsite identity rejected: readable={}, directE8={}, match={}, address=0x{:X}, observed=[{:02X} {:02X} {:02X} {:02X} {:02X}], observedTarget=0x{:X}, expectedTarget=0x{:X}; no unknown hook was chained or overwritten.",
+                callReadable,
+                callReadable && originalCall[0] == 0xE8,
+                callMatches,
+                writerCallsite,
+                originalCall[0],
+                originalCall[1],
+                originalCall[2],
+                originalCall[3],
+                originalCall[4],
+                observedCallTarget,
+                writerTarget);
             return false;
         }
 

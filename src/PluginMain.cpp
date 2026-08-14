@@ -104,10 +104,11 @@ namespace
             sunbeams.acceptedReloads,
             sunbeams.rejectedReloads);
         godrays::logging::info(
-            "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}.",
+            "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}.",
             trigger ? trigger : "unknown",
             sunbeamsStereo.preparationAttempted,
             sunbeamsStereo.replacementReady,
+            sunbeamsStereo.replacementEnabled,
             static_cast<std::uint32_t>(sunbeamsStereo.compileResult),
             sunbeamsStereo.replacementBytecodeLength,
             sunbeamsStereo.stockMatches,
@@ -920,11 +921,13 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         F4SE::AllocTrampoline(256);
-        if (!godrays::render::installSunbeamsWorldFix()) {
+        const auto sunbeamsWorldInstalled =
+            godrays::render::installSunbeamsWorldFix();
+        godrays::render::setSunbeamsStereoFixEnabled(
+            sunbeamsWorldInstalled);
+        if (!sunbeamsWorldInstalled) {
             godrays::logging::critical(
-                "Verified retained Sunbeams world-projection ownership could not be acquired; retaining only process-lifetime hook residency required for safety.");
-            return godrays::render::ownsD3D11CreationImport() ||
-                godrays::render::ownsSunbeamsWorldFixHook();
+                "Verified retained Sunbeams world-projection ownership could not be acquired; retaining Bethesda's stock Sunbeams shader while continuing the independent renderer pipeline.");
         }
         if (!godrays::render::installStereoSubmissionHooks()) {
             godrays::logging::critical(
@@ -976,7 +979,9 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded with exact-identity retained Sunbeams eye-local and continuous stereo world-projection corrections, stereo depth reconstruction, stable native DFLight shadow projection, native weather/cell Godrays data, and a bounded offscreen dual-context GFSDK restoration probe.");
+            "FO4VR Godrays loaded: retainedWorldProjection={}, retainedStereoReplacement={}, stereo depth reconstruction, native DFLight shadow projection, weather/cell Godrays data, and bounded dual-context GFSDK restoration are initialized.",
+            sunbeamsWorldInstalled,
+            sunbeamsWorldInstalled);
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

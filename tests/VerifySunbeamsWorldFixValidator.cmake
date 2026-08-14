@@ -60,7 +60,7 @@ expect_rejection(
   "0x00D84FA0' is absent")
 
 string(REPLACE
-  "runtime::callTargets(writerCallsite, writerTarget)"
+  "observedCallTarget == writerTarget"
   "true"
   missing_target_source
   "${valid_source}")
@@ -69,7 +69,7 @@ expect_rejection(
   missing_target_source
   valid_model
   valid_loader
-  "callTargets(writerCallsite, writerTarget)")
+  "writerTarget' is absent")
 
 string(REPLACE
   "minimumBehindOffset = 1.5f"
@@ -96,8 +96,8 @@ expect_rejection(
   "captureSunbeamsProjectionEyes(input.eyes)")
 
 string(REPLACE
-  "        if (!godrays::render::installSunbeamsWorldFix())"
-  "        if (false)"
+  "godrays::render::installSunbeamsWorldFix()"
+  "true"
   missing_loader_install
   "${valid_loader}")
 expect_rejection(
@@ -106,3 +106,27 @@ expect_rejection(
   valid_model
   missing_loader_install
   "installSunbeamsWorldFix()")
+
+string(REPLACE
+  "setSunbeamsStereoFixEnabled(\n            sunbeamsWorldInstalled)"
+  "setSunbeamsStereoFixEnabled(true)"
+  unconditional_stereo_replacement
+  "${valid_loader}")
+expect_rejection(
+  unconditional_stereo_replacement
+  valid_source
+  valid_model
+  unconditional_stereo_replacement
+  "sunbeamsWorldInstalled)' is absent")
+
+string(REPLACE
+  "if (!sunbeamsWorldInstalled) {"
+  "if (!sunbeamsWorldInstalled) { return false;"
+  aborting_loader
+  "${valid_loader}")
+expect_rejection(
+  aborting_loader
+  valid_source
+  valid_model
+  aborting_loader
+  "identity rejection must not abort")
