@@ -75,6 +75,8 @@ function(godrays_verify_gfsdk_resource_probe
       "sceneInputsCopied"
       "observeGfsdkDFLightDrawCompletion("
       "dflightSceneDrawCompletions"
+      "dflightSceneDrawMethod"
+      "drawMethod"
       "context->OMGetRenderTargets("
       "state.dflightSceneReadbackPending"
       "dflightSceneCaptureCompleted"
@@ -283,7 +285,8 @@ function(godrays_verify_gfsdk_resource_probe
       "qualifiedImmediateDFLightDrawContext"
       "state->packetQualifiedForCurrentShader = false"
       "observeDFLightDrawCompletion("
-      "observeGfsdkDFLightDrawCompletion(context)"
+      "observeGfsdkDFLightDrawCompletion("
+      "static_cast<std::uint32_t>(method)"
       "std::scoped_lock lock(gfsdkDirectionalPassInputsMutex)")
     string(FIND "${dflight_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
@@ -341,11 +344,15 @@ function(godrays_verify_gfsdk_resource_probe
     "qualifiedImmediateDFLightDrawContext.load("
     dflight_draw_qualification_at)
   string(FIND "${dflight_draw_body}"
-    "observeGfsdkDFLightDrawCompletion(context);" dflight_capture_at)
+    "observeGfsdkDFLightDrawCompletion(" dflight_capture_at)
+  string(FIND "${dflight_draw_body}"
+    "static_cast<std::uint32_t>(method)" dflight_method_at)
   if(dflight_draw_qualification_at EQUAL -1 OR dflight_capture_at EQUAL -1 OR
-      dflight_capture_at LESS dflight_draw_qualification_at)
+      dflight_method_at EQUAL -1 OR
+      dflight_capture_at LESS dflight_draw_qualification_at OR
+      dflight_method_at LESS dflight_capture_at)
     message(FATAL_ERROR
-      "GFSDK resource probe regression: scene capture must follow exact post-draw DFLight context qualification")
+      "GFSDK resource probe regression: scene capture and draw-method identity must follow exact post-draw DFLight context qualification")
   endif()
 endfunction()
 

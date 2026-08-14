@@ -964,11 +964,12 @@ namespace godrays::render
                 snapshot.reportCompleted,
                 snapshot.reportQueueFailures);
             logging::info(
-                "DFLight scene-target capture: attempted={}, issued={}, completed={}, qualifiedDrawCompletions={}, mapAttempts={}, targets={}.",
+                "DFLight scene-target capture: attempted={}, issued={}, completed={}, qualifiedDrawCompletions={}, drawMethod={}, mapAttempts={}, targets={}.",
                 snapshot.dflightSceneCaptureAttempted,
                 snapshot.dflightSceneCaptureIssued,
                 snapshot.dflightSceneCaptureCompleted,
                 snapshot.dflightSceneDrawCompletions,
+                snapshot.dflightSceneDrawMethod,
                 snapshot.dflightSceneCaptureAttempts,
                 snapshot.dflightSceneTargetCount);
             for (std::size_t targetIndex = 0;
@@ -1408,7 +1409,8 @@ namespace godrays::render
     }
 
     void observeGfsdkDFLightDrawCompletion(
-        ID3D11DeviceContext* context) noexcept
+        ID3D11DeviceContext* context,
+        std::uint32_t drawMethod) noexcept
     {
         auto& state = resourceProbeState();
         if (!context) {
@@ -1434,6 +1436,7 @@ namespace godrays::render
 
         state.snapshot.dflightSceneCaptureAttempted = true;
         state.snapshot.dflightSceneDrawCompletions = drawCompletions;
+        state.snapshot.dflightSceneDrawMethod = drawMethod;
         state.snapshot.dflightSceneTargetCount =
             static_cast<std::uint32_t>(
                 state.dflightSceneTargetResources.size());

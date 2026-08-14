@@ -488,6 +488,23 @@ namespace
             shadow.lastEntries,
             shadow.lastCascadeMask,
             shadow.lastCascadeCount);
+        godrays::logging::info(
+            "DFLight instanced-draw snapshot [{}]: DrawIndexedInstanced=[installed={},owned={},implementations={},targets=0x{:X}/0x{:X},patches=0x{:X}/0x{:X}], DrawInstanced=[installed={},owned={},implementations={},targets=0x{:X}/0x{:X},patches=0x{:X}/0x{:X}].",
+            trigger ? trigger : "unknown",
+            shadow.drawIndexedInstancedDetourInstalled,
+            shadow.drawIndexedInstancedDetourOwned,
+            shadow.drawIndexedInstancedDetourCount,
+            shadow.drawIndexedInstancedTargets[0],
+            shadow.drawIndexedInstancedTargets[1],
+            shadow.drawIndexedInstancedPatches[0],
+            shadow.drawIndexedInstancedPatches[1],
+            shadow.drawInstancedDetourInstalled,
+            shadow.drawInstancedDetourOwned,
+            shadow.drawInstancedDetourCount,
+            shadow.drawInstancedTargets[0],
+            shadow.drawInstancedTargets[1],
+            shadow.drawInstancedPatches[0],
+            shadow.drawInstancedPatches[1]);
         for (std::uint32_t index = 0;
              index < shadow.uniqueResources;
              ++index) {
@@ -671,7 +688,11 @@ namespace
         }
         if ((shadow.drawIndexedDetourInstalled &&
                 !shadow.drawIndexedDetourOwned) ||
-            (shadow.drawDetourInstalled && !shadow.drawDetourOwned)) {
+            (shadow.drawDetourInstalled && !shadow.drawDetourOwned) ||
+            (shadow.drawIndexedInstancedDetourInstalled &&
+                !shadow.drawIndexedInstancedDetourOwned) ||
+            (shadow.drawInstancedDetourInstalled &&
+                !shadow.drawInstancedDetourOwned)) {
             godrays::logging::critical(
                 "DFLight draw detour ownership was lost after installation.");
         }

@@ -16,6 +16,14 @@ struct ID3D11SamplerState;
 
 namespace godrays::render
 {
+    enum class DFLightDrawMethod : std::uint32_t
+    {
+        drawIndexed = 1,
+        draw = 2,
+        drawIndexedInstanced = 3,
+        drawInstanced = 4
+    };
+
     struct GfsdkDirectionalPassAssembly;
     struct GfsdkLightDescAssembly;
     struct GfsdkViewerDescPair;
@@ -294,7 +302,8 @@ namespace godrays::render
         ID3D11DeviceContext* context,
         ID3D11PixelShader* shader) noexcept;
     void observeDFLightDrawCompletion(
-        ID3D11DeviceContext* context) noexcept;
+        ID3D11DeviceContext* context,
+        DFLightDrawMethod method) noexcept;
     [[nodiscard]] bool acquireDFLightGpuBoundShadowResource(
         DFLightGpuBindingSnapshot& binding,
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& output,

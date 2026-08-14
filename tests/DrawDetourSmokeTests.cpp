@@ -13,10 +13,16 @@ namespace
 {
     constexpr std::size_t drawIndexedVtableIndex = 12;
     constexpr std::size_t drawVtableIndex = 13;
+    constexpr std::size_t drawIndexedInstancedVtableIndex = 20;
+    constexpr std::size_t drawInstancedVtableIndex = 21;
 
     using DrawIndexed = void(STDMETHODCALLTYPE*)(
         ID3D11DeviceContext*, UINT, UINT, INT);
     using Draw = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT);
+    using DrawIndexedInstanced = void(STDMETHODCALLTYPE*)(
+        ID3D11DeviceContext*, UINT, UINT, UINT, INT, UINT);
+    using DrawInstanced = void(STDMETHODCALLTYPE*)(
+        ID3D11DeviceContext*, UINT, UINT, UINT, UINT);
     using Microsoft::WRL::ComPtr;
 
     template <class Function>
@@ -33,6 +39,13 @@ namespace
     std::size_t drawDetourCount{};
     std::array<std::atomic_uint64_t, 2> drawIndexedCalls{};
     std::array<std::atomic_uint64_t, 2> drawCalls{};
+    std::array<Detour<DrawIndexedInstanced>, 2>
+        drawIndexedInstancedDetours{};
+    std::size_t drawIndexedInstancedDetourCount{};
+    std::array<Detour<DrawInstanced>, 2> drawInstancedDetours{};
+    std::size_t drawInstancedDetourCount{};
+    std::array<std::atomic_uint64_t, 2> drawIndexedInstancedCalls{};
+    std::array<std::atomic_uint64_t, 2> drawInstancedCalls{};
 
     [[nodiscard]] void* targetFor(
         ID3D11DeviceContext* context,
@@ -99,6 +112,62 @@ namespace
             const auto type = context->GetType();
             if (type <= D3D11_DEVICE_CONTEXT_DEFERRED) {
                 drawCalls[type].fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    }
+
+    void STDMETHODCALLTYPE hookDrawIndexedInstanced(
+        ID3D11DeviceContext* context,
+        UINT indexCountPerInstance,
+        UINT instanceCount,
+        UINT startIndexLocation,
+        INT baseVertexLocation,
+        UINT startInstanceLocation) noexcept
+    {
+        if (const auto original = originalFor(
+                context,
+                drawIndexedInstancedDetours,
+                drawIndexedInstancedDetourCount,
+                drawIndexedInstancedVtableIndex)) {
+            original(
+                context,
+                indexCountPerInstance,
+                instanceCount,
+                startIndexLocation,
+                baseVertexLocation,
+                startInstanceLocation);
+            const auto type = context->GetType();
+            if (type <= D3D11_DEVICE_CONTEXT_DEFERRED) {
+                drawIndexedInstancedCalls[type].fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+        }
+    }
+
+    void STDMETHODCALLTYPE hookDrawInstanced(
+        ID3D11DeviceContext* context,
+        UINT vertexCountPerInstance,
+        UINT instanceCount,
+        UINT startVertexLocation,
+        UINT startInstanceLocation) noexcept
+    {
+        if (const auto original = originalFor(
+                context,
+                drawInstancedDetours,
+                drawInstancedDetourCount,
+                drawInstancedVtableIndex)) {
+            original(
+                context,
+                vertexCountPerInstance,
+                instanceCount,
+                startVertexLocation,
+                startInstanceLocation);
+            const auto type = context->GetType();
+            if (type <= D3D11_DEVICE_CONTEXT_DEFERRED) {
+                drawInstancedCalls[type].fetch_add(
+                    1,
+                    std::memory_order_relaxed);
             }
         }
     }
@@ -219,7 +288,17 @@ int main()
                 context,
                 drawVtableIndex,
                 drawDetours,
-                drawDetourCount)) {
+                drawDetourCount) ||
+            !discover(
+                context,
+                drawIndexedInstancedVtableIndex,
+                drawIndexedInstancedDetours,
+                drawIndexedInstancedDetourCount) ||
+            !discover(
+                context,
+                drawInstancedVtableIndex,
+                drawInstancedDetours,
+                drawInstancedDetourCount)) {
             return fail("live draw-method discovery failed");
         }
     }
@@ -232,7 +311,15 @@ int main()
         !createHooks(
             drawDetours,
             drawDetourCount,
-            reinterpret_cast<void*>(&hookDraw))) {
+            reinterpret_cast<void*>(&hookDraw)) ||
+        !createHooks(
+            drawIndexedInstancedDetours,
+            drawIndexedInstancedDetourCount,
+            reinterpret_cast<void*>(&hookDrawIndexedInstanced)) ||
+        !createHooks(
+            drawInstancedDetours,
+            drawInstancedDetourCount,
+            reinterpret_cast<void*>(&hookDrawInstanced))) {
         (void)MH_Uninitialize();
         return fail("draw detour creation failed");
     }
@@ -248,6 +335,17 @@ int main()
          ++index) {
         status = MH_QueueEnableHook(drawDetours[index].target);
     }
+    for (std::size_t index = 0;
+         index < drawIndexedInstancedDetourCount && status == MH_OK;
+         ++index) {
+        status = MH_QueueEnableHook(
+            drawIndexedInstancedDetours[index].target);
+    }
+    for (std::size_t index = 0;
+         index < drawInstancedDetourCount && status == MH_OK;
+         ++index) {
+        status = MH_QueueEnableHook(drawInstancedDetours[index].target);
+    }
     if (status == MH_OK) {
         status = MH_ApplyQueued();
     }
@@ -257,8 +355,12 @@ int main()
 
     immediateContext->DrawIndexed(3, 0, 0);
     immediateContext->Draw(3, 0);
+    immediateContext->DrawIndexedInstanced(3, 2, 0, 0, 0);
+    immediateContext->DrawInstanced(3, 2, 0, 0);
     deferredContext->DrawIndexed(3, 0, 0);
     deferredContext->Draw(3, 0);
+    deferredContext->DrawIndexedInstanced(3, 2, 0, 0, 0);
+    deferredContext->DrawInstanced(3, 2, 0, 0);
     ComPtr<ID3D11CommandList> commandList;
     const auto finishResult = deferredContext->FinishCommandList(
         FALSE,
@@ -276,9 +378,25 @@ int main()
             std::memory_order_relaxed) >= 1 &&
         drawCalls[D3D11_DEVICE_CONTEXT_DEFERRED].load(
             std::memory_order_relaxed) == 1 &&
+        drawIndexedInstancedCalls[D3D11_DEVICE_CONTEXT_IMMEDIATE].load(
+            std::memory_order_relaxed) >= 1 &&
+        drawIndexedInstancedCalls[D3D11_DEVICE_CONTEXT_DEFERRED].load(
+            std::memory_order_relaxed) == 1 &&
+        drawInstancedCalls[D3D11_DEVICE_CONTEXT_IMMEDIATE].load(
+            std::memory_order_relaxed) >= 1 &&
+        drawInstancedCalls[D3D11_DEVICE_CONTEXT_DEFERRED].load(
+            std::memory_order_relaxed) == 1 &&
         SUCCEEDED(finishResult) && commandList;
 
     bool cleanupSucceeded = true;
+    removeHooks(
+        drawInstancedDetours,
+        drawInstancedDetourCount,
+        cleanupSucceeded);
+    removeHooks(
+        drawIndexedInstancedDetours,
+        drawIndexedInstancedDetourCount,
+        cleanupSucceeded);
     removeHooks(drawDetours, drawDetourCount, cleanupSucceeded);
     removeHooks(
         drawIndexedDetours,

@@ -14,6 +14,8 @@ namespace godrays::render
     inline constexpr std::size_t pixelShaderBindDetourCapacity = 2;
     inline constexpr std::size_t drawIndexedDetourCapacity = 2;
     inline constexpr std::size_t drawDetourCapacity = 2;
+    inline constexpr std::size_t drawIndexedInstancedDetourCapacity = 2;
+    inline constexpr std::size_t drawInstancedDetourCapacity = 2;
     inline constexpr std::size_t directionalShadowSchedulingPathCount = 4;
 
     struct DirectionalShadowExecutorSnapshot
@@ -111,6 +113,10 @@ namespace godrays::render
         bool drawIndexedDetourOwned{};
         bool drawDetourInstalled{};
         bool drawDetourOwned{};
+        bool drawIndexedInstancedDetourInstalled{};
+        bool drawIndexedInstancedDetourOwned{};
+        bool drawInstancedDetourInstalled{};
+        bool drawInstancedDetourOwned{};
         bool deferredContextCovered{};
         bool correlationRearmed{};
         bool groupReadable{};
@@ -122,6 +128,8 @@ namespace godrays::render
         std::uint32_t pixelShaderBindDetourCount{};
         std::uint32_t drawIndexedDetourCount{};
         std::uint32_t drawDetourCount{};
+        std::uint32_t drawIndexedInstancedDetourCount{};
+        std::uint32_t drawInstancedDetourCount{};
         std::uintptr_t pixelShaderCreationTarget{};
         std::uintptr_t pixelShaderCreationPatch{};
         std::array<std::uintptr_t, outputMergerDetourCapacity>
@@ -148,6 +156,14 @@ namespace godrays::render
             drawTargets{};
         std::array<std::uintptr_t, drawDetourCapacity>
             drawPatches{};
+        std::array<std::uintptr_t, drawIndexedInstancedDetourCapacity>
+            drawIndexedInstancedTargets{};
+        std::array<std::uintptr_t, drawIndexedInstancedDetourCapacity>
+            drawIndexedInstancedPatches{};
+        std::array<std::uintptr_t, drawInstancedDetourCapacity>
+            drawInstancedTargets{};
+        std::array<std::uintptr_t, drawInstancedDetourCapacity>
+            drawInstancedPatches{};
         std::array<std::uintptr_t, directionalShadowCallsiteCount>
             callsites{};
         std::uint64_t hookInvocations{};

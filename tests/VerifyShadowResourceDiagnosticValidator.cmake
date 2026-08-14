@@ -251,6 +251,45 @@ if(draw_slot_validator_result EQUAL 0 OR
     "Shadow-resource validator did not specifically reject the wrong Draw vtable slot")
 endif()
 
+foreach(slot_contract IN ITEMS
+    "drawIndexedInstancedVtableIndex = 20|drawIndexedInstancedVtableIndex = 19|DrawIndexedInstanced"
+    "drawInstancedVtableIndex = 21|drawInstancedVtableIndex = 22|DrawInstanced")
+  string(REPLACE "|" ";" slot_contract_parts "${slot_contract}")
+  list(GET slot_contract_parts 0 expected_slot)
+  list(GET slot_contract_parts 1 invalid_slot)
+  list(GET slot_contract_parts 2 method_name)
+  string(REPLACE
+    "${expected_slot}"
+    "${invalid_slot}"
+    invalid_instanced_slot_source
+    "${valid_source}")
+  if(invalid_instanced_slot_source STREQUAL valid_source)
+    message(FATAL_ERROR
+      "Could not construct the wrong ${method_name} vtable-slot fixture")
+  endif()
+  set(unsafe_instanced_slot_fixture
+    "${VALIDATOR_WORK_DIR}/wrong_${method_name}_vtable_slot.cpp")
+  file(WRITE "${unsafe_instanced_slot_fixture}"
+    "${invalid_instanced_slot_source}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${unsafe_instanced_slot_fixture}"
+      "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+      -P "${VALIDATOR}"
+    RESULT_VARIABLE instanced_slot_validator_result
+    OUTPUT_VARIABLE instanced_slot_validator_output
+    ERROR_VARIABLE instanced_slot_validator_error)
+  string(REGEX REPLACE " =.*" "" instanced_slot_contract_name
+    "${expected_slot}")
+  string(FIND "${instanced_slot_validator_error}"
+    "${instanced_slot_contract_name}" expected_instanced_slot_rejection_at)
+  if(instanced_slot_validator_result EQUAL 0 OR
+      expected_instanced_slot_rejection_at EQUAL -1)
+    message(FATAL_ERROR
+      "Shadow-resource validator did not specifically reject the wrong ${method_name} vtable slot")
+  endif()
+endforeach()
+
 string(REPLACE
   "observeDFLightPixelShaderBinding(context, shader);"
   "removedExactPixelShaderBindingWitness(context, shader);"
@@ -262,8 +301,8 @@ if(invalid_shader_bind_witness_source STREQUAL valid_source)
 endif()
 
 string(REPLACE
-  "observeDFLightDrawCompletion(context);"
-  "removedDFLightDrawCompletion(context);"
+  "observeDFLightDrawCompletion("
+  "removedDFLightDrawCompletion("
   invalid_draw_witness_source
   "${valid_source}")
 if(invalid_draw_witness_source STREQUAL valid_source)

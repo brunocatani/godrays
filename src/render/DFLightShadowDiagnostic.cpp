@@ -4540,13 +4540,16 @@ namespace godrays::render
     }
 
     void observeDFLightDrawCompletion(
-        ID3D11DeviceContext* context) noexcept
+        ID3D11DeviceContext* context,
+        DFLightDrawMethod method) noexcept
     {
         if (!context || qualifiedImmediateDFLightDrawContext.load(
                             std::memory_order_acquire) != context) {
             return;
         }
-        observeGfsdkDFLightDrawCompletion(context);
+        observeGfsdkDFLightDrawCompletion(
+            context,
+            static_cast<std::uint32_t>(method));
     }
 
     bool acquireDFLightGpuBoundShadowResource(

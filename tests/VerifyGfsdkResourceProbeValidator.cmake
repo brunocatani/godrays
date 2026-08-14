@@ -382,11 +382,11 @@ expect_dflight_rejection(
   "acquireGfsdkDirectionalProbeInputs(")
 
 string(REPLACE
-  "observeGfsdkDFLightDrawCompletion(context);"
-  "removedGfsdkDFLightDrawCompletion(context);"
+  "observeGfsdkDFLightDrawCompletion("
+  "removedGfsdkDFLightDrawCompletion("
   missing_dflight_scene_capture
   "${valid_dflight}")
 expect_dflight_rejection(
   "missing_dflight_scene_capture"
   "${missing_dflight_scene_capture}"
-  "observeGfsdkDFLightDrawCompletion(context)")
+  "observeGfsdkDFLightDrawCompletion(")
