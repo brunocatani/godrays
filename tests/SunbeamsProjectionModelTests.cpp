@@ -1,5 +1,6 @@
 #include "render/SunbeamsProjectionModel.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -49,6 +50,14 @@ namespace
                    first.publishedLocalUv[1],
                    second.publishedLocalUv[1]);
     }
+
+    [[nodiscard]] float maximumPublishedOffset(
+        const godrays::render::SunbeamsProjectionResult& value) noexcept
+    {
+        return (std::max)(
+            std::fabs(value.publishedLocalUv[0] - 0.5f),
+            std::fabs(value.publishedLocalUv[1] - 0.5f));
+    }
 }
 
 int main()
@@ -58,7 +67,7 @@ int main()
     auto centered = perspectiveInput();
     centered.worldPosition = { 0.0f, 0.0f, 2.0f };
     const auto centeredResult = project(centered);
-    if (!centeredResult.valid ||
+    if (!centeredResult.valid || centeredResult.rearFacing ||
         !close(centeredResult.publishedLocalUv[0], 0.5f) ||
         !close(centeredResult.publishedLocalUv[1], 0.5f) ||
         !close(centeredResult.sourceWorldDirection[2], 1.0f)) {
@@ -69,7 +78,7 @@ int main()
     auto offscreen = perspectiveInput();
     offscreen.worldPosition = { 4.0f, 0.0f, 1.0f };
     const auto offscreenResult = project(offscreen);
-    if (!offscreenResult.valid ||
+    if (!offscreenResult.valid || offscreenResult.rearFacing ||
         !close(offscreenResult.publishedLocalUv[0], 2.5f) ||
         offscreenResult.publishedLocalUv[0] <= 1.0f) {
         std::cerr << "Forward off-screen direction was clamped early\n";
@@ -80,7 +89,7 @@ int main()
     stereo.worldPosition = { 1.0f, 0.0f, 2.0f };
     stereo.eyes[1].origin[0] = 0.2f;
     const auto stereoResult = project(stereo);
-    if (!stereoResult.valid ||
+    if (!stereoResult.valid || stereoResult.rearFacing ||
         !close(stereoResult.stereoCenterOrigin[0], 0.1f) ||
         !close(stereoResult.eyeLocalUv[0][0], 0.725f) ||
         !close(stereoResult.eyeLocalUv[1][0], 0.725f) ||
@@ -92,7 +101,8 @@ int main()
     auto front = perspectiveInput();
     front.worldPosition = { 1.0f, 0.5f, 2.0f };
     const auto frontResult = project(front);
-    if (!frontResult.valid ||
+    if (!frontResult.valid || frontResult.rearFacing ||
+        !frontResult.lineReferenceValid ||
         frontResult.negativeProjectiveW[0] ||
         !close(frontResult.publishedLocalUv[0], 0.75f) ||
         !close(frontResult.publishedLocalUv[1], 0.625f)) {
@@ -100,17 +110,28 @@ int main()
         return 4;
     }
 
-    auto antipode = perspectiveInput();
-    antipode.worldPosition = { -1.0f, -0.5f, -2.0f };
-    const auto antipodeResult = project(antipode);
-    if (!antipodeResult.valid ||
-        !antipodeResult.negativeProjectiveW[0] ||
-        !sameUv(frontResult, antipodeResult)) {
-        std::cerr << "Projective antipode changed the ray line\n";
+    auto rear = perspectiveInput();
+    rear.worldPosition = { -1.0f, -0.5f, -2.0f };
+    rear.rearLineReference = frontResult.stableLineDirection;
+    rear.rearLineReferenceValid = frontResult.lineReferenceValid;
+    const auto rearResult = project(rear);
+    if (!rearResult.valid || !rearResult.rearFacing ||
+        !rearResult.lineReferenceValid ||
+        !rearResult.negativeProjectiveW[0] ||
+        !close(rearResult.publishedLocalUv[0], 2.0f) ||
+        !close(rearResult.publishedLocalUv[1], 1.25f) ||
+        maximumPublishedOffset(rearResult) < 1.49999f ||
+        !close(
+            rearResult.eyeLocalUv[0][0],
+            rearResult.eyeLocalUv[1][0]) ||
+        !close(
+            rearResult.eyeLocalUv[0][1],
+            rearResult.eyeLocalUv[1][1])) {
+        std::cerr << "Rear direction did not use one strong endpoint\n";
         return 5;
     }
 
-    auto translated = stereo;
+    auto translated = rear;
     constexpr std::array<float, 3> translation{ 100.0f, -50.0f, 25.0f };
     for (std::size_t component = 0; component < translation.size();
          ++component) {
@@ -120,8 +141,9 @@ int main()
         }
     }
     const auto translatedResult = project(translated);
-    if (!translatedResult.valid || !sameUv(stereoResult, translatedResult)) {
-        std::cerr << "World translation changed the sun direction\n";
+    if (!translatedResult.valid || !translatedResult.rearFacing ||
+        !sameUv(rearResult, translatedResult)) {
+        std::cerr << "World translation changed the rear ray line\n";
         return 6;
     }
 
@@ -153,30 +175,65 @@ int main()
         return 8;
     }
 
+    auto firstSide = perspectiveInput();
+    firstSide.worldPosition = { 1.0e-3f, 0.0f, -1.0f };
+    firstSide.rearLineReference = { 1.0f, 0.0f };
+    firstSide.rearLineReferenceValid = true;
+    const auto firstSideResult = project(firstSide);
+    auto oppositeSide = firstSide;
+    oppositeSide.worldPosition[0] = -1.0e-3f;
+    oppositeSide.rearLineReference = firstSideResult.stableLineDirection;
+    const auto oppositeSideResult = project(oppositeSide);
+    if (!firstSideResult.valid || !oppositeSideResult.valid ||
+        !firstSideResult.rearFacing || !oppositeSideResult.rearFacing ||
+        !sameUv(firstSideResult, oppositeSideResult) ||
+        firstSideResult.stableLineDirection[0] < 0.999f ||
+        oppositeSideResult.stableLineDirection[0] < 0.999f) {
+        std::cerr << "Rear line changed origin across the antipodal seam\n";
+        return 9;
+    }
+
     auto positiveHorizon = perspectiveInput();
     positiveHorizon.worldPosition = { 1.0f, 0.0f, 1.0e-9f };
     auto negativeHorizon = positiveHorizon;
     negativeHorizon.worldPosition[2] = -1.0e-9f;
+    negativeHorizon.rearLineReference = { 1.0f, 0.0f };
+    negativeHorizon.rearLineReferenceValid = true;
     const auto positiveHorizonResult = project(positiveHorizon);
     const auto negativeHorizonResult = project(negativeHorizon);
     if (!positiveHorizonResult.valid || !negativeHorizonResult.valid ||
+        positiveHorizonResult.rearFacing ||
+        !negativeHorizonResult.rearFacing ||
         !close(positiveHorizonResult.publishedLocalUv[0], 8.5f) ||
-        !close(negativeHorizonResult.publishedLocalUv[0], -7.5f)) {
-        std::cerr << "Signed horizon crossing was not finite and bounded\n";
-        return 9;
+        !close(negativeHorizonResult.publishedLocalUv[0], 2.0f) ||
+        positiveHorizonResult.publishedLocalUv[0] <= 1.0f ||
+        negativeHorizonResult.publishedLocalUv[0] <= 1.0f) {
+        std::cerr << "Horizon crossing did not remain on one ray side\n";
+        return 10;
+    }
+
+    auto exactRear = perspectiveInput();
+    exactRear.worldPosition = { 0.0f, 0.0f, -2.0f };
+    const auto exactRearResult = project(exactRear);
+    if (!exactRearResult.valid || !exactRearResult.rearFacing ||
+        !exactRearResult.lineReferenceValid ||
+        !close(exactRearResult.publishedLocalUv[0], 2.0f) ||
+        !close(exactRearResult.publishedLocalUv[1], 0.5f)) {
+        std::cerr << "First-frame exact rear fallback was not deterministic\n";
+        return 11;
     }
 
     auto coincident = perspectiveInput();
     if (project(coincident).valid) {
         std::cerr << "Zero-length world direction was accepted\n";
-        return 10;
+        return 12;
     }
     auto invalid = perspectiveInput();
     invalid.worldPosition[0] =
         (std::numeric_limits<float>::quiet_NaN)();
     if (project(invalid).valid) {
         std::cerr << "Non-finite source was accepted\n";
-        return 11;
+        return 13;
     }
     return 0;
 }

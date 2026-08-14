@@ -8,6 +8,7 @@
 #include "support/Logger.h"
 
 #include <array>
+#include <bit>
 #include <cstring>
 
 namespace godrays::render
@@ -25,6 +26,7 @@ namespace godrays::render
         constexpr std::uintptr_t sunbeamsAvailabilityRva = 0x0689AC94;
         constexpr std::uintptr_t sunbeamsPositionRva = 0x0689AC98;
         constexpr std::uintptr_t sunbeamsGlareColorRva = 0x0689ACA0;
+        constexpr std::uint32_t sustainedRearReportFrameCount = 60;
 
         constexpr std::array<std::uint8_t, 20> sunbeamsWriterIdentity{
             0x48, 0x83, 0xEC, 0x48,
@@ -42,12 +44,104 @@ namespace godrays::render
         std::atomic<std::uint64_t> overrides{};
         std::atomic<std::uint64_t> rejectedSources{};
         std::atomic<std::uint64_t> rejectedProjections{};
+        std::atomic<std::uint64_t> rearLineReferenceBits{};
+        std::atomic<std::uint32_t> rearFrameStreak{};
+        std::atomic<bool> sustainedRearReportQueued{};
+        std::atomic<bool> sustainedRearReportCompleted{};
+        std::atomic<std::uint64_t> sustainedRearReportQueueFailures{};
         std::uintptr_t moduleBase{};
         std::uintptr_t writerTailBranch{};
         std::uintptr_t writerTarget{};
         SunbeamsWriter originalWriter{};
         runtime::ExecutableBranchPatch branchPatch;
         SunbeamsWorldFixSnapshot latestSnapshot{};
+
+        [[nodiscard]] std::uint64_t packLineDirection(
+            const std::array<float, 2>& direction) noexcept
+        {
+            const auto first = std::bit_cast<std::uint32_t>(direction[0]);
+            const auto second = std::bit_cast<std::uint32_t>(direction[1]);
+            return static_cast<std::uint64_t>(first) |
+                (static_cast<std::uint64_t>(second) << 32);
+        }
+
+        [[nodiscard]] bool loadRearLineReference(
+            std::array<float, 2>& direction) noexcept
+        {
+            const auto packed = rearLineReferenceBits.load(
+                std::memory_order_acquire);
+            if (packed == 0) {
+                direction = {};
+                return false;
+            }
+            direction = {
+                std::bit_cast<float>(
+                    static_cast<std::uint32_t>(packed)),
+                std::bit_cast<float>(
+                    static_cast<std::uint32_t>(packed >> 32))
+            };
+            return sunbeams_projection_model::finiteValues(
+                direction.data(),
+                direction.size());
+        }
+
+        DWORD WINAPI reportSustainedRearProjection(void*) noexcept
+        {
+            sustainedRearReportCompleted.store(
+                true,
+                std::memory_order_release);
+            const auto snapshot = sunbeamsWorldFixSnapshot();
+            logging::info(
+                "Retained Sunbeams sustained-rear projection: rear={}, frames={}, world=[{},{},{}], center=[{},{},{}], worldDirection=[{},{},{}], lineDirection=[{},{}], projectiveW=[shared={},eye0={},eye1={}], negativeW=[{},{}], eyeUv=[[{},{}],[{},{}]], publishedUv=[{},{}].",
+                snapshot.rearFacing,
+                snapshot.rearFrameStreak,
+                snapshot.sourceWorldPosition[0],
+                snapshot.sourceWorldPosition[1],
+                snapshot.sourceWorldPosition[2],
+                snapshot.stereoCenterOrigin[0],
+                snapshot.stereoCenterOrigin[1],
+                snapshot.stereoCenterOrigin[2],
+                snapshot.sourceWorldDirection[0],
+                snapshot.sourceWorldDirection[1],
+                snapshot.sourceWorldDirection[2],
+                snapshot.stableLineDirection[0],
+                snapshot.stableLineDirection[1],
+                snapshot.sharedProjectiveW,
+                snapshot.eyeProjectiveW[0],
+                snapshot.eyeProjectiveW[1],
+                snapshot.negativeProjectiveW[0],
+                snapshot.negativeProjectiveW[1],
+                snapshot.eyeLocalUv[0][0],
+                snapshot.eyeLocalUv[0][1],
+                snapshot.eyeLocalUv[1][0],
+                snapshot.eyeLocalUv[1][1],
+                snapshot.publishedLocalUv[0],
+                snapshot.publishedLocalUv[1]);
+            return 0;
+        }
+
+        void queueSustainedRearProjectionReport() noexcept
+        {
+            bool expected = false;
+            if (!sustainedRearReportQueued.compare_exchange_strong(
+                    expected,
+                    true,
+                    std::memory_order_acq_rel,
+                    std::memory_order_relaxed)) {
+                return;
+            }
+            if (!QueueUserWorkItem(
+                    reportSustainedRearProjection,
+                    nullptr,
+                    WT_EXECUTEDEFAULT)) {
+                sustainedRearReportQueueFailures.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                sustainedRearReportQueued.store(
+                    false,
+                    std::memory_order_release);
+            }
+        }
 
         [[nodiscard]] bool validRendererState(
             const void* rendererState) noexcept
@@ -142,26 +236,54 @@ namespace godrays::render
                 reinterpret_cast<volatile char*>(effectEnabled),
                 1);
 
-            std::unique_lock snapshotLock(
-                snapshotMutex,
-                std::try_to_lock);
-            if (snapshotLock.owns_lock()) {
-                latestSnapshot.sourceValid = true;
-                latestSnapshot.projectionValid = true;
-                latestSnapshot.sourceWorldPosition = worldPosition;
-                latestSnapshot.stereoCenterOrigin =
-                    projection.stereoCenterOrigin;
-                latestSnapshot.sourceWorldDirection =
-                    projection.sourceWorldDirection;
-                latestSnapshot.eyeProjectiveW =
-                    projection.eyeProjectiveW;
-                latestSnapshot.negativeProjectiveW =
-                    projection.negativeProjectiveW;
-                latestSnapshot.eyeLocalUv = projection.eyeLocalUv;
-                latestSnapshot.publishedLocalUv =
-                    projection.publishedLocalUv;
+            if (projection.lineReferenceValid) {
+                rearLineReferenceBits.store(
+                    packLineDirection(projection.stableLineDirection),
+                    std::memory_order_release);
+            }
+
+            bool snapshotPublished{};
+            {
+                std::unique_lock snapshotLock(
+                    snapshotMutex,
+                    std::try_to_lock);
+                if (snapshotLock.owns_lock()) {
+                    latestSnapshot.sourceValid = true;
+                    latestSnapshot.projectionValid = true;
+                    latestSnapshot.rearFacing = projection.rearFacing;
+                    latestSnapshot.lineReferenceValid =
+                        projection.lineReferenceValid;
+                    latestSnapshot.sharedProjectiveW =
+                        projection.sharedProjectiveW;
+                    latestSnapshot.sourceWorldPosition = worldPosition;
+                    latestSnapshot.stereoCenterOrigin =
+                        projection.stereoCenterOrigin;
+                    latestSnapshot.sourceWorldDirection =
+                        projection.sourceWorldDirection;
+                    latestSnapshot.stableLineDirection =
+                        projection.stableLineDirection;
+                    latestSnapshot.eyeProjectiveW =
+                        projection.eyeProjectiveW;
+                    latestSnapshot.negativeProjectiveW =
+                        projection.negativeProjectiveW;
+                    latestSnapshot.eyeLocalUv = projection.eyeLocalUv;
+                    latestSnapshot.publishedLocalUv =
+                        projection.publishedLocalUv;
+                    snapshotPublished = true;
+                }
             }
             overrides.fetch_add(1, std::memory_order_relaxed);
+            if (projection.rearFacing) {
+                const auto frames = rearFrameStreak.fetch_add(
+                    1,
+                    std::memory_order_relaxed) + 1;
+                if (snapshotPublished &&
+                    frames >= sustainedRearReportFrameCount) {
+                    queueSustainedRearProjectionReport();
+                }
+            } else {
+                rearFrameStreak.store(0, std::memory_order_relaxed);
+            }
         }
 
         void hookSunbeamsWriter(void* rendererState) noexcept
@@ -204,6 +326,8 @@ namespace godrays::render
             SunbeamsProjectionInput input{
                 .worldPosition = worldPosition
             };
+            input.rearLineReferenceValid = loadRearLineReference(
+                input.rearLineReference);
             if (!captureSunbeamsProjectionEyes(input.eyes)) {
                 std::unique_lock snapshotLock(
                     snapshotMutex,
@@ -374,6 +498,15 @@ namespace godrays::render
             std::memory_order_relaxed);
         result.rejectedProjections = rejectedProjections.load(
             std::memory_order_relaxed);
+        result.rearFrameStreak = rearFrameStreak.load(
+            std::memory_order_relaxed);
+        result.sustainedRearReportQueued =
+            sustainedRearReportQueued.load(std::memory_order_acquire);
+        result.sustainedRearReportCompleted =
+            sustainedRearReportCompleted.load(std::memory_order_acquire);
+        result.sustainedRearReportQueueFailures =
+            sustainedRearReportQueueFailures.load(
+                std::memory_order_relaxed);
         return result;
     }
 }

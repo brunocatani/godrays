@@ -18,14 +18,20 @@ namespace godrays::render
     {
         std::array<float, 3> worldPosition{};
         std::array<SunbeamsProjectionEye, 2> eyes{};
+        std::array<float, 2> rearLineReference{};
+        bool rearLineReferenceValid{};
     };
 
     struct SunbeamsProjectionResult final
     {
         bool valid{};
+        bool rearFacing{};
+        bool lineReferenceValid{};
         std::array<bool, 2> negativeProjectiveW{};
+        float sharedProjectiveW{};
         std::array<float, 3> stereoCenterOrigin{};
         std::array<float, 3> sourceWorldDirection{};
+        std::array<float, 2> stableLineDirection{};
         std::array<float, 2> eyeProjectiveW{};
         std::array<std::array<float, 2>, 2> eyeLocalUv{};
         std::array<float, 2> publishedLocalUv{};
@@ -34,8 +40,10 @@ namespace godrays::render
     namespace sunbeams_projection_model
     {
         inline constexpr float minimumProjectionDenominator = 1.0e-4f;
+        inline constexpr float minimumRearComponentOffset = 1.5f;
         inline constexpr float maximumProjectionOffset = 8.0f;
         inline constexpr float minimumWorldDirectionMagnitude = 1.0e-5f;
+        inline constexpr float minimumLineDirectionMagnitude = 1.0e-5f;
         inline constexpr float maximumInputMagnitude = 1.0e8f;
         inline constexpr float homogeneousDirectionW = 0.0f;
 
@@ -52,6 +60,23 @@ namespace godrays::render
                     return false;
                 }
             }
+            return true;
+        }
+
+        [[nodiscard]] inline bool normalizeLineDirection(
+            const std::array<float, 2>& candidate,
+            std::array<float, 2>& output) noexcept
+        {
+            const auto magnitude = std::hypot(candidate[0], candidate[1]);
+            if (!std::isfinite(magnitude) ||
+                magnitude < minimumLineDirectionMagnitude) {
+                output = {};
+                return false;
+            }
+            output = {
+                candidate[0] / magnitude,
+                candidate[1] / magnitude
+            };
             return true;
         }
 
@@ -75,7 +100,11 @@ namespace godrays::render
             SunbeamsProjectionResult result;
             if (!finiteValues(
                     input.worldPosition.data(),
-                    input.worldPosition.size())) {
+                    input.worldPosition.size()) ||
+                (input.rearLineReferenceValid &&
+                    !finiteValues(
+                        input.rearLineReference.data(),
+                        input.rearLineReference.size()))) {
                 return result;
             }
 
@@ -119,6 +148,7 @@ namespace godrays::render
                 result.sourceWorldDirection[2],
                 homogeneousDirectionW
             };
+            std::array<std::array<float, 4>, 2> clipPositions{};
             for (std::size_t eyeIndex = 0;
                  eyeIndex < input.eyes.size();
                  ++eyeIndex) {
@@ -126,47 +156,123 @@ namespace godrays::render
                 const auto viewDirection = transformRowVector(
                     worldDirection,
                     eye.view);
-                const auto clipPosition = transformRowVector(
+                clipPositions[eyeIndex] = transformRowVector(
                     viewDirection,
                     eye.projection);
-                if (!finiteValues(clipPosition.data(), clipPosition.size())) {
+                if (!finiteValues(
+                        clipPositions[eyeIndex].data(),
+                        clipPositions[eyeIndex].size())) {
                     return {};
                 }
-
-                result.eyeProjectiveW[eyeIndex] = clipPosition[3];
+                result.eyeProjectiveW[eyeIndex] =
+                    clipPositions[eyeIndex][3];
                 result.negativeProjectiveW[eyeIndex] =
-                    std::signbit(clipPosition[3]);
-                const auto denominator = std::copysign(
-                    (std::max)(
+                    std::signbit(clipPositions[eyeIndex][3]);
+            }
+
+            result.sharedProjectiveW =
+                (result.eyeProjectiveW[0] +
+                    result.eyeProjectiveW[1]) *
+                0.5f;
+            result.rearFacing = result.sharedProjectiveW < 0.0f;
+            if (result.rearFacing) {
+                const std::array<float, 2> candidate{
+                    (clipPositions[0][0] + clipPositions[1][0]) * 0.5f,
+                    (clipPositions[0][1] + clipPositions[1][1]) * 0.5f
+                };
+                std::array<float, 2> candidateDirection{};
+                auto candidateValid = normalizeLineDirection(
+                    candidate,
+                    candidateDirection);
+                std::array<float, 2> referenceDirection{};
+                const auto referenceValid =
+                    input.rearLineReferenceValid &&
+                    normalizeLineDirection(
+                        input.rearLineReference,
+                        referenceDirection);
+                if (!candidateValid) {
+                    candidateDirection = referenceValid ?
+                        referenceDirection :
+                        std::array<float, 2>{ 1.0f, 0.0f };
+                    candidateValid = true;
+                } else if (referenceValid) {
+                    const auto candidateDotReference =
+                        candidateDirection[0] * referenceDirection[0] +
+                        candidateDirection[1] * referenceDirection[1];
+                    if (candidateDotReference < 0.0f) {
+                        candidateDirection[0] = -candidateDirection[0];
+                        candidateDirection[1] = -candidateDirection[1];
+                    }
+                }
+
+                result.stableLineDirection = candidateDirection;
+                result.lineReferenceValid = candidateValid;
+                const auto maximumDirectionComponent = (std::max)(
+                    std::fabs(candidateDirection[0]),
+                    std::fabs(candidateDirection[1]));
+                const auto rearScale = minimumRearComponentOffset /
+                    maximumDirectionComponent;
+                const std::array<float, 2> rearOffset{
+                    candidateDirection[0] * rearScale,
+                    candidateDirection[1] * rearScale
+                };
+                for (std::size_t eyeIndex = 0;
+                     eyeIndex < result.eyeLocalUv.size();
+                     ++eyeIndex) {
+                    result.eyeLocalUv[eyeIndex] = {
+                        0.5f + rearOffset[0],
+                        0.5f + rearOffset[1]
+                    };
+                }
+                result.publishedLocalUv = result.eyeLocalUv[0];
+            } else {
+                std::array<float, 2> accumulatedLineDirection{};
+                for (std::size_t eyeIndex = 0;
+                     eyeIndex < input.eyes.size();
+                     ++eyeIndex) {
+                    const auto& clipPosition = clipPositions[eyeIndex];
+                    const auto denominator = (std::max)(
                         std::fabs(clipPosition[3]),
-                        minimumProjectionDenominator),
-                    clipPosition[3]);
-                std::array<float, 2> offset{
-                    0.5f * clipPosition[0] / denominator,
-                    0.5f * clipPosition[1] / denominator
-                };
-                if (!finiteValues(offset.data(), offset.size())) {
-                    return {};
-                }
+                        minimumProjectionDenominator);
+                    std::array<float, 2> offset{
+                        0.5f * clipPosition[0] / denominator,
+                        0.5f * clipPosition[1] / denominator
+                    };
+                    if (!finiteValues(offset.data(), offset.size())) {
+                        return {};
+                    }
 
-                const auto maximumComponent = (std::max)(
-                    std::fabs(offset[0]),
-                    std::fabs(offset[1]));
-                if (maximumComponent > maximumProjectionOffset) {
-                    const auto scale = maximumProjectionOffset /
-                        maximumComponent;
-                    offset[0] *= scale;
-                    offset[1] *= scale;
-                }
+                    const auto maximumComponent = (std::max)(
+                        std::fabs(offset[0]),
+                        std::fabs(offset[1]));
+                    if (maximumComponent > maximumProjectionOffset) {
+                        const auto scale = maximumProjectionOffset /
+                            maximumComponent;
+                        offset[0] *= scale;
+                        offset[1] *= scale;
+                    }
 
-                result.eyeLocalUv[eyeIndex] = {
-                    0.5f + offset[0],
-                    0.5f + offset[1]
-                };
-                result.publishedLocalUv[0] +=
-                    result.eyeLocalUv[eyeIndex][0] * 0.5f;
-                result.publishedLocalUv[1] +=
-                    result.eyeLocalUv[eyeIndex][1] * 0.5f;
+                    result.eyeLocalUv[eyeIndex] = {
+                        0.5f + offset[0],
+                        0.5f + offset[1]
+                    };
+                    result.publishedLocalUv[0] +=
+                        result.eyeLocalUv[eyeIndex][0] * 0.5f;
+                    result.publishedLocalUv[1] +=
+                        result.eyeLocalUv[eyeIndex][1] * 0.5f;
+                    std::array<float, 2> eyeLineDirection{};
+                    if (normalizeLineDirection(
+                            offset,
+                            eyeLineDirection)) {
+                        accumulatedLineDirection[0] +=
+                            eyeLineDirection[0];
+                        accumulatedLineDirection[1] +=
+                            eyeLineDirection[1];
+                    }
+                }
+                result.lineReferenceValid = normalizeLineDirection(
+                    accumulatedLineDirection,
+                    result.stableLineDirection);
             }
 
             result.valid = finiteValues(

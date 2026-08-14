@@ -29,6 +29,7 @@ function(godrays_verify_sunbeams_world_fix
       "sunbeamsAvailabilityRva = 0x0689AC94"
       "sunbeamsPositionRva = 0x0689AC98"
       "sunbeamsGlareColorRva = 0x0689ACA0"
+      "sustainedRearReportFrameCount = 60"
       "std::array<std::uint8_t, 20> sunbeamsWriterIdentity"
       "0x48, 0x83, 0xEC, 0x48"
       "sourceNode + 0xA0"
@@ -46,12 +47,20 @@ function(godrays_verify_sunbeams_world_fix
       "branchPatch.rollback()"
       "SunbeamsProjectionInput input{"
       ".worldPosition = worldPosition"
+      "input.rearLineReferenceValid = loadRearLineReference("
       "captureSunbeamsProjectionEyes(input.eyes)"
       "sunbeams_projection_model::project(input)"
+      "rearLineReferenceBits.store("
+      "packLineDirection(projection.stableLineDirection)"
       "latestSnapshot.sourceWorldDirection ="
       "projection.sourceWorldDirection"
+      "latestSnapshot.stableLineDirection ="
+      "projection.stableLineDirection"
       "latestSnapshot.eyeProjectiveW ="
       "projection.eyeProjectiveW"
+      "sustainedRearReportQueued.compare_exchange_strong("
+      "QueueUserWorkItem("
+      "reportSustainedRearProjection"
       "InterlockedExchange8("
       "std::try_to_lock"
       "ownsSunbeamsWorldFixHook()")
@@ -65,8 +74,10 @@ function(godrays_verify_sunbeams_world_fix
 
   foreach(required_model_text IN ITEMS
       "minimumProjectionDenominator = 1.0e-4f"
+      "minimumRearComponentOffset = 1.5f"
       "maximumProjectionOffset = 8.0f"
       "minimumWorldDirectionMagnitude = 1.0e-5f"
+      "minimumLineDirectionMagnitude = 1.0e-5f"
       "homogeneousDirectionW = 0.0f"
       "result.stereoCenterOrigin[component] ="
       "input.eyes[0].origin[component] +"
@@ -76,8 +87,13 @@ function(godrays_verify_sunbeams_world_fix
       "const std::array<float, 4> worldDirection"
       "homogeneousDirectionW"
       "transformRowVector("
-      "result.eyeProjectiveW[eyeIndex] = clipPosition[3]"
-      "std::copysign("
+      "result.eyeProjectiveW[eyeIndex] ="
+      "result.sharedProjectiveW ="
+      "result.rearFacing = result.sharedProjectiveW < 0.0f"
+      "input.rearLineReferenceValid &&"
+      "candidateDotReference < 0.0f"
+      "minimumRearComponentOffset /"
+      "result.publishedLocalUv = result.eyeLocalUv[0]"
       "std::fabs(clipPosition[3])"
       "maximumComponent > maximumProjectionOffset"
       "result.publishedLocalUv[0] +=")
@@ -176,7 +192,8 @@ function(godrays_verify_sunbeams_world_fix
       "sourceBehindCamera"
       "minimumBehindOffset"
       "cameraRelativePosition"
-      "input.worldPosition[0] - eye.origin[0]")
+      "input.worldPosition[0] - eye.origin[0]"
+      "std::copysign(")
     string(FIND "${model_source}" "${forbidden_model_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

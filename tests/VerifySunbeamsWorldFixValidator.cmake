@@ -108,16 +108,40 @@ expect_rejection(
   "input.eyes[1].origin")
 
 string(REPLACE
-  "std::copysign("
-  "std::fabs("
-  unsigned_denominator_model
+  "minimumRearComponentOffset = 1.5f"
+  "minimumRearComponentOffset = 0.0f"
+  weak_rear_endpoint_model
   "${valid_model}")
 expect_rejection(
-  unsigned_projective_denominator
+  weak_rear_endpoint
   valid_source
-  unsigned_denominator_model
+  weak_rear_endpoint_model
   valid_loader
-  "std::copysign")
+  "minimumRearComponentOffset")
+
+string(REPLACE
+  "candidateDotReference < 0.0f"
+  "candidateDotReference > 0.0f"
+  discontinuous_rear_line_model
+  "${valid_model}")
+expect_rejection(
+  discontinuous_rear_line
+  valid_source
+  discontinuous_rear_line_model
+  valid_loader
+  "candidateDotReference")
+
+string(REPLACE
+  "sustainedRearReportFrameCount = 60"
+  "sustainedRearReportFrameCount = 1"
+  immediate_rear_report_source
+  "${valid_source}")
+expect_rejection(
+  immediate_rear_report
+  immediate_rear_report_source
+  valid_model
+  valid_loader
+  "sustainedRearReportFrameCount")
 
 set(stale_point_model
   "${valid_model}\n// cameraRelativePosition")
