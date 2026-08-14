@@ -101,7 +101,24 @@ namespace godrays::render
             std::array<float, 2> stereoDeterminant{};
         };
 
+        struct PredecessorTransitionSnapshot
+        {
+            std::uintptr_t context{};
+            std::uintptr_t previousPixelShader{};
+            std::uintptr_t nextPixelShader{};
+            std::uint32_t shaderResourceMask{};
+            std::uint32_t renderTargetMask{};
+            std::array<TextureSnapshot, shaderResourceSlots>
+                shaderResources{};
+            std::array<TextureSnapshot, renderTargetSlots> renderTargets{};
+            TextureSnapshot depthStencil{};
+            std::array<ViewportSnapshot, viewportSlots> viewports{};
+            std::uint32_t viewportCount{};
+        };
+
         std::atomic<ID3D11DeviceContext*> activeContext{};
+        std::atomic<bool> predecessorCaptureStarted{};
+        std::atomic<bool> predecessorCaptureCompleted{};
         std::atomic<bool> captureAttempted{};
         std::atomic<bool> captureStarted{};
         std::atomic<bool> captureCompleted{};
@@ -111,6 +128,7 @@ namespace godrays::render
         std::atomic<std::uint64_t> exactBindings{};
         std::atomic<std::uint64_t> qualifyingDraws{};
         std::atomic<std::uint64_t> reportQueueFailures{};
+        PredecessorTransitionSnapshot predecessorTransition{};
         ExactDrawSnapshot exactDraw{};
 
         [[nodiscard]] const char* drawMethodName(
@@ -225,8 +243,216 @@ namespace godrays::render
             describeResource(resource.Get(), output);
         }
 
+        void captureShaderResources(
+            ID3D11DeviceContext* context,
+            std::array<TextureSnapshot, shaderResourceSlots>& output,
+            std::uint32_t& mask) noexcept
+        {
+            std::array<ID3D11ShaderResourceView*, shaderResourceSlots>
+                rawResources{};
+            context->PSGetShaderResources(
+                0,
+                static_cast<UINT>(rawResources.size()),
+                rawResources.data());
+            for (std::size_t slot = 0;
+                 slot < rawResources.size();
+                 ++slot) {
+                ComPtr<ID3D11ShaderResourceView> resource;
+                resource.Attach(rawResources[slot]);
+                describeShaderResource(resource.Get(), output[slot]);
+                if (resource) {
+                    mask |= 1u << slot;
+                }
+            }
+        }
+
+        void captureRenderTargets(
+            ID3D11DeviceContext* context,
+            std::array<TextureSnapshot, renderTargetSlots>& output,
+            std::uint32_t& mask,
+            TextureSnapshot& depthStencil) noexcept
+        {
+            std::array<ID3D11RenderTargetView*, renderTargetSlots>
+                rawTargets{};
+            ID3D11DepthStencilView* rawDepth{};
+            context->OMGetRenderTargets(
+                static_cast<UINT>(rawTargets.size()),
+                rawTargets.data(),
+                &rawDepth);
+            for (std::size_t slot = 0; slot < rawTargets.size(); ++slot) {
+                ComPtr<ID3D11RenderTargetView> target;
+                target.Attach(rawTargets[slot]);
+                describeRenderTarget(target.Get(), output[slot]);
+                if (target) {
+                    mask |= 1u << slot;
+                }
+            }
+            ComPtr<ID3D11DepthStencilView> depth;
+            depth.Attach(rawDepth);
+            describeDepthStencil(depth.Get(), depthStencil);
+        }
+
+        void captureViewports(
+            ID3D11DeviceContext* context,
+            std::array<ViewportSnapshot, viewportSlots>& output,
+            std::uint32_t& outputCount) noexcept
+        {
+            std::array<D3D11_VIEWPORT, viewportSlots> viewports{};
+            UINT viewportCount = static_cast<UINT>(viewports.size());
+            context->RSGetViewports(&viewportCount, viewports.data());
+            outputCount = (std::min)(
+                viewportCount,
+                static_cast<UINT>(output.size()));
+            for (std::size_t index = 0; index < outputCount; ++index) {
+                output[index] = {
+                    viewports[index].TopLeftX,
+                    viewports[index].TopLeftY,
+                    viewports[index].Width,
+                    viewports[index].Height,
+                    viewports[index].MinDepth,
+                    viewports[index].MaxDepth
+                };
+            }
+        }
+
+        [[nodiscard]] std::int32_t matchingResourceSlot(
+            const std::array<TextureSnapshot, renderTargetSlots>& candidates,
+            const std::uintptr_t resource) noexcept
+        {
+            if (resource == 0) {
+                return -1;
+            }
+            for (std::size_t slot = 0; slot < candidates.size(); ++slot) {
+                if (candidates[slot].resource == resource) {
+                    return static_cast<std::int32_t>(slot);
+                }
+            }
+            return -1;
+        }
+
+        [[nodiscard]] std::int32_t matchingResourceSlot(
+            const std::array<TextureSnapshot, shaderResourceSlots>& candidates,
+            const std::uintptr_t resource) noexcept
+        {
+            if (resource == 0) {
+                return -1;
+            }
+            for (std::size_t slot = 0; slot < candidates.size(); ++slot) {
+                if (candidates[slot].resource == resource) {
+                    return static_cast<std::int32_t>(slot);
+                }
+            }
+            return -1;
+        }
+
         DWORD WINAPI reportExactSunbeamsDraw(void*) noexcept
         {
+            const auto predecessorCaptured =
+                predecessorCaptureCompleted.load(std::memory_order_acquire);
+            const auto finalDepthIntermediate =
+                exactDraw.shaderResources[1].resource;
+            const auto predecessorOutputMatch = predecessorCaptured ?
+                matchingResourceSlot(
+                    predecessorTransition.renderTargets,
+                    finalDepthIntermediate) :
+                -1;
+            const auto predecessorInputMatch = predecessorCaptured ?
+                matchingResourceSlot(
+                    predecessorTransition.shaderResources,
+                    finalDepthIntermediate) :
+                -1;
+            logging::info(
+                "Retained Sunbeams predecessor transition: captured={}, context=0x{:X}, previousShader=0x{:X}, nextShader=0x{:X}, srvMask=0x{:04X}, rtMask=0x{:X}, viewports={}, finalT1Resource=0x{:X}, outputMatchRT={}, inputMatchSRV={}.",
+                predecessorCaptured,
+                predecessorTransition.context,
+                predecessorTransition.previousPixelShader,
+                predecessorTransition.nextPixelShader,
+                predecessorTransition.shaderResourceMask,
+                predecessorTransition.renderTargetMask,
+                predecessorTransition.viewportCount,
+                finalDepthIntermediate,
+                predecessorOutputMatch,
+                predecessorInputMatch);
+            if (predecessorCaptured) {
+                for (std::size_t slot = 0;
+                     slot < predecessorTransition.shaderResources.size();
+                     ++slot) {
+                    const auto& resource =
+                        predecessorTransition.shaderResources[slot];
+                    if (!resource.bound) {
+                        continue;
+                    }
+                    logging::info(
+                        "Retained Sunbeams predecessor PS SRV t{}: view=0x{:X}, viewFormat={}, viewDimension={}, resource=0x{:X}, resourceDimension={}, texture2D={}, size={}x{}, mips={}, array={}, resourceFormat={}, samples={}, bind=0x{:X}, misc=0x{:X}.",
+                        slot,
+                        resource.view,
+                        resource.viewFormat,
+                        resource.viewDimension,
+                        resource.resource,
+                        resource.resourceDimension,
+                        resource.texture2D,
+                        resource.width,
+                        resource.height,
+                        resource.mipLevels,
+                        resource.arraySize,
+                        resource.resourceFormat,
+                        resource.sampleCount,
+                        resource.bindFlags,
+                        resource.miscFlags);
+                }
+                for (std::size_t slot = 0;
+                     slot < predecessorTransition.renderTargets.size();
+                     ++slot) {
+                    const auto& target =
+                        predecessorTransition.renderTargets[slot];
+                    if (!target.bound) {
+                        continue;
+                    }
+                    logging::info(
+                        "Retained Sunbeams predecessor OM RT{}: view=0x{:X}, viewFormat={}, viewDimension={}, resource=0x{:X}, texture2D={}, size={}x{}, resourceFormat={}, samples={}, bind=0x{:X}.",
+                        slot,
+                        target.view,
+                        target.viewFormat,
+                        target.viewDimension,
+                        target.resource,
+                        target.texture2D,
+                        target.width,
+                        target.height,
+                        target.resourceFormat,
+                        target.sampleCount,
+                        target.bindFlags);
+                }
+                if (predecessorTransition.depthStencil.bound) {
+                    const auto& depth = predecessorTransition.depthStencil;
+                    logging::info(
+                        "Retained Sunbeams predecessor OM depth: view=0x{:X}, viewFormat={}, viewDimension={}, resource=0x{:X}, texture2D={}, size={}x{}, resourceFormat={}, samples={}, bind=0x{:X}.",
+                        depth.view,
+                        depth.viewFormat,
+                        depth.viewDimension,
+                        depth.resource,
+                        depth.texture2D,
+                        depth.width,
+                        depth.height,
+                        depth.resourceFormat,
+                        depth.sampleCount,
+                        depth.bindFlags);
+                }
+                for (std::size_t index = 0;
+                     index < predecessorTransition.viewportCount;
+                     ++index) {
+                    const auto& viewport =
+                        predecessorTransition.viewports[index];
+                    logging::info(
+                        "Retained Sunbeams predecessor viewport {}: topLeft=[{},{}], size={}x{}, depth=[{},{}].",
+                        index,
+                        viewport.topLeftX,
+                        viewport.topLeftY,
+                        viewport.width,
+                        viewport.height,
+                        viewport.minimumDepth,
+                        viewport.maximumDepth);
+                }
+            }
             logging::info(
                 "Retained Sunbeams exact draw contract: method={}, context=0x{:X}, shader=0x{:X}, srvMask=0x{:04X}, cbMask=0x{:04X}, samplerMask=0x{:X}, rtMask=0x{:X}, viewports={}, currentDepth=[available={},epoch={},capturedEpoch={},view=0x{:X},{}x{},comparison={}], stereoCamera=[valid={},matrixD0EyeDifference={},determinants=[{},{}]].",
                 drawMethodName(exactDraw.method),
@@ -402,24 +628,10 @@ namespace godrays::render
             result.pixelShader = reinterpret_cast<std::uintptr_t>(
                 pixelShader.Get());
 
-            std::array<ID3D11ShaderResourceView*, shaderResourceSlots>
-                rawResources{};
-            context->PSGetShaderResources(
-                0,
-                static_cast<UINT>(rawResources.size()),
-                rawResources.data());
-            for (std::size_t slot = 0;
-                 slot < rawResources.size();
-                 ++slot) {
-                ComPtr<ID3D11ShaderResourceView> resource;
-                resource.Attach(rawResources[slot]);
-                describeShaderResource(
-                    resource.Get(),
-                    result.shaderResources[slot]);
-                if (resource) {
-                    result.shaderResourceMask |= 1u << slot;
-                }
-            }
+            captureShaderResources(
+                context,
+                result.shaderResources,
+                result.shaderResourceMask);
 
             std::array<ID3D11Buffer*, constantBufferSlots> rawBuffers{};
             context->PSGetConstantBuffers(
@@ -480,45 +692,15 @@ namespace godrays::render
                     description.ComparisonFunc);
             }
 
-            std::array<ID3D11RenderTargetView*, renderTargetSlots>
-                rawTargets{};
-            ID3D11DepthStencilView* rawDepth{};
-            context->OMGetRenderTargets(
-                static_cast<UINT>(rawTargets.size()),
-                rawTargets.data(),
-                &rawDepth);
-            for (std::size_t slot = 0; slot < rawTargets.size(); ++slot) {
-                ComPtr<ID3D11RenderTargetView> target;
-                target.Attach(rawTargets[slot]);
-                describeRenderTarget(
-                    target.Get(),
-                    result.renderTargets[slot]);
-                if (target) {
-                    result.renderTargetMask |= 1u << slot;
-                }
-            }
-            ComPtr<ID3D11DepthStencilView> depth;
-            depth.Attach(rawDepth);
-            describeDepthStencil(depth.Get(), result.depthStencil);
-
-            std::array<D3D11_VIEWPORT, viewportSlots> viewports{};
-            UINT viewportCount = static_cast<UINT>(viewports.size());
-            context->RSGetViewports(&viewportCount, viewports.data());
-            result.viewportCount = (std::min)(
-                viewportCount,
-                static_cast<UINT>(result.viewports.size()));
-            for (std::size_t index = 0;
-                 index < result.viewportCount;
-                 ++index) {
-                result.viewports[index] = {
-                    viewports[index].TopLeftX,
-                    viewports[index].TopLeftY,
-                    viewports[index].Width,
-                    viewports[index].Height,
-                    viewports[index].MinDepth,
-                    viewports[index].MaxDepth
-                };
-            }
+            captureRenderTargets(
+                context,
+                result.renderTargets,
+                result.renderTargetMask,
+                result.depthStencil);
+            captureViewports(
+                context,
+                result.viewports,
+                result.viewportCount);
 
             result.currentDepth = inspectCurrentSceneDepth();
             const auto camera = captureStereoCameraSnapshot();
@@ -530,6 +712,68 @@ namespace godrays::render
             exactDraw = result;
             return true;
         }
+
+        [[nodiscard]] bool capturePredecessorTransition(
+            ID3D11DeviceContext* context,
+            ID3D11PixelShader* nextShader) noexcept
+        {
+            ComPtr<ID3D11PixelShader> previousShader;
+            context->PSGetShader(
+                previousShader.GetAddressOf(),
+                nullptr,
+                nullptr);
+            if (!previousShader || previousShader.Get() == nextShader) {
+                return false;
+            }
+
+            PredecessorTransitionSnapshot result;
+            result.context = reinterpret_cast<std::uintptr_t>(context);
+            result.previousPixelShader = reinterpret_cast<std::uintptr_t>(
+                previousShader.Get());
+            result.nextPixelShader = reinterpret_cast<std::uintptr_t>(
+                nextShader);
+            captureShaderResources(
+                context,
+                result.shaderResources,
+                result.shaderResourceMask);
+            captureRenderTargets(
+                context,
+                result.renderTargets,
+                result.renderTargetMask,
+                result.depthStencil);
+            captureViewports(
+                context,
+                result.viewports,
+                result.viewportCount);
+            predecessorTransition = result;
+            return true;
+        }
+    }
+
+    void observeSunbeamsPixelShaderTransition(
+        ID3D11DeviceContext* context,
+        ID3D11PixelShader* nextShader) noexcept
+    {
+        if (!context || context->GetType() !=
+                D3D11_DEVICE_CONTEXT_IMMEDIATE ||
+            captureCompleted.load(std::memory_order_acquire) ||
+            predecessorCaptureCompleted.load(std::memory_order_acquire) ||
+            !isSunbeamsStereoPixelShader(nextShader)) {
+            return;
+        }
+        bool expected = false;
+        if (!predecessorCaptureStarted.compare_exchange_strong(
+                expected,
+                true,
+                std::memory_order_acq_rel,
+                std::memory_order_relaxed)) {
+            return;
+        }
+        if (!capturePredecessorTransition(context, nextShader)) {
+            predecessorCaptureStarted.store(false, std::memory_order_release);
+            return;
+        }
+        predecessorCaptureCompleted.store(true, std::memory_order_release);
     }
 
     void observeSunbeamsPixelShaderBinding(

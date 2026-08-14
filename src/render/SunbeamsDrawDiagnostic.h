@@ -28,6 +28,9 @@ namespace godrays::render
         std::uint64_t reportQueueFailures{};
     };
 
+    void observeSunbeamsPixelShaderTransition(
+        ID3D11DeviceContext* context,
+        ID3D11PixelShader* nextShader) noexcept;
     void observeSunbeamsPixelShaderBinding(
         ID3D11DeviceContext* context,
         ID3D11PixelShader* shader) noexcept;

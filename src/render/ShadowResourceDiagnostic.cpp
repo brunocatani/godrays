@@ -3471,6 +3471,7 @@ namespace godrays::render
                 if (observationEnabled) {
                     observeDFCompositePixelShaderTransition(context, shader);
                 }
+                observeSunbeamsPixelShaderTransition(context, shader);
                 original(
                     context,
                     shader,

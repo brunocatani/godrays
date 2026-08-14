@@ -109,6 +109,64 @@ expect_rejection(
   "missing_binding_hook")
 
 string(REPLACE
+  "observeSunbeamsPixelShaderTransition(context, shader)"
+  "removedSunbeamsTransitionObservation(context, shader)"
+  missing_transition_hook
+  "${valid_hook}")
+if(missing_transition_hook STREQUAL valid_hook)
+  message(FATAL_ERROR "Could not construct missing transition hook fixture")
+endif()
+expect_rejection(
+  "${valid_source}"
+  "${missing_transition_hook}"
+  "${valid_fix}"
+  "${valid_depth}"
+  "Retained Sunbeams draw-hook regression"
+  "missing_transition_hook")
+
+string(REPLACE
+  "observeSunbeamsPixelShaderTransition(context, shader)"
+  "SUNBEAMS_TRANSITION_PLACEHOLDER(context, shader)"
+  reordered_transition_hook
+  "${valid_hook}")
+string(REPLACE
+  "observeSunbeamsPixelShaderBinding(context, shader)"
+  "observeSunbeamsPixelShaderTransition(context, shader)"
+  reordered_transition_hook
+  "${reordered_transition_hook}")
+string(REPLACE
+  "SUNBEAMS_TRANSITION_PLACEHOLDER(context, shader)"
+  "observeSunbeamsPixelShaderBinding(context, shader)"
+  reordered_transition_hook
+  "${reordered_transition_hook}")
+if(reordered_transition_hook STREQUAL valid_hook)
+  message(FATAL_ERROR "Could not construct reordered transition hook fixture")
+endif()
+expect_rejection(
+  "${valid_source}"
+  "${reordered_transition_hook}"
+  "${valid_fix}"
+  "${valid_depth}"
+  "Retained Sunbeams transition-order regression"
+  "reordered_transition_hook")
+
+string(REPLACE
+  "capturePredecessorTransition(context, nextShader)"
+  "removedPredecessorTransition(context, nextShader)"
+  missing_predecessor_capture_source
+  "${valid_source}")
+if(missing_predecessor_capture_source STREQUAL valid_source)
+  message(FATAL_ERROR "Could not construct missing predecessor capture fixture")
+endif()
+expect_rejection(
+  "${missing_predecessor_capture_source}"
+  "${valid_hook}"
+  "${valid_fix}"
+  "${valid_depth}"
+  "Retained Sunbeams exact-draw regression"
+  "missing_predecessor_capture")
+
+string(REPLACE
   "liveCapture.frameEpoch == result.currentEpoch"
   "liveCapture.frameEpoch != 0"
   stale_depth_source
