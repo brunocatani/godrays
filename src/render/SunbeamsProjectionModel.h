@@ -18,27 +18,26 @@ namespace godrays::render
     {
         std::array<float, 3> worldPosition{};
         std::array<SunbeamsProjectionEye, 2> eyes{};
-        std::array<float, 2> behindCameraFallbackDirection{ 1.0f, 0.0f };
-        bool behindCameraFallbackValid{};
-        bool sourceBehindCamera{};
     };
 
     struct SunbeamsProjectionResult final
     {
         bool valid{};
-        bool behindCamera{};
+        std::array<bool, 2> negativeProjectiveW{};
+        std::array<float, 3> stereoCenterOrigin{};
+        std::array<float, 3> sourceWorldDirection{};
+        std::array<float, 2> eyeProjectiveW{};
         std::array<std::array<float, 2>, 2> eyeLocalUv{};
         std::array<float, 2> publishedLocalUv{};
-        std::array<float, 2> stableDirection{ 1.0f, 0.0f };
     };
 
     namespace sunbeams_projection_model
     {
         inline constexpr float minimumProjectionDenominator = 1.0e-4f;
-        inline constexpr float minimumBehindOffset = 1.5f;
         inline constexpr float maximumProjectionOffset = 8.0f;
-        inline constexpr float minimumDirectionMagnitude = 1.0e-5f;
+        inline constexpr float minimumWorldDirectionMagnitude = 1.0e-5f;
         inline constexpr float maximumInputMagnitude = 1.0e8f;
+        inline constexpr float homogeneousDirectionW = 0.0f;
 
         [[nodiscard]] inline bool finiteValues(
             const float* values,
@@ -70,51 +69,17 @@ namespace godrays::render
             return result;
         }
 
-        [[nodiscard]] inline std::array<float, 2> normalizedDirection(
-            const std::array<float, 2>& candidate,
-            const std::array<float, 2>& fallback) noexcept
-        {
-            const auto normalize = [](const std::array<float, 2>& value) {
-                const auto magnitude = std::hypot(value[0], value[1]);
-                if (!std::isfinite(magnitude) ||
-                    magnitude < minimumDirectionMagnitude) {
-                    return std::array<float, 2>{};
-                }
-                return std::array<float, 2>{
-                    value[0] / magnitude,
-                    value[1] / magnitude
-                };
-            };
-
-            auto direction = normalize(candidate);
-            if (direction[0] == 0.0f && direction[1] == 0.0f) {
-                direction = normalize(fallback);
-            }
-            if (direction[0] == 0.0f && direction[1] == 0.0f) {
-                direction = { 1.0f, 0.0f };
-            }
-            return direction;
-        }
-
         [[nodiscard]] inline SunbeamsProjectionResult project(
             const SunbeamsProjectionInput& input) noexcept
         {
             SunbeamsProjectionResult result;
             if (!finiteValues(
                     input.worldPosition.data(),
-                    input.worldPosition.size()) ||
-                !finiteValues(
-                    input.behindCameraFallbackDirection.data(),
-                    input.behindCameraFallbackDirection.size())) {
+                    input.worldPosition.size())) {
                 return result;
             }
 
-            std::array<float, 2> accumulatedDirection{};
-            result.behindCamera = input.sourceBehindCamera;
-            for (std::size_t eyeIndex = 0;
-                 eyeIndex < input.eyes.size();
-                 ++eyeIndex) {
-                const auto& eye = input.eyes[eyeIndex];
+            for (const auto& eye : input.eyes) {
                 if (!finiteValues(eye.origin.data(), eye.origin.size()) ||
                     !finiteValues(eye.view.data(), eye.view.size()) ||
                     !finiteValues(
@@ -122,66 +87,71 @@ namespace godrays::render
                         eye.projection.size())) {
                     return {};
                 }
+            }
 
-                const std::array<float, 4> cameraRelativePosition{
-                    input.worldPosition[0] - eye.origin[0],
-                    input.worldPosition[1] - eye.origin[1],
-                    input.worldPosition[2] - eye.origin[2],
-                    1.0f
-                };
-                const auto viewPosition = transformRowVector(
-                    cameraRelativePosition,
+            for (std::size_t component = 0;
+                 component < result.stereoCenterOrigin.size();
+                 ++component) {
+                result.stereoCenterOrigin[component] =
+                    (input.eyes[0].origin[component] +
+                        input.eyes[1].origin[component]) *
+                    0.5f;
+                result.sourceWorldDirection[component] =
+                    input.worldPosition[component] -
+                    result.stereoCenterOrigin[component];
+            }
+
+            const auto directionMagnitude = std::hypot(
+                result.sourceWorldDirection[0],
+                result.sourceWorldDirection[1],
+                result.sourceWorldDirection[2]);
+            if (!std::isfinite(directionMagnitude) ||
+                directionMagnitude < minimumWorldDirectionMagnitude) {
+                return {};
+            }
+            for (auto& component : result.sourceWorldDirection) {
+                component /= directionMagnitude;
+            }
+
+            const std::array<float, 4> worldDirection{
+                result.sourceWorldDirection[0],
+                result.sourceWorldDirection[1],
+                result.sourceWorldDirection[2],
+                homogeneousDirectionW
+            };
+            for (std::size_t eyeIndex = 0;
+                 eyeIndex < input.eyes.size();
+                 ++eyeIndex) {
+                const auto& eye = input.eyes[eyeIndex];
+                const auto viewDirection = transformRowVector(
+                    worldDirection,
                     eye.view);
                 const auto clipPosition = transformRowVector(
-                    viewPosition,
+                    viewDirection,
                     eye.projection);
                 if (!finiteValues(clipPosition.data(), clipPosition.size())) {
                     return {};
                 }
 
-                std::array<float, 2> offset{};
-                std::array<float, 2> direction{};
-                float maximumComponent{};
-                if (input.sourceBehindCamera) {
-                    // Bethesda's mono camera-depth contract classifies this
-                    // phase before stereo projection. Lock both eyes to the
-                    // last front-facing direction; clip.w is not a reliable
-                    // toward/away classifier for the captured VR matrices.
-                    direction = input.behindCameraFallbackValid ?
-                        normalizedDirection(
-                            input.behindCameraFallbackDirection,
-                            { 1.0f, 0.0f }) :
-                        normalizedDirection(
-                            { clipPosition[0], clipPosition[1] },
-                            input.behindCameraFallbackDirection);
-                    const auto directionMaximumComponent = (std::max)(
-                        std::fabs(direction[0]),
-                        std::fabs(direction[1]));
-                    const auto scale = minimumBehindOffset /
-                        directionMaximumComponent;
-                    offset = {
-                        direction[0] * scale,
-                        direction[1] * scale
-                    };
-                    maximumComponent = minimumBehindOffset;
-                } else {
-                    const auto denominator = (std::max)(
+                result.eyeProjectiveW[eyeIndex] = clipPosition[3];
+                result.negativeProjectiveW[eyeIndex] =
+                    std::signbit(clipPosition[3]);
+                const auto denominator = std::copysign(
+                    (std::max)(
                         std::fabs(clipPosition[3]),
-                        minimumProjectionDenominator);
-                    offset = {
-                        0.5f * clipPosition[0] / denominator,
-                        0.5f * clipPosition[1] / denominator
-                    };
-                    if (!finiteValues(offset.data(), offset.size())) {
-                        return {};
-                    }
-                    direction = normalizedDirection(
-                        offset,
-                        input.behindCameraFallbackDirection);
-                    maximumComponent = (std::max)(
-                        std::fabs(offset[0]),
-                        std::fabs(offset[1]));
+                        minimumProjectionDenominator),
+                    clipPosition[3]);
+                std::array<float, 2> offset{
+                    0.5f * clipPosition[0] / denominator,
+                    0.5f * clipPosition[1] / denominator
+                };
+                if (!finiteValues(offset.data(), offset.size())) {
+                    return {};
                 }
+
+                const auto maximumComponent = (std::max)(
+                    std::fabs(offset[0]),
+                    std::fabs(offset[1]));
                 if (maximumComponent > maximumProjectionOffset) {
                     const auto scale = maximumProjectionOffset /
                         maximumComponent;
@@ -197,13 +167,8 @@ namespace godrays::render
                     result.eyeLocalUv[eyeIndex][0] * 0.5f;
                 result.publishedLocalUv[1] +=
                     result.eyeLocalUv[eyeIndex][1] * 0.5f;
-                accumulatedDirection[0] += direction[0];
-                accumulatedDirection[1] += direction[1];
             }
 
-            result.stableDirection = normalizedDirection(
-                accumulatedDirection,
-                input.behindCameraFallbackDirection);
             result.valid = finiteValues(
                 result.publishedLocalUv.data(),
                 result.publishedLocalUv.size());

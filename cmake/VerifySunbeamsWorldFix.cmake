@@ -1,10 +1,9 @@
 function(godrays_verify_sunbeams_world_fix
-    fix_path header_path model_path phase_path camera_path patch_path loader_path)
+    fix_path header_path model_path camera_path patch_path loader_path)
   foreach(required_path IN ITEMS
       "${fix_path}"
       "${header_path}"
       "${model_path}"
-      "${phase_path}"
       "${camera_path}"
       "${patch_path}"
       "${loader_path}")
@@ -17,7 +16,6 @@ function(godrays_verify_sunbeams_world_fix
   file(READ "${fix_path}" fix_source)
   file(READ "${header_path}" header_source)
   file(READ "${model_path}" model_source)
-  file(READ "${phase_path}" phase_source)
   file(READ "${camera_path}" camera_source)
   file(READ "${patch_path}" patch_source)
   file(READ "${loader_path}" loader_source)
@@ -26,10 +24,6 @@ function(godrays_verify_sunbeams_world_fix
       "sunbeamsWriterTailBranchRva = 0x00D04A57"
       "sunbeamsWriterRva = 0x00D84FA0"
       "skyRootPointerRva = 0x05B042C0"
-      "cameraProjectionOwnerPointerRva ="
-      "0x05B043B8"
-      "worldToScreenDepthThresholdRva ="
-      "0x02CBE838"
       "imageSpaceManagerPointerRva = 0x068789E8"
       "sunbeamsIntensityRva = 0x0689AC90"
       "sunbeamsAvailabilityRva = 0x0689AC94"
@@ -37,6 +31,7 @@ function(godrays_verify_sunbeams_world_fix
       "sunbeamsGlareColorRva = 0x0689ACA0"
       "std::array<std::uint8_t, 20> sunbeamsWriterIdentity"
       "0x48, 0x83, 0xEC, 0x48"
+      "sourceNode + 0xA0"
       "runtime::readProcessBytes(writerTailBranch, originalBranch)"
       "runtime::readProcessBytes(writerTarget, observedWriter)"
       "observedWriter == sunbeamsWriterIdentity"
@@ -49,16 +44,14 @@ function(godrays_verify_sunbeams_world_fix
       "trampoline.write_branch<5>("
       "branchPatch.captureInstalledBytes()"
       "branchPatch.rollback()"
-      "cameraOwner + 0x180"
-      "camera + 0x190"
-      "observation.depth > observation.threshold"
-      "projectionPhaseLatch.observe(cameraDepth.sourceInFront)"
-      ".sourceBehindCamera = rearDirectionLocked"
-      "lastStableDirectionValid = true"
-      "if (!projection.behindCamera ||"
-      "behindCameraFallbackValid = lastStableDirectionValid"
+      "SunbeamsProjectionInput input{"
+      ".worldPosition = worldPosition"
       "captureSunbeamsProjectionEyes(input.eyes)"
       "sunbeams_projection_model::project(input)"
+      "latestSnapshot.sourceWorldDirection ="
+      "projection.sourceWorldDirection"
+      "latestSnapshot.eyeProjectiveW ="
+      "projection.eyeProjectiveW"
       "InterlockedExchange8("
       "std::try_to_lock"
       "ownsSunbeamsWorldFixHook()")
@@ -72,39 +65,26 @@ function(godrays_verify_sunbeams_world_fix
 
   foreach(required_model_text IN ITEMS
       "minimumProjectionDenominator = 1.0e-4f"
-      "minimumBehindOffset = 1.5f"
       "maximumProjectionOffset = 8.0f"
-      "bool behindCameraFallbackValid{}"
-      "bool sourceBehindCamera{}"
-      "input.worldPosition[0] - eye.origin[0]"
+      "minimumWorldDirectionMagnitude = 1.0e-5f"
+      "homogeneousDirectionW = 0.0f"
+      "result.stereoCenterOrigin[component] ="
+      "input.eyes[0].origin[component] +"
+      "input.eyes[1].origin[component]) *"
+      "result.sourceWorldDirection[component] ="
+      "input.worldPosition[component] -"
+      "const std::array<float, 4> worldDirection"
+      "homogeneousDirectionW"
       "transformRowVector("
-      "result.behindCamera = input.sourceBehindCamera"
-      "if (input.sourceBehindCamera) {"
-      "direction = input.behindCameraFallbackValid ?"
-      "{ clipPosition[0], clipPosition[1] }"
-      "std::fabs(clipPosition[3]),\n                        minimumProjectionDenominator"
-      "minimumBehindOffset /"
+      "result.eyeProjectiveW[eyeIndex] = clipPosition[3]"
+      "std::copysign("
+      "std::fabs(clipPosition[3])"
       "maximumComponent > maximumProjectionOffset"
-      "result.publishedLocalUv[0] +="
-      "result.stableDirection = normalizedDirection(")
+      "result.publishedLocalUv[0] +=")
     string(FIND "${model_source}" "${required_model_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
-        "Retained Sunbeams continuous projection regression: '${required_model_text}' is absent from ${model_path}")
-    endif()
-  endforeach()
-
-  foreach(required_phase_text IN ITEMS
-      "enum class SunbeamsProjectionPhase"
-      "frontReleaseObservationCount = 3"
-      "if (!sourceInFront)"
-      "SunbeamsProjectionPhase::rearLocked"
-      "++frontReleaseObservations_ >="
-      "frontReleaseObservationCount")
-    string(FIND "${phase_source}" "${required_phase_text}" found_at)
-    if(found_at EQUAL -1)
-      message(FATAL_ERROR
-        "Retained Sunbeams projection-phase regression: '${required_phase_text}' is absent from ${phase_path}")
+        "Retained Sunbeams directional projection regression: '${required_model_text}' is absent from ${model_path}")
     endif()
   endforeach()
 
@@ -177,7 +157,13 @@ function(godrays_verify_sunbeams_world_fix
       "MH_EnableHook"
       "REL::ID("
       "REL::Offset("
-      "REL::Relocation")
+      "REL::Relocation"
+      "captureNativeCameraDepth"
+      "cameraProjectionOwnerPointerRva"
+      "worldToScreenDepthThresholdRva"
+      "SunbeamsProjectionPhase"
+      "lastStableDirection"
+      "rearDirectionLocked")
     string(FIND "${fix_source}" "${forbidden_fix_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
@@ -186,12 +172,15 @@ function(godrays_verify_sunbeams_world_fix
   endforeach()
 
   foreach(forbidden_model_text IN ITEMS
-      "clipPosition[3] <= minimumProjectionDenominator"
-      "result.behindCamera = result.behindCamera ||")
+      "behindCameraFallback"
+      "sourceBehindCamera"
+      "minimumBehindOffset"
+      "cameraRelativePosition"
+      "input.worldPosition[0] - eye.origin[0]")
     string(FIND "${model_source}" "${forbidden_model_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
-        "Retained Sunbeams rear-projection regression: forbidden implementation '${forbidden_model_text}' appears in ${model_path}")
+        "Retained Sunbeams directional projection regression: forbidden implementation '${forbidden_model_text}' appears in ${model_path}")
     endif()
   endforeach()
 endfunction()
@@ -199,7 +188,6 @@ endfunction()
 if(DEFINED SUNBEAMS_WORLD_FIX_SOURCE AND
     DEFINED SUNBEAMS_WORLD_FIX_HEADER AND
     DEFINED SUNBEAMS_PROJECTION_MODEL_HEADER AND
-    DEFINED SUNBEAMS_PROJECTION_PHASE_HEADER AND
     DEFINED STEREO_CAMERA_SOURCE AND
     DEFINED EXECUTABLE_CALL_PATCH_SOURCE AND
     DEFINED LOADER_SOURCE)
@@ -207,7 +195,6 @@ if(DEFINED SUNBEAMS_WORLD_FIX_SOURCE AND
     "${SUNBEAMS_WORLD_FIX_SOURCE}"
     "${SUNBEAMS_WORLD_FIX_HEADER}"
     "${SUNBEAMS_PROJECTION_MODEL_HEADER}"
-    "${SUNBEAMS_PROJECTION_PHASE_HEADER}"
     "${STEREO_CAMERA_SOURCE}"
     "${EXECUTABLE_CALL_PATCH_SOURCE}"
     "${LOADER_SOURCE}")
