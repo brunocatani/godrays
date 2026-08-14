@@ -74,6 +74,36 @@ expect_rejection(
   "missing_eye_pack_scale")
 
 string(REPLACE
+  "sunLocalX = SunParams.x"
+  "sunLocalX = saturate(SunParams.x)"
+  clamped_offscreen_shader
+  "${valid_shader}")
+if(clamped_offscreen_shader STREQUAL valid_shader)
+  message(FATAL_ERROR "Could not construct clamped off-screen Sunbeams fixture")
+endif()
+expect_rejection(
+  "${valid_source}"
+  "${clamped_offscreen_shader}"
+  "${valid_hook}"
+  "Retained Sunbeams eye-local shader regression"
+  "clamped_offscreen_source")
+
+string(REPLACE
+  "clamp(sampleUv.x, eyeMinX, eyeMaxX)"
+  "sampleUv.x"
+  cross_eye_shader
+  "${valid_shader}")
+if(cross_eye_shader STREQUAL valid_shader)
+  message(FATAL_ERROR "Could not construct cross-eye off-screen Sunbeams fixture")
+endif()
+expect_rejection(
+  "${valid_source}"
+  "${cross_eye_shader}"
+  "${valid_hook}"
+  "Retained Sunbeams eye-local shader regression"
+  "missing_offscreen_eye_guard")
+
+string(REPLACE
   "if (selection.replacementSelected && FAILED(result))"
   "if (false)"
   missing_fallback_hook

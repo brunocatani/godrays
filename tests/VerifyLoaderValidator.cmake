@@ -27,6 +27,7 @@ bool F4SEPlugin_Load() {
   refreshSunbeamsAvailabilityGate();
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
+  installSunbeamsWorldFix();
   installStereoSubmissionHooks();
   installDepthResourceDiagnostic();
   installShadowResourceDiagnostic();
@@ -36,6 +37,7 @@ bool F4SEPlugin_Load() {
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
+  ownsSunbeamsWorldFixHook();
   ownsStereoSubmissionHooks();
   ownsDepthResourceDiagnosticHook();
   ownsShadowResourceDiagnosticHooks();
@@ -84,6 +86,7 @@ bool F4SEPlugin_Load() {
   refreshSunbeamsAvailabilityGate();
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
+  installSunbeamsWorldFix();
   installStereoSubmissionHooks();
   installDepthResourceDiagnostic();
   installShadowResourceDiagnostic();
@@ -93,6 +96,7 @@ bool F4SEPlugin_Load() {
   RegisterListener(onF4SEMessage);
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
+  ownsSunbeamsWorldFixHook();
   ownsStereoSubmissionHooks();
   ownsDepthResourceDiagnosticHook();
   ownsShadowResourceDiagnosticHooks();
@@ -131,6 +135,7 @@ bool F4SEPlugin_Load() {
   refreshSunbeamsAvailabilityGate();
   installEarlyD3D11Bootstrap();
   F4SE::AllocTrampoline(256);
+  installSunbeamsWorldFix();
   installStereoSubmissionHooks();
   installDepthResourceDiagnostic();
   installShadowResourceDiagnostic();
@@ -139,6 +144,7 @@ bool F4SEPlugin_Load() {
   stageGfsdkDirectionalPassInputs();
   listenerRegistered || ownsD3D11CreationImport();
   ownsD3D11CreationImport();
+  ownsSunbeamsWorldFixHook();
   ownsStereoSubmissionHooks();
   ownsDepthResourceDiagnosticHook();
   ownsShadowResourceDiagnosticHooks();

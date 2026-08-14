@@ -11,6 +11,7 @@
 #include "render/GfsdkContextProbe.h"
 #include "render/ShadowResourceDiagnostic.h"
 #include "render/SunbeamsStereoFix.h"
+#include "render/SunbeamsWorldFix.h"
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticCompositor.h"
 #include "render/StereoSubmission.h"
@@ -61,6 +62,8 @@ namespace
             godrays::render::shadowResourceDiagnosticSnapshot();
         const auto sunbeamsStereo =
             godrays::render::sunbeamsStereoFixSnapshot();
+        const auto sunbeamsWorld =
+            godrays::render::sunbeamsWorldFixSnapshot();
         const auto dFLight =
             godrays::render::dFLightShadowDiagnosticSnapshot();
         const auto camera =
@@ -113,6 +116,27 @@ namespace
             sunbeamsStereo.replacementCreationFailures,
             sunbeamsStereo.stockFallbacks,
             sunbeamsStereo.stockFallbackFailures);
+        godrays::logging::info(
+            "Retained Sunbeams world snapshot [{}]: installed={}, owned={}, sourceValid={}, projectionValid={}, behindCamera={}, invocations={}, overrides={}, rejected=[source={},projection={}], world=[{},{},{}], eyeUv=[[{},{}],[{},{}]], publishedUv=[{},{}].",
+            trigger ? trigger : "unknown",
+            sunbeamsWorld.installed,
+            sunbeamsWorld.callOwned,
+            sunbeamsWorld.sourceValid,
+            sunbeamsWorld.projectionValid,
+            sunbeamsWorld.behindCamera,
+            sunbeamsWorld.invocations,
+            sunbeamsWorld.overrides,
+            sunbeamsWorld.rejectedSources,
+            sunbeamsWorld.rejectedProjections,
+            sunbeamsWorld.sourceWorldPosition[0],
+            sunbeamsWorld.sourceWorldPosition[1],
+            sunbeamsWorld.sourceWorldPosition[2],
+            sunbeamsWorld.eyeLocalUv[0][0],
+            sunbeamsWorld.eyeLocalUv[0][1],
+            sunbeamsWorld.eyeLocalUv[1][0],
+            sunbeamsWorld.eyeLocalUv[1][1],
+            sunbeamsWorld.publishedLocalUv[0],
+            sunbeamsWorld.publishedLocalUv[1]);
         godrays::render::stageGfsdkDirectionalPassInputs(
             viewerDescriptors,
             godraysData.valid,
@@ -713,6 +737,10 @@ namespace
             godrays::logging::critical(
                 "Depth-resource callsite ownership was lost after installation.");
         }
+        if (sunbeamsWorld.installed && !sunbeamsWorld.callOwned) {
+            godrays::logging::critical(
+                "Retained Sunbeams world-projection callsite ownership was lost after installation.");
+        }
         if (shadow.installed &&
             !std::all_of(
                 shadow.callOwned.begin(),
@@ -892,16 +920,24 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         F4SE::AllocTrampoline(256);
+        if (!godrays::render::installSunbeamsWorldFix()) {
+            godrays::logging::critical(
+                "Verified retained Sunbeams world-projection ownership could not be acquired; retaining only process-lifetime hook residency required for safety.");
+            return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsSunbeamsWorldFixHook();
+        }
         if (!godrays::render::installStereoSubmissionHooks()) {
             godrays::logging::critical(
                 "Verified stereo submission ownership could not be acquired; retaining only process-lifetime hook residency required for safety.");
             return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks();
         }
         if (!godrays::render::installDepthResourceDiagnostic()) {
             godrays::logging::critical(
                 "Verified depth-resource diagnostic ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
             return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
                 godrays::render::ownsDepthResourceDiagnosticHook();
         }
@@ -909,6 +945,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             godrays::logging::critical(
                 "Verified directional-shadow resource diagnostic ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
             return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
                 godrays::render::ownsDepthResourceDiagnosticHook() ||
                 godrays::render::ownsShadowResourceDiagnosticHooks();
@@ -917,6 +954,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             godrays::logging::critical(
                 "Verified DFLight shadow-constant/t5 diagnostic ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
             return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
                 godrays::render::ownsDepthResourceDiagnosticHook() ||
                 godrays::render::ownsShadowResourceDiagnosticHooks() ||
@@ -930,6 +968,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             godrays::logging::critical(
                 "F4SE messaging registration failed after renderer-hook ownership transfer; retaining residency while any process-lifetime hook remains installed.");
             return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
                 godrays::render::ownsDepthResourceDiagnosticHook() ||
                 godrays::render::ownsShadowResourceDiagnosticHooks() ||
@@ -937,7 +976,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         }
 
         godrays::logging::info(
-            "FO4VR Godrays loaded with an exact-identity retained Sunbeams eye-local correction, stereo depth reconstruction, stable native DFLight shadow projection, native weather/cell Godrays data, and a bounded offscreen dual-context GFSDK restoration probe.");
+            "FO4VR Godrays loaded with exact-identity retained Sunbeams eye-local and continuous stereo world-projection corrections, stereo depth reconstruction, stable native DFLight shadow projection, native weather/cell Godrays data, and a bounded offscreen dual-context GFSDK restoration probe.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());
@@ -949,6 +988,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
     // unload a registered callback, an owned IAT hook, or a patched callsite.
     const auto residentHooksOwned =
         godrays::render::ownsD3D11CreationImport() ||
+        godrays::render::ownsSunbeamsWorldFixHook() ||
         godrays::render::ownsStereoSubmissionHooks() ||
         godrays::render::ownsDepthResourceDiagnosticHook() ||
         godrays::render::ownsShadowResourceDiagnosticHooks() ||

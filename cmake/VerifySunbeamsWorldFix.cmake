@@ -1,0 +1,149 @@
+function(godrays_verify_sunbeams_world_fix
+    fix_path header_path model_path camera_path patch_path loader_path)
+  foreach(required_path IN ITEMS
+      "${fix_path}"
+      "${header_path}"
+      "${model_path}"
+      "${camera_path}"
+      "${patch_path}"
+      "${loader_path}")
+    if(NOT EXISTS "${required_path}")
+      message(FATAL_ERROR
+        "Retained Sunbeams world-projection contract input is missing: ${required_path}")
+    endif()
+  endforeach()
+
+  file(READ "${fix_path}" fix_source)
+  file(READ "${header_path}" header_source)
+  file(READ "${model_path}" model_source)
+  file(READ "${camera_path}" camera_source)
+  file(READ "${patch_path}" patch_source)
+  file(READ "${loader_path}" loader_source)
+
+  foreach(required_fix_text IN ITEMS
+      "sunbeamsWriterCallsiteRva = 0x00D04A57"
+      "sunbeamsWriterRva = 0x00D84FA0"
+      "skyRootPointerRva = 0x05B042C0"
+      "imageSpaceManagerPointerRva = 0x068789E8"
+      "sunbeamsIntensityRva = 0x0689AC90"
+      "sunbeamsAvailabilityRva = 0x0689AC94"
+      "sunbeamsPositionRva = 0x0689AC98"
+      "sunbeamsGlareColorRva = 0x0689ACA0"
+      "std::array<std::uint8_t, 20> sunbeamsWriterIdentity"
+      "0x48, 0x83, 0xEC, 0x48"
+      "runtime::matchesProcessBytes("
+      "runtime::callTargets(writerCallsite, writerTarget)"
+      "runtime::readProcessBytes(writerCallsite, originalCall)"
+      "callPatch.configure(writerCallsite, originalCall)"
+      "trampoline.write_call<5>("
+      "callPatch.captureInstalledBytes()"
+      "callPatch.rollback()"
+      "captureSunbeamsProjectionEyes(input.eyes)"
+      "sunbeams_projection_model::project(input)"
+      "InterlockedExchange8("
+      "std::try_to_lock"
+      "ownsSunbeamsWorldFixHook()")
+    string(FIND "${fix_source}\n${header_source}"
+      "${required_fix_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams world-projection hook regression: '${required_fix_text}' is absent")
+    endif()
+  endforeach()
+
+  foreach(required_model_text IN ITEMS
+      "minimumProjectionDenominator = 1.0e-4f"
+      "minimumBehindOffset = 1.5f"
+      "maximumProjectionOffset = 8.0f"
+      "input.worldPosition[0] - eye.origin[0]"
+      "transformRowVector("
+      "clipPosition[3] <= minimumProjectionDenominator"
+      "std::fabs(clipPosition[3])"
+      "maximumComponent < minimumBehindOffset"
+      "maximumComponent > maximumProjectionOffset"
+      "result.publishedLocalUv[0] +="
+      "result.stableDirection = normalizedDirection(")
+    string(FIND "${model_source}" "${required_model_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams continuous projection regression: '${required_model_text}' is absent from ${model_path}")
+    endif()
+  endforeach()
+
+  foreach(required_camera_text IN ITEMS
+      "captureSunbeamsProjectionEyes("
+      "result.recordMatrix50[eye]"
+      "result.recordMatrix90[eye]"
+      "output[eye].view.data()"
+      "output[eye].projection.data()")
+    string(FIND "${camera_source}" "${required_camera_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams stereo camera regression: '${required_camera_text}' is absent from ${camera_path}")
+    endif()
+  endforeach()
+
+  foreach(required_patch_text IN ITEMS
+      "relativeCallTarget("
+      "matchesProcessBytes(address, owned)"
+      "FlushInstructionCache("
+      "VirtualProtect(")
+    string(FIND "${patch_source}" "${required_patch_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams callsite ownership regression: '${required_patch_text}' is absent from ${patch_path}")
+    endif()
+  endforeach()
+
+  foreach(required_loader_text IN ITEMS
+      "F4SE::AllocTrampoline(256)"
+      "installSunbeamsWorldFix()"
+      "installStereoSubmissionHooks()"
+      "ownsSunbeamsWorldFixHook()")
+    string(FIND "${loader_source}" "${required_loader_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams world-projection loader regression: '${required_loader_text}' is absent from ${loader_path}")
+    endif()
+  endforeach()
+  string(FIND "${loader_source}"
+    "F4SE::AllocTrampoline(256)" trampoline_at)
+  string(FIND "${loader_source}"
+    "installSunbeamsWorldFix()" world_fix_at)
+  string(FIND "${loader_source}"
+    "installStereoSubmissionHooks()" submission_at)
+  if(trampoline_at EQUAL -1 OR world_fix_at EQUAL -1 OR
+      submission_at EQUAL -1 OR world_fix_at LESS trampoline_at OR
+      submission_at LESS world_fix_at)
+    message(FATAL_ERROR
+      "Retained Sunbeams world-projection hook must be installed after trampoline allocation and before downstream renderer callsites")
+  endif()
+
+  foreach(forbidden_fix_text IN ITEMS
+      "MH_CreateHook"
+      "MH_EnableHook"
+      "REL::ID("
+      "REL::Offset("
+      "REL::Relocation")
+    string(FIND "${fix_source}" "${forbidden_fix_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Retained Sunbeams world-projection regression: forbidden implementation '${forbidden_fix_text}' appears in ${fix_path}")
+    endif()
+  endforeach()
+endfunction()
+
+if(DEFINED SUNBEAMS_WORLD_FIX_SOURCE AND
+    DEFINED SUNBEAMS_WORLD_FIX_HEADER AND
+    DEFINED SUNBEAMS_PROJECTION_MODEL_HEADER AND
+    DEFINED STEREO_CAMERA_SOURCE AND
+    DEFINED EXECUTABLE_CALL_PATCH_SOURCE AND
+    DEFINED LOADER_SOURCE)
+  godrays_verify_sunbeams_world_fix(
+    "${SUNBEAMS_WORLD_FIX_SOURCE}"
+    "${SUNBEAMS_WORLD_FIX_HEADER}"
+    "${SUNBEAMS_PROJECTION_MODEL_HEADER}"
+    "${STEREO_CAMERA_SOURCE}"
+    "${EXECUTABLE_CALL_PATCH_SOURCE}"
+    "${LOADER_SOURCE}")
+endif()

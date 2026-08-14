@@ -4,6 +4,7 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -14,7 +15,8 @@ namespace
     [[nodiscard]] bool validatePackedEyeRay(
         const float packedPixelX,
         const float sunLocalX,
-        const bool rightEye)
+        const bool rightEye,
+        const bool sourceMustRemainInsideEye)
     {
         constexpr float epsilon = 0.00001f;
         constexpr unsigned sampleCount = 128;
@@ -25,8 +27,14 @@ namespace
             0.5f / static_cast<float>(sampleCount);
         float sampleX = packedPixelX;
         for (unsigned index = 0; index < sampleCount; ++index) {
-            if (sampleX < eyeBase - epsilon ||
-                sampleX > eyeLimit + epsilon) {
+            const auto maskX = (std::clamp)(
+                sampleX,
+                eyeBase + epsilon,
+                eyeLimit - epsilon);
+            if (maskX < eyeBase || maskX > eyeLimit ||
+                (sourceMustRemainInsideEye &&
+                    (sampleX < eyeBase - epsilon ||
+                        sampleX > eyeLimit + epsilon))) {
                 return false;
             }
             sampleX += step;
@@ -138,14 +146,30 @@ int main()
             if (!validatePackedEyeRay(
                     pixelLocalX * 0.5f,
                     sunLocalX,
-                    false) ||
+                    false,
+                    true) ||
                 !validatePackedEyeRay(
                     0.5f + pixelLocalX * 0.5f,
                     sunLocalX,
+                    true,
                     true)) {
                 std::cerr << "Eye-local Sunbeams ray crossed the stereo seam\n";
                 return 1;
             }
+        }
+    }
+    constexpr std::array<float, 4> offscreenSources{
+        -8.0f,
+        -1.0f,
+        2.0f,
+        9.0f
+    };
+    for (const auto source : offscreenSources) {
+        if (!validatePackedEyeRay(0.25f, source, false, false) ||
+            !validatePackedEyeRay(0.75f, source, true, false)) {
+            std::cerr <<
+                "Off-screen Sunbeams mask lookup crossed the stereo seam\n";
+            return 1;
         }
     }
     return 0;

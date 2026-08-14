@@ -1,0 +1,108 @@
+if(NOT DEFINED VALIDATOR OR NOT EXISTS "${VALIDATOR}")
+  message(FATAL_ERROR "VALIDATOR must name VerifySunbeamsWorldFix.cmake")
+endif()
+foreach(required_variable IN ITEMS
+    SOURCE_UNDER_TEST
+    HEADER_UNDER_TEST
+    MODEL_UNDER_TEST
+    CAMERA_UNDER_TEST
+    PATCH_SOURCE
+    LOADER_UNDER_TEST
+    VALIDATOR_WORK_DIR)
+  if(NOT DEFINED ${required_variable})
+    message(FATAL_ERROR "${required_variable} is required")
+  endif()
+endforeach()
+
+file(MAKE_DIRECTORY "${VALIDATOR_WORK_DIR}")
+file(READ "${SOURCE_UNDER_TEST}" valid_source)
+file(READ "${MODEL_UNDER_TEST}" valid_model)
+file(READ "${LOADER_UNDER_TEST}" valid_loader)
+
+function(expect_rejection name source_variable model_variable loader_variable expected)
+  set(source_fixture
+    "${VALIDATOR_WORK_DIR}/${name}_SunbeamsWorldFix.cpp")
+  set(model_fixture
+    "${VALIDATOR_WORK_DIR}/${name}_SunbeamsProjectionModel.h")
+  set(loader_fixture
+    "${VALIDATOR_WORK_DIR}/${name}_PluginMain.cpp")
+  file(WRITE "${source_fixture}" "${${source_variable}}")
+  file(WRITE "${model_fixture}" "${${model_variable}}")
+  file(WRITE "${loader_fixture}" "${${loader_variable}}")
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSUNBEAMS_WORLD_FIX_SOURCE=${source_fixture}"
+      "-DSUNBEAMS_WORLD_FIX_HEADER=${HEADER_UNDER_TEST}"
+      "-DSUNBEAMS_PROJECTION_MODEL_HEADER=${model_fixture}"
+      "-DSTEREO_CAMERA_SOURCE=${CAMERA_UNDER_TEST}"
+      "-DEXECUTABLE_CALL_PATCH_SOURCE=${PATCH_SOURCE}"
+      "-DLOADER_SOURCE=${loader_fixture}"
+      -P "${VALIDATOR}"
+    RESULT_VARIABLE validator_result
+    ERROR_VARIABLE validator_error)
+  string(FIND "${validator_error}" "${expected}" expected_at)
+  if(validator_result EQUAL 0 OR expected_at EQUAL -1)
+    message(FATAL_ERROR
+      "Sunbeams world-fix validator did not specifically reject '${name}'")
+  endif()
+endfunction()
+
+string(REPLACE
+  "sunbeamsWriterRva = 0x00D84FA0"
+  "sunbeamsWriterRva = 0x00D84FA1"
+  wrong_writer_source
+  "${valid_source}")
+expect_rejection(
+  wrong_writer
+  wrong_writer_source
+  valid_model
+  valid_loader
+  "0x00D84FA0' is absent")
+
+string(REPLACE
+  "runtime::callTargets(writerCallsite, writerTarget)"
+  "true"
+  missing_target_source
+  "${valid_source}")
+expect_rejection(
+  missing_call_target_identity
+  missing_target_source
+  valid_model
+  valid_loader
+  "callTargets(writerCallsite, writerTarget)")
+
+string(REPLACE
+  "minimumBehindOffset = 1.5f"
+  "minimumBehindOffset = 0.0f"
+  missing_behind_model
+  "${valid_model}")
+expect_rejection(
+  missing_behind_persistence
+  valid_source
+  missing_behind_model
+  valid_loader
+  "1.5f' is absent")
+
+string(REPLACE
+  "captureSunbeamsProjectionEyes(input.eyes)"
+  "false"
+  missing_stereo_source
+  "${valid_source}")
+expect_rejection(
+  missing_stereo_projection
+  missing_stereo_source
+  valid_model
+  valid_loader
+  "captureSunbeamsProjectionEyes(input.eyes)")
+
+string(REPLACE
+  "        if (!godrays::render::installSunbeamsWorldFix())"
+  "        if (false)"
+  missing_loader_install
+  "${valid_loader}")
+expect_rejection(
+  missing_loader_install
+  valid_source
+  valid_model
+  missing_loader_install
+  "installSunbeamsWorldFix()")

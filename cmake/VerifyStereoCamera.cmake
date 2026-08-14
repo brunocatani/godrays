@@ -57,7 +57,11 @@ function(godrays_verify_stereo_camera source_path patch_path)
       "result.matrix90Times50Error[eye]"
       "result.inversePrimary"
       "result.primaryDeterminant"
-      "captureStereoCameraSnapshot()")
+      "captureStereoCameraSnapshot()"
+      "captureSunbeamsProjectionEyes("
+      "output[eye].origin"
+      "output[eye].view.data()"
+      "output[eye].projection.data()")
     string(FIND "${combined_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR

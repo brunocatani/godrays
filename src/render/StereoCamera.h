@@ -3,6 +3,8 @@
 #include <array>
 #include <cstdint>
 
+#include "render/SunbeamsProjectionModel.h"
+
 namespace godrays::render
 {
     struct StereoCameraSnapshot
@@ -25,4 +27,6 @@ namespace godrays::render
 
     [[nodiscard]] bool initializeStereoCameraReader() noexcept;
     [[nodiscard]] StereoCameraSnapshot captureStereoCameraSnapshot() noexcept;
+    [[nodiscard]] bool captureSunbeamsProjectionEyes(
+        std::array<SunbeamsProjectionEye, 2>& output) noexcept;
 }

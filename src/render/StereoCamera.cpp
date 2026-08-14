@@ -365,4 +365,72 @@ namespace godrays::render
         result.valid = true;
         return result;
     }
+
+    bool captureSunbeamsProjectionEyes(
+        std::array<SunbeamsProjectionEye, 2>& output) noexcept
+    {
+        output = {};
+        if (!initialized.load(std::memory_order_acquire)) {
+            return false;
+        }
+
+        std::uintptr_t root{};
+        if (!readMemory(
+                rootPointerAddress,
+                &root,
+                sizeof(root)) ||
+            !plausiblePointer(root, firstOriginOffset + sizeof(RootFields))) {
+            return false;
+        }
+
+        RootFields fields{};
+        if (!readMemory(
+                root + firstOriginOffset,
+                &fields,
+                sizeof(fields)) ||
+            !finiteValues(fields.firstOrigin, 3, false) ||
+            !finiteValues(fields.secondOrigin, 3, false) ||
+            !plausiblePointer(fields.records, recordsReadSize)) {
+            return false;
+        }
+
+        std::array<std::byte, recordsReadSize> records{};
+        if (!readMemory(
+                fields.records,
+                records.data(),
+                records.size())) {
+            return false;
+        }
+
+        const std::array<const float*, 2> origins{
+            fields.firstOrigin,
+            fields.secondOrigin
+        };
+        for (std::size_t eye = 0; eye < output.size(); ++eye) {
+            const auto eyeOffset = eye * recordStride;
+            std::copy_n(origins[eye], 3, output[eye].origin.begin());
+            std::memcpy(
+                output[eye].view.data(),
+                records.data() + eyeOffset + matrix50Offset,
+                sizeof(output[eye].view));
+            std::memcpy(
+                output[eye].projection.data(),
+                records.data() + eyeOffset + matrix90Offset,
+                sizeof(output[eye].projection));
+            if (!finiteValues(
+                    output[eye].origin.data(),
+                    output[eye].origin.size(),
+                    false) ||
+                !finiteValues(
+                    output[eye].view.data(),
+                    output[eye].view.size()) ||
+                !finiteValues(
+                    output[eye].projection.data(),
+                    output[eye].projection.size())) {
+                output = {};
+                return false;
+            }
+        }
+        return true;
+    }
 }
