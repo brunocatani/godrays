@@ -59,8 +59,8 @@ expect_rejection(
   "wrong_sunbeams_identity")
 
 string(REPLACE
-  "(sunLocal.x - eyeLocalX) * 0.5f"
-  "(sunLocal.x - eyeLocalX)"
+  "(sunLocalX - eyeLocalX) * 0.5f"
+  "(sunLocalX - eyeLocalX)"
   packed_domain_shader
   "${valid_shader}")
 if(packed_domain_shader STREQUAL valid_shader)
@@ -74,8 +74,8 @@ expect_rejection(
   "missing_eye_pack_scale")
 
 string(REPLACE
-  "CameraParams.zw : CameraParams.xy"
-  "saturate(CameraParams.zw) : saturate(CameraParams.xy)"
+  "sunLocalX = SunParams.x"
+  "sunLocalX = saturate(SunParams.x)"
   clamped_offscreen_shader
   "${valid_shader}")
 if(clamped_offscreen_shader STREQUAL valid_shader)
@@ -87,6 +87,21 @@ expect_rejection(
   "${valid_hook}"
   "Retained Sunbeams eye-local shader regression"
   "clamped_offscreen_source")
+
+string(REPLACE
+  "rayStep = rayToSource * saturate(sampleExtent) / 128.0f"
+  "rayStep = rayToSource / 128.0f"
+  unclipped_offscreen_shader
+  "${valid_shader}")
+if(unclipped_offscreen_shader STREQUAL valid_shader)
+  message(FATAL_ERROR "Could not construct unclipped off-screen Sunbeams fixture")
+endif()
+expect_rejection(
+  "${valid_source}"
+  "${unclipped_offscreen_shader}"
+  "${valid_hook}"
+  "Retained Sunbeams eye-local shader regression"
+  "missing_offscreen_path_clip")
 
 string(REPLACE
   "clamp(sampleUv.x, eyeMinX, eyeMaxX)"

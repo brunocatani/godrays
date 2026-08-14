@@ -14,33 +14,86 @@ namespace
 {
     [[nodiscard]] bool validatePackedEyeRay(
         const float packedPixelX,
+        const float packedPixelY,
         const float sunLocalX,
+        const float sunLocalY,
         const bool rightEye,
         const bool sourceMustRemainInsideEye)
     {
         constexpr float epsilon = 0.00001f;
         constexpr unsigned sampleCount = 128;
         const float eyeBase = rightEye ? 0.5f : 0.0f;
-        const float eyeLimit = eyeBase + 0.5f;
+        const float eyeMinX = eyeBase + epsilon;
+        const float eyeMaxX = eyeBase + 0.5f - epsilon;
+        const float eyeMinY = epsilon;
+        const float eyeMaxY = 1.0f - epsilon;
         const float eyeLocalX = (packedPixelX - eyeBase) * 2.0f;
-        const float step = (sunLocalX - eyeLocalX) *
-            0.5f / static_cast<float>(sampleCount);
+        const std::array<float, 2> rayToSource{
+            (sunLocalX - eyeLocalX) * 0.5f,
+            (1.0f - sunLocalY) - packedPixelY
+        };
+        float sampleExtent = 1.0f;
+        if (rayToSource[0] > 0.0f) {
+            sampleExtent = (std::min)(
+                sampleExtent,
+                (eyeMaxX - packedPixelX) / rayToSource[0]);
+        } else if (rayToSource[0] < 0.0f) {
+            sampleExtent = (std::min)(
+                sampleExtent,
+                (eyeMinX - packedPixelX) / rayToSource[0]);
+        }
+        if (rayToSource[1] > 0.0f) {
+            sampleExtent = (std::min)(
+                sampleExtent,
+                (eyeMaxY - packedPixelY) / rayToSource[1]);
+        } else if (rayToSource[1] < 0.0f) {
+            sampleExtent = (std::min)(
+                sampleExtent,
+                (eyeMinY - packedPixelY) / rayToSource[1]);
+        }
+        sampleExtent = (std::clamp)(sampleExtent, 0.0f, 1.0f);
+        const std::array<float, 2> step{
+            rayToSource[0] * sampleExtent /
+                static_cast<float>(sampleCount),
+            rayToSource[1] * sampleExtent /
+                static_cast<float>(sampleCount)
+        };
         float sampleX = packedPixelX;
+        float sampleY = packedPixelY;
         for (unsigned index = 0; index < sampleCount; ++index) {
-            const auto maskX = (std::clamp)(
-                sampleX,
-                eyeBase + epsilon,
-                eyeLimit - epsilon);
-            if (maskX < eyeBase || maskX > eyeLimit ||
-                (sourceMustRemainInsideEye &&
-                    (sampleX < eyeBase - epsilon ||
-                        sampleX > eyeLimit + epsilon))) {
+            if (sampleX < eyeMinX - epsilon ||
+                sampleX > eyeMaxX + epsilon ||
+                sampleY < eyeMinY - epsilon ||
+                sampleY > eyeMaxY + epsilon) {
                 return false;
             }
-            sampleX += step;
+            sampleX += step[0];
+            sampleY += step[1];
         }
-        const float expectedSource = eyeBase + sunLocalX * 0.5f;
-        return std::abs(sampleX - expectedSource) <= epsilon;
+        const float sourceX = eyeBase + sunLocalX * 0.5f;
+        const float sourceY = 1.0f - sunLocalY;
+        const float expectedX = packedPixelX +
+            rayToSource[0] * sampleExtent;
+        const float expectedY = packedPixelY +
+            rayToSource[1] * sampleExtent;
+        if (std::abs(sampleX - expectedX) > epsilon ||
+            std::abs(sampleY - expectedY) > epsilon ||
+            sampleX < eyeMinX - epsilon ||
+            sampleX > eyeMaxX + epsilon ||
+            sampleY < eyeMinY - epsilon ||
+            sampleY > eyeMaxY + epsilon) {
+            return false;
+        }
+        if (sourceMustRemainInsideEye) {
+            return std::abs(sampleX - sourceX) <= epsilon &&
+                std::abs(sampleY - sourceY) <= epsilon;
+        }
+        const bool reachedBoundary =
+            std::abs(sampleX - eyeMinX) <= epsilon ||
+            std::abs(sampleX - eyeMaxX) <= epsilon ||
+            std::abs(sampleY - eyeMinY) <= epsilon ||
+            std::abs(sampleY - eyeMaxY) <= epsilon;
+        return sampleExtent < 1.0f && reachedBoundary;
     }
 
     [[nodiscard]] bool bindingMatches(
@@ -106,19 +159,13 @@ int main()
         std::cerr << "Sunbeams b2 layout is not five float4 registers\n";
         return 1;
     }
-    auto* cameraParams = constants->GetVariableByName("CameraParams");
     auto* sunParams = constants->GetVariableByName("SunParams");
-    D3D11_SHADER_VARIABLE_DESC cameraParamsDescription{};
     D3D11_SHADER_VARIABLE_DESC sunParamsDescription{};
-    if (!cameraParams || !sunParams ||
-        FAILED(cameraParams->GetDesc(&cameraParamsDescription)) ||
+    if (!sunParams ||
         FAILED(sunParams->GetDesc(&sunParamsDescription)) ||
-        cameraParamsDescription.StartOffset != 2 * sizeof(float) * 4 ||
-        cameraParamsDescription.Size != sizeof(float) * 4 ||
         sunParamsDescription.StartOffset != 3 * sizeof(float) * 4 ||
         sunParamsDescription.Size != sizeof(float) * 4) {
-        std::cerr <<
-            "Sunbeams per-eye coordinate carrier ABI changed\n";
+        std::cerr << "Sunbeams shared SunParams ABI changed\n";
         return 1;
     }
     if (!bindingMatches(
@@ -151,21 +198,25 @@ int main()
     }
 
     constexpr std::array<float, 5> localCoordinates{
-        0.0f,
+        0.01f,
         0.17f,
         0.5f,
         0.83f,
-        1.0f};
+        0.99f};
     for (const auto pixelLocalX : localCoordinates) {
         for (const auto sunLocalX : localCoordinates) {
             if (!validatePackedEyeRay(
                     pixelLocalX * 0.5f,
+                    0.5f,
                     sunLocalX,
+                    0.5f,
                     false,
                     true) ||
                 !validatePackedEyeRay(
                     0.5f + pixelLocalX * 0.5f,
+                    0.5f,
                     sunLocalX,
+                    0.5f,
                     true,
                     true)) {
                 std::cerr << "Eye-local Sunbeams ray crossed the stereo seam\n";
@@ -180,17 +231,41 @@ int main()
         9.0f
     };
     for (const auto source : offscreenSources) {
-        if (!validatePackedEyeRay(0.25f, source, false, false) ||
-            !validatePackedEyeRay(0.75f, source, true, false)) {
+        if (!validatePackedEyeRay(
+                0.25f,
+                0.5f,
+                source,
+                0.5f,
+                false,
+                false) ||
+            !validatePackedEyeRay(
+                0.75f,
+                0.5f,
+                source,
+                0.5f,
+                true,
+                false)) {
             std::cerr <<
-                "Off-screen Sunbeams mask lookup crossed the stereo seam\n";
+                "Off-screen Sunbeams ray did not clip to its eye boundary\n";
             return 1;
         }
     }
-    if (!validatePackedEyeRay(0.25f, -2.0f, false, false) ||
-        !validatePackedEyeRay(0.75f, 3.0f, true, false)) {
+    if (!validatePackedEyeRay(
+            0.25f,
+            0.5f,
+            0.5f,
+            -8.0f,
+            false,
+            false) ||
+        !validatePackedEyeRay(
+            0.75f,
+            0.5f,
+            0.5f,
+            9.0f,
+            true,
+            false)) {
         std::cerr <<
-            "Distinct per-eye Sunbeams sources were not preserved\n";
+            "Vertical off-screen Sunbeams ray did not clip to the viewport\n";
         return 1;
     }
     return 0;

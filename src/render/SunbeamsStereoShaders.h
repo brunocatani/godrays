@@ -6,10 +6,11 @@ namespace godrays::render::sunbeams_stereo_shaders
     // shader receives a side-by-side render target but traces both halves in
     // the full packed UV domain toward one mono SunParams.x coordinate. Keep
     // Bethesda's mask, sample count, intensity, fade, and image contribution.
-    // Convert the ray to an eye-local domain. SunbeamsWorldFix replaces the
-    // otherwise-unused CameraParams vector with left.xy/right.xy so each eye
-    // traces toward its own unclamped projected source. Clamp only the mask
-    // lookup so an off-axis ray never reads the other eye.
+    // Convert the horizontal ray to an eye-local domain and preserve the
+    // unclamped shared source published by SunbeamsWorldFix. When the source
+    // is off screen, clip the sampled ray segment to the current eye and
+    // redistribute all 128 samples over that visible segment. This preserves
+    // direction without cross-eye reads or repeated edge-texel amplification.
     inline constexpr char pixel[] = R"(
 cbuffer ImageSpaceConstants : register(b2)
 {
@@ -39,13 +40,41 @@ float4 main(PixelInput input) : SV_Target
     const float eyeIndex = packedUv.x >= 0.5f ? 1.0f : 0.0f;
     const float eyeBase = eyeIndex * 0.5f;
     const float eyeLocalX = saturate((packedUv.x - eyeBase) * 2.0f);
-    const float2 sunLocal = eyeIndex > 0.5f ?
-        CameraParams.zw : CameraParams.xy;
+    const float sunLocalX = SunParams.x;
     const float eyeMinX = eyeBase + TexelSize.x * 0.5f;
     const float eyeMaxX = eyeBase + 0.5f - TexelSize.x * 0.5f;
-    const float2 rayStep = float2(
-        (sunLocal.x - eyeLocalX) * 0.5f,
-        (1.0f - sunLocal.y) - packedUv.y) / 128.0f;
+    const float eyeMinY = TexelSize.y * 0.5f;
+    const float eyeMaxY = 1.0f - TexelSize.y * 0.5f;
+    const float2 rayToSource = float2(
+        (sunLocalX - eyeLocalX) * 0.5f,
+        (1.0f - SunParams.y) - packedUv.y);
+
+    float sampleExtent = 1.0f;
+    if (rayToSource.x > 0.0f)
+    {
+        sampleExtent = min(
+            sampleExtent,
+            (eyeMaxX - packedUv.x) / rayToSource.x);
+    }
+    else if (rayToSource.x < 0.0f)
+    {
+        sampleExtent = min(
+            sampleExtent,
+            (eyeMinX - packedUv.x) / rayToSource.x);
+    }
+    if (rayToSource.y > 0.0f)
+    {
+        sampleExtent = min(
+            sampleExtent,
+            (eyeMaxY - packedUv.y) / rayToSource.y);
+    }
+    else if (rayToSource.y < 0.0f)
+    {
+        sampleExtent = min(
+            sampleExtent,
+            (eyeMinY - packedUv.y) / rayToSource.y);
+    }
+    const float2 rayStep = rayToSource * saturate(sampleExtent) / 128.0f;
 
     float2 sampleUv = packedUv;
     float visibleSamples = 0.0f;
@@ -54,7 +83,7 @@ float4 main(PixelInput input) : SV_Target
     {
         const float2 maskUv = float2(
             clamp(sampleUv.x, eyeMinX, eyeMaxX),
-            saturate(sampleUv.y));
+            clamp(sampleUv.y, eyeMinY, eyeMaxY));
         const float mask = Normal.SampleLevel(
             NormalSampler,
             maskUv,
