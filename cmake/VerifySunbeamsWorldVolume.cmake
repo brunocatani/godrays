@@ -39,10 +39,13 @@ function(godrays_verify_sunbeams_world_volume
       "D3D11_SRV_DIMENSION_TEXTURE2D"
       "D3D11_USAGE_DYNAMIC"
       "D3D11_BIND_CONSTANT_BUFFER"
-      "D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT"
-      "D3D11_COMPARISON_LESS_EQUAL"
       "captureStereoCameraSnapshot()"
       "acquireDirectionalShadowFrame(shadow)"
+      "acquireDFLightPacketShadowBinding("
+      "validPacketShadowView("
+      "packetShadow.Get()"
+      "packetComparisonSampler.Get()"
+      "packetShadowBinding.bindingId"
       "acquireSunbeamsWorldSource(sun)"
       "directional_shadow_projection_model::buildAbsoluteWorldRows("
       "constants->volumeData[2] = projection.receiverBias[0]"
@@ -62,6 +65,16 @@ function(godrays_verify_sunbeams_world_volume
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Sunbeams world-volume binding regression: '${required_volume_text}' is absent")
+    endif()
+  endforeach()
+
+  foreach(forbidden_volume_text IN ITEMS
+      "CreateSamplerState("
+      "D3D11_COMPARISON_LESS_EQUAL")
+    string(FIND "${volume_source}" "${forbidden_volume_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Sunbeams world-volume path guessed native shadow state: '${forbidden_volume_text}'")
     endif()
   endforeach()
 

@@ -184,6 +184,26 @@ namespace godrays::render
         DirectionalLightConstants directionalLightConstants{};
     };
 
+    struct DFLightPacketShadowBindingSnapshot
+    {
+        bool stable{};
+        std::uint64_t bindingId{};
+        std::uintptr_t context{};
+        std::uintptr_t shadowView{};
+        std::uintptr_t comparisonSampler{};
+        std::size_t qualifiedShadowResourceIndex{
+            static_cast<std::size_t>(-1)
+        };
+        std::size_t qualifiedComparisonSamplerIndex{
+            static_cast<std::size_t>(-1)
+        };
+        std::uint32_t comparisonSamplerFilter{};
+        std::uint32_t comparisonSamplerAddressU{};
+        std::uint32_t comparisonSamplerAddressV{};
+        std::uint32_t comparisonSamplerAddressW{};
+        std::uint32_t comparisonFunction{};
+    };
+
     struct DFLightShadowDiagnosticSnapshot
     {
         bool installed{};
@@ -268,6 +288,7 @@ namespace godrays::render
         std::uint32_t firstArraySlice{};
         std::uint32_t viewArraySize{};
         bool textureContractValid{};
+        std::size_t qualifiedResourceIndex{ static_cast<std::size_t>(-1) };
         bool resourceCensusMatched{};
         std::uint32_t resourceCensusIndex{ static_cast<std::uint32_t>(-1) };
         DFLightGpuBindingSnapshot gpuBinding{};
@@ -311,6 +332,11 @@ namespace godrays::render
         Microsoft::WRL::ComPtr<ID3D11Buffer>& nativeDFLightConstantBuffer,
         Microsoft::WRL::ComPtr<ID3D11Buffer>& nativeStereoConstantBuffer,
         Microsoft::WRL::ComPtr<ID3D11Buffer>& nativeCameraConstantBuffer) noexcept;
+    [[nodiscard]] bool acquireDFLightPacketShadowBinding(
+        DFLightPacketShadowBindingSnapshot& binding,
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& output,
+        Microsoft::WRL::ComPtr<ID3D11SamplerState>& comparisonSampler)
+        noexcept;
     [[nodiscard]] bool acquireDFLightShadowProjection(
         DFLightShadowProjectionSnapshot& output) noexcept;
     void stageGfsdkDirectionalPassInputs(

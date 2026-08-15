@@ -161,6 +161,36 @@ expect_dflight_rejection(
   "retainQualifiedShadowResource")
 
 string(REPLACE
+  "minimumShadowArraySize = 2"
+  "minimumShadowArraySize = 4"
+  wrong_active_shadow_array_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "wrong_dflight_active_shadow_array"
+  "${wrong_active_shadow_array_source}"
+  "minimumShadowArraySize")
+
+string(REPLACE
+  "publishDFLightPacketShadowBinding("
+  "removedDFLightPacketShadowBinding("
+  missing_packet_shadow_pair_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_packet_shadow_pair"
+  "${missing_packet_shadow_pair_source}"
+  "publishDFLightPacketShadowBinding")
+
+string(REPLACE
+  "acquireDFLightPacketShadowBinding("
+  "removedDFLightPacketShadowAcquisition("
+  missing_packet_shadow_acquisition_source
+  "${valid_source}")
+expect_dflight_rejection(
+  "missing_dflight_packet_shadow_acquisition"
+  "${missing_packet_shadow_acquisition_source}"
+  "acquireDFLightPacketShadowBinding")
+
+string(REPLACE
   "acquireDFLightShadowProjection("
   "removedDFLightShadowProjection("
   missing_live_projection_source

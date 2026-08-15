@@ -68,7 +68,11 @@ namespace godrays::render
         constexpr std::size_t pixelShaderShadowSlot = 5;
         constexpr std::uint32_t expectedShadowWidth = 8192;
         constexpr std::uint32_t expectedShadowHeight = 8192;
-        constexpr std::uint32_t expectedShadowArraySize = 4;
+        // Raw VR packet construction stages the active cascade resource at
+        // t5. Runtime proves that view can expose only the two active slices
+        // even though the compiled DFLight ABI reserves four cascade slots.
+        constexpr std::uint32_t minimumShadowArraySize = 2;
+        constexpr std::uint32_t maximumShadowArraySize = 4;
         constexpr std::array<std::uint8_t, 5> originalPixelShadowPacketCall{
             0xE8, 0xC7, 0xD5, 0x00, 0x00
         };
@@ -851,6 +855,14 @@ namespace godrays::render
             qualifiedComparisonSamplerDescriptions{};
         std::atomic_size_t qualifiedComparisonSamplerCount{};
         std::atomic_flag qualifiedComparisonSamplerWriter = ATOMIC_FLAG_INIT;
+        std::atomic_uint64_t packetShadowBindingSequence{};
+        std::atomic_uintptr_t packetShadowBindingContext{};
+        std::atomic_size_t packetShadowBindingResourceIndex{
+            invalidQualifiedShadowResourceIndex
+        };
+        std::atomic_size_t packetShadowBindingSamplerIndex{
+            invalidQualifiedComparisonSamplerIndex
+        };
         std::array<Microsoft::WRL::ComPtr<ID3D11Buffer>,
             maximumQualifiedNativeConstantBuffers>
             qualifiedNativeDFLightConstantBufferOwners;
@@ -909,6 +921,9 @@ namespace godrays::render
         std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>,
             maximumQualifiedShadowResources> qualifiedShadowResourceOwners;
         std::atomic_size_t qualifiedShadowResourceCount{};
+        std::atomic_size_t currentQualifiedShadowResourceIndex{
+            invalidQualifiedShadowResourceIndex
+        };
         std::atomic_uintptr_t activeShadowResourceEntry{};
         std::atomic_flag qualifiedShadowResourceWriter = ATOMIC_FLAG_INIT;
 
@@ -1439,6 +1454,9 @@ namespace godrays::render
             std::size_t& retainedIndex) noexcept
         {
             if (selectQualifiedShadowResource(resource, retainedIndex)) {
+                currentQualifiedShadowResourceIndex.store(
+                    retainedIndex,
+                    std::memory_order_release);
                 return true;
             }
             if (qualifiedShadowResourceWriter.test_and_set(
@@ -1463,6 +1481,11 @@ namespace godrays::render
                     std::memory_order_release);
                 retainedIndex = count;
                 retained = true;
+            }
+            if (retained) {
+                currentQualifiedShadowResourceIndex.store(
+                    retainedIndex,
+                    std::memory_order_release);
             }
             qualifiedShadowResourceWriter.clear(std::memory_order_release);
             return retained;
@@ -1747,7 +1770,8 @@ namespace godrays::render
             payload.textureContractValid =
                 payload.textureWidth == expectedShadowWidth &&
                 payload.textureHeight == expectedShadowHeight &&
-                payload.textureArraySize == expectedShadowArraySize &&
+                payload.textureArraySize >= minimumShadowArraySize &&
+                payload.textureArraySize <= maximumShadowArraySize &&
                 payload.textureMipLevels == 1 &&
                 payload.textureFormat == DXGI_FORMAT_R16_TYPELESS &&
                 (payload.textureBindFlags & requiredBindFlags) ==
@@ -1759,8 +1783,7 @@ namespace godrays::render
                 payload.viewMostDetailedMip == 0 &&
                 payload.viewMipLevels == 1 &&
                 payload.firstArraySlice == 0 &&
-                payload.viewArraySize ==
-                    expectedShadowArraySize;
+                payload.viewArraySize == payload.textureArraySize;
             if (!payload.textureContractValid) {
                 return BindingCaptureFailure::textureContract;
             }
@@ -2955,6 +2978,9 @@ namespace godrays::render
                     capturedViewArraySize.load(std::memory_order_relaxed);
                 output.textureContractValid =
                     capturedTextureContractValid.load(
+                        std::memory_order_relaxed);
+                output.qualifiedResourceIndex =
+                    currentQualifiedShadowResourceIndex.load(
                         std::memory_order_relaxed);
                 const auto after =
                     bindingCaptureSequence.load(std::memory_order_acquire);
@@ -4378,6 +4404,52 @@ namespace godrays::render
             }
             return true;
         }
+
+        [[nodiscard]] bool publishDFLightPacketShadowBinding(
+            ID3D11DeviceContext* context,
+            const DFLightContextBindingState& state) noexcept
+        {
+            if (!context || !state.shadowView || !state.comparisonSampler) {
+                return false;
+            }
+            std::size_t shadowResourceIndex{
+                invalidQualifiedShadowResourceIndex
+            };
+            if (!selectQualifiedShadowResource(
+                    state.shadowView.Get(),
+                    shadowResourceIndex)) {
+                return false;
+            }
+
+            D3D11_SAMPLER_DESC description{};
+            state.comparisonSampler->GetDesc(&description);
+            std::size_t comparisonSamplerIndex{
+                invalidQualifiedComparisonSamplerIndex
+            };
+            if (!retainQualifiedComparisonSampler(
+                    state.comparisonSampler.Get(),
+                    description,
+                    comparisonSamplerIndex)) {
+                return false;
+            }
+
+            packetShadowBindingSequence.fetch_add(
+                1,
+                std::memory_order_acq_rel);
+            packetShadowBindingContext.store(
+                reinterpret_cast<std::uintptr_t>(context),
+                std::memory_order_relaxed);
+            packetShadowBindingResourceIndex.store(
+                shadowResourceIndex,
+                std::memory_order_relaxed);
+            packetShadowBindingSamplerIndex.store(
+                comparisonSamplerIndex,
+                std::memory_order_relaxed);
+            packetShadowBindingSequence.fetch_add(
+                1,
+                std::memory_order_release);
+            return true;
+        }
     }
 
     void observeDFLightPixelShaderResourceBinding(
@@ -4416,6 +4488,7 @@ namespace godrays::render
             if (state->shadowView.Get() != shadowView) {
                 state->shadowView = shadowView;
             }
+            (void)publishDFLightPacketShadowBinding(context, *state);
             state->packetQualifiedForCurrentShader =
                 publishDFLightGpuBinding(
                     context,
@@ -4466,6 +4539,7 @@ namespace godrays::render
             if (state->comparisonSampler.Get() != comparisonSampler) {
                 state->comparisonSampler = comparisonSampler;
             }
+            (void)publishDFLightPacketShadowBinding(context, *state);
             state->packetQualifiedForCurrentShader =
                 publishDFLightGpuBinding(
                     context,
@@ -4678,6 +4752,78 @@ namespace godrays::render
         }
         binding = snapshot;
         return true;
+    }
+
+    bool acquireDFLightPacketShadowBinding(
+        DFLightPacketShadowBindingSnapshot& binding,
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& output,
+        Microsoft::WRL::ComPtr<ID3D11SamplerState>& comparisonSampler)
+        noexcept
+    {
+        binding = {};
+        output.Reset();
+        comparisonSampler.Reset();
+        for (std::size_t attempt = 0; attempt < 4; ++attempt) {
+            const auto before = packetShadowBindingSequence.load(
+                std::memory_order_acquire);
+            if (before == 0 || (before & 1u) != 0) {
+                continue;
+            }
+            const auto context = packetShadowBindingContext.load(
+                std::memory_order_relaxed);
+            const auto shadowIndex = packetShadowBindingResourceIndex.load(
+                std::memory_order_relaxed);
+            const auto samplerIndex = packetShadowBindingSamplerIndex.load(
+                std::memory_order_relaxed);
+            const auto after = packetShadowBindingSequence.load(
+                std::memory_order_acquire);
+            if (before != after || (after & 1u) != 0) {
+                continue;
+            }
+
+            const auto shadowCount = qualifiedShadowResourceCount.load(
+                std::memory_order_acquire);
+            const auto samplerCount = qualifiedComparisonSamplerCount.load(
+                std::memory_order_acquire);
+            if (shadowIndex >= shadowCount ||
+                shadowIndex >= maximumQualifiedShadowResources ||
+                samplerIndex >= samplerCount ||
+                samplerIndex >= maximumQualifiedComparisonSamplers) {
+                return false;
+            }
+            output = qualifiedShadowResourceOwners[shadowIndex];
+            comparisonSampler =
+                qualifiedComparisonSamplerOwners[samplerIndex];
+            if (!output || !comparisonSampler) {
+                output.Reset();
+                comparisonSampler.Reset();
+                return false;
+            }
+
+            const auto& description =
+                qualifiedComparisonSamplerDescriptions[samplerIndex];
+            binding.stable = true;
+            binding.bindingId = after >> 1;
+            binding.context = context;
+            binding.shadowView = reinterpret_cast<std::uintptr_t>(
+                output.Get());
+            binding.comparisonSampler = reinterpret_cast<std::uintptr_t>(
+                comparisonSampler.Get());
+            binding.qualifiedShadowResourceIndex = shadowIndex;
+            binding.qualifiedComparisonSamplerIndex = samplerIndex;
+            binding.comparisonSamplerFilter =
+                static_cast<std::uint32_t>(description.Filter);
+            binding.comparisonSamplerAddressU =
+                static_cast<std::uint32_t>(description.AddressU);
+            binding.comparisonSamplerAddressV =
+                static_cast<std::uint32_t>(description.AddressV);
+            binding.comparisonSamplerAddressW =
+                static_cast<std::uint32_t>(description.AddressW);
+            binding.comparisonFunction = static_cast<std::uint32_t>(
+                description.ComparisonFunc);
+            return true;
+        }
+        return false;
     }
 
     bool acquireDFLightShadowProjection(
@@ -5071,7 +5217,7 @@ namespace godrays::render
             directionalPass.postProcessEyes[1].historyTransform[14],
             directionalPass.postProcessEyes[1].historyTransform[15]);
         logging::info(
-            "DFLight t5 packet [{}]: stable={}, packetCallInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, failure=[{},{}], packetBuilder=0x{:X}, slot={}, auxiliary=[{},{},{}], resourceId={}, remapped={}, resolvedEntry=0x{:X}, packetEntry=0x{:X}, packetEntryMatches={}, srv=0x{:X}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, censusMatched={}, censusIndex={}.",
+            "DFLight t5 packet [{}]: stable={}, packetCallInvocations={}, attempts={}, captures={}, rejected={}, reportQueued={}, reportCompleted={}, reportQueueFailures={}, failure=[{},{}], packetBuilder=0x{:X}, slot={}, auxiliary=[{},{},{}], resourceId={}, remapped={}, resolvedEntry=0x{:X}, packetEntry=0x{:X}, packetEntryMatches={}, srv=0x{:X}, texture=0x{:X}, textureDesc=[{}x{}x{},format={},bind=0x{:X},samples={}], viewDesc=[format={},dimension={},firstSlice={},arraySize={}], contractValid={}, qualifiedIndex={}, censusMatched={}, censusIndex={}.",
             trigger ? trigger : "unknown",
             snapshot.bindingCaptureStable,
             snapshot.bindingCallInvocations,
@@ -5108,6 +5254,7 @@ namespace godrays::render
             snapshot.firstArraySlice,
             snapshot.viewArraySize,
             snapshot.textureContractValid,
+            snapshot.qualifiedResourceIndex,
             snapshot.resourceCensusMatched,
             snapshot.resourceCensusIndex);
         const auto& depth = snapshot.nativeDepth;
