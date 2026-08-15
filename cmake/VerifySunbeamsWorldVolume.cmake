@@ -67,7 +67,8 @@ function(godrays_verify_sunbeams_world_volume
       "cascadeCount = 2"
       "projectionRowCount = 3"
       "projectionScale *"
-      "source.builderBasis[row][column]"
+      "projectionRowCount - row - 1"
+      "source.builderBasis[projectionBasisIndex][column]"
       "source.nativeTextureProjection[12 + row] -"
       "translatedPosition"
       "source.splitDistance <= input[cascade - 1].splitDistance")

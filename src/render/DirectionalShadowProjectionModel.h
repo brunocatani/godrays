@@ -59,7 +59,16 @@ namespace godrays::render::directional_shadow_projection_model
 
             result.splitDistances[cascade] = source.splitDistance;
             for (std::size_t row = 0; row < projectionRowCount; ++row) {
-                if (!finiteValues(source.builderBasis[row])) {
+                // Fallout4VR.exe 1.2.72.0 0x14286F350 consumes the camera
+                // basis in projection-axis order +0x90, +0x80, +0x70. The
+                // capture stores those fields in address order, so projection
+                // row 0 must use captured basis 2, row 1 basis 1, and row 2
+                // basis 0. Forward address order incorrectly turns the
+                // light-camera depth displacement into shadow U.
+                const auto projectionBasisIndex =
+                    projectionRowCount - row - 1;
+                if (!finiteValues(
+                        source.builderBasis[projectionBasisIndex])) {
                     return {};
                 }
 
@@ -69,7 +78,7 @@ namespace godrays::render::directional_shadow_projection_model
                 float translatedPosition{};
                 for (std::size_t column = 0; column < 3; ++column) {
                     output[column] = projectionScale *
-                        source.builderBasis[row][column];
+                        source.builderBasis[projectionBasisIndex][column];
                     translatedPosition += output[column] *
                         source.builderPosition[column];
                 }

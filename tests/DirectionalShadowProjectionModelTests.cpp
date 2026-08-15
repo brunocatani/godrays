@@ -31,10 +31,12 @@ int main()
         auto& value = input[cascade];
         value.active = true;
         value.splitDistance = cascade == 0 ? 800.0F : 3000.0F;
+        // Exact observed FO4VR field order: +0x70, +0x80, +0x90. The
+        // projection builder consumes these as Z, Y, X respectively.
         value.builderBasis = {
-            std::array<float, 3>{ 1.0F, 0.0F, 0.0F },
+            std::array<float, 3>{ 0.0F, 0.0F, -1.0F },
             std::array<float, 3>{ 0.0F, 1.0F, 0.0F },
-            std::array<float, 3>{ 0.0F, 0.0F, 1.0F }
+            std::array<float, 3>{ 1.0F, 0.0F, 0.0F }
         };
         value.builderPosition = { 10.0F, 20.0F, 30.0F };
         value.nativeTextureProjection[0] = cascade == 0 ? 2.0F : 5.0F;
@@ -51,8 +53,8 @@ int main()
         !near(projection.absoluteWorldRows[0][0][3], -19.9F) ||
         !near(projection.absoluteWorldRows[0][1][1], 3.0F) ||
         !near(projection.absoluteWorldRows[0][1][3], -59.8F) ||
-        !near(projection.absoluteWorldRows[0][2][2], 4.0F) ||
-        !near(projection.absoluteWorldRows[0][2][3], -119.7F)) {
+        !near(projection.absoluteWorldRows[0][2][2], -4.0F) ||
+        !near(projection.absoluteWorldRows[0][2][3], 120.3F)) {
         std::cerr << "Absolute-world shadow rows were composed incorrectly\n";
         return 1;
     }
@@ -68,6 +70,39 @@ int main()
                 return 1;
             }
         }
+    }
+
+    auto observed = input;
+    for (auto& cascade : observed) {
+        cascade.builderPosition = { -81116.0F, 87954.0F, 57792.0F };
+        cascade.nativeTextureProjection = {};
+        cascade.nativeTextureProjection[0] = 6.1035156e-05F;
+        cascade.nativeTextureProjection[5] = -6.1035156e-05F;
+        cascade.nativeTextureProjection[10] = -1.8822657e-05F;
+        cascade.nativeTextureProjection[12] = 0.29626465F;
+        cascade.nativeTextureProjection[13] = 0.7183838F;
+        cascade.nativeTextureProjection[14] = 0.93917525F;
+    }
+    const auto observedProjection = model::buildAbsoluteWorldRows(observed);
+    const std::array<float, 3> observedReceiver{
+        -81177.836F,
+        87931.69F,
+        7790.254F
+    };
+    const auto observedU = applyRow(
+        observedProjection.absoluteWorldRows[0][0],
+        observedReceiver);
+    const auto observedV = applyRow(
+        observedProjection.absoluteWorldRows[0][1],
+        observedReceiver);
+    if (!observedProjection.valid ||
+        !near(observedU, 0.29249048F) ||
+        !near(observedV, 0.71974564F) ||
+        observedU < 0.0F || observedU > 1.0F ||
+        observedV < 0.0F || observedV > 1.0F) {
+        std::cerr <<
+            "Observed FO4VR receiver did not remain inside the shadow atlas\n";
+        return 1;
     }
 
     auto invalid = input;
