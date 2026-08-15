@@ -24,12 +24,14 @@ namespace godrays::render
         std::uint64_t packetShadowBindingId{};
         std::uintptr_t depthIdentity{};
         std::uintptr_t shadowIdentity{};
+        std::uintptr_t packetReferenceIdentity{};
         std::uintptr_t comparisonSampler{};
         std::uint32_t depthWidth{};
         std::uint32_t depthHeight{};
         std::uint32_t shadowArraySize{};
         std::uint32_t comparisonSamplerFilter{};
         std::uint32_t comparisonFunction{};
+        bool packetReferenceMatchesPopulated{};
         std::array<float, 2> receiverBias{};
         std::array<std::array<std::array<float, 3>, 2>, 2>
             eyeOriginShadowCoordinate{};

@@ -61,10 +61,12 @@ namespace godrays::render
             std::uint64_t lastShadowProducerSequence{};
             std::uint64_t lastPacketShadowBindingId{};
             std::uintptr_t lastShadowIdentity{};
+            std::uintptr_t lastPacketReferenceIdentity{};
             std::uintptr_t lastComparisonSampler{};
             std::uint32_t lastShadowArraySize{};
             std::uint32_t lastComparisonSamplerFilter{};
             std::uint32_t lastComparisonFunction{};
+            bool lastPacketReferenceMatchesPopulated{};
             std::array<float, 2> receiverBias{};
             std::array<std::array<std::array<float, 3>, 2>, 2>
                 eyeOriginShadowCoordinate{};
@@ -191,10 +193,11 @@ namespace godrays::render
                     D3D11_BIND_SHADER_RESOURCE) != 0;
         }
 
-        [[nodiscard]] bool validPacketShadowView(
+        [[nodiscard]] bool validDirectionalShadowView(
             ID3D11ShaderResourceView* view,
             ID3D11SamplerState* sampler,
             ID3D11Device* expectedDevice,
+            const std::uintptr_t expectedResourceIdentity,
             ComPtr<IUnknown>& resourceIdentity,
             std::uint32_t& arraySize) noexcept
         {
@@ -236,6 +239,11 @@ namespace godrays::render
                 (textureDescription.BindFlags & requiredBindFlags) !=
                     requiredBindFlags ||
                 textureDescription.SampleDesc.Count != 1) {
+                return false;
+            }
+            if (expectedResourceIdentity == 0 ||
+                reinterpret_cast<std::uintptr_t>(capturedIdentity.Get()) !=
+                    expectedResourceIdentity) {
                 return false;
             }
             resourceIdentity = std::move(capturedIdentity);
@@ -400,12 +408,14 @@ namespace godrays::render
             firstReportCompleted.store(true, std::memory_order_release);
             const auto snapshot = sunbeamsWorldVolumeSnapshot();
             logging::info(
-                "Retained Sunbeams world-volume binding active: depth=0x{:X}/{}x{}, packetShadow=0x{:X}/array{}, projectionSequence={}, packetBindingId={}, sampler=0x{:X}/filter{}/comparison{}, successfulBindings={}, fallbackDraws={}, lastResult=0x{:08X}, receiverBias=[{},{}], eyeOriginShadow=[eye0=[{},{},{}]/[{},{},{}],eye1=[{},{},{}]/[{},{},{}]].",
+                "Retained Sunbeams world-volume binding active: depth=0x{:X}/{}x{}, populatedShadow=0x{:X}/array{}, samplerPacketShadow=0x{:X}, packetMatch={}, projectionSequence={}, samplerBindingId={}, sampler=0x{:X}/filter{}/comparison{}, successfulBindings={}, fallbackDraws={}, lastResult=0x{:08X}, receiverBias=[{},{}], eyeOriginShadow=[eye0=[{},{},{}]/[{},{},{}],eye1=[{},{},{}]/[{},{},{}]].",
                 snapshot.depthIdentity,
                 snapshot.depthWidth,
                 snapshot.depthHeight,
                 snapshot.shadowIdentity,
                 snapshot.shadowArraySize,
+                snapshot.packetReferenceIdentity,
+                snapshot.packetReferenceMatchesPopulated,
                 snapshot.shadowProducerSequence,
                 snapshot.packetShadowBindingId,
                 snapshot.comparisonSampler,
@@ -533,8 +543,9 @@ namespace godrays::render
 
         ComPtr<ID3D11ShaderResourceView> depth;
         ComPtr<ID3D11Buffer> constants;
-        ComPtr<IUnknown> packetShadowIdentity;
-        std::uint32_t packetShadowArraySize{};
+        ComPtr<IUnknown> populatedShadowIdentity;
+        ComPtr<IUnknown> packetReferenceIdentity;
+        std::uint32_t populatedShadowArraySize{};
         {
             auto& state = runtime();
             std::scoped_lock lock(state.mutex);
@@ -543,12 +554,13 @@ namespace godrays::render
                     scene.Get(),
                     state.predecessorDepth) ||
                 !initializeResourcesLocked(state, context_) ||
-                !validPacketShadowView(
-                    packetShadow.Get(),
+                !validDirectionalShadowView(
+                    shadow.shadowView.Get(),
                     packetComparisonSampler.Get(),
                     state.device.Get(),
-                    packetShadowIdentity,
-                    packetShadowArraySize) ||
+                    shadow.resourceIdentity,
+                    populatedShadowIdentity,
+                    populatedShadowArraySize) ||
                 !uploadConstantsLocked(
                     state,
                     context_,
@@ -560,14 +572,29 @@ namespace godrays::render
             }
             depth = state.predecessorDepth.view;
             constants = state.constants;
+            D3D11_SHADER_RESOURCE_VIEW_DESC packetViewDescription{};
+            D3D11_TEXTURE2D_DESC packetTextureDescription{};
+            ComPtr<ID3D11Texture2D> packetTexture;
+            (void)describeTextureView(
+                packetShadow.Get(),
+                packetViewDescription,
+                packetTexture,
+                packetTextureDescription,
+                packetReferenceIdentity);
             state.lastShadowProducerSequence = shadow.producerSequence;
             state.lastPacketShadowBindingId =
                 packetShadowBinding.bindingId;
             state.lastShadowIdentity = reinterpret_cast<std::uintptr_t>(
-                packetShadowIdentity.Get());
+                populatedShadowIdentity.Get());
+            state.lastPacketReferenceIdentity =
+                reinterpret_cast<std::uintptr_t>(
+                    packetReferenceIdentity.Get());
+            state.lastPacketReferenceMatchesPopulated =
+                packetReferenceIdentity.Get() ==
+                populatedShadowIdentity.Get();
             state.lastComparisonSampler =
                 packetShadowBinding.comparisonSampler;
-            state.lastShadowArraySize = packetShadowArraySize;
+            state.lastShadowArraySize = populatedShadowArraySize;
             state.lastComparisonSamplerFilter =
                 packetShadowBinding.comparisonSamplerFilter;
             state.lastComparisonFunction =
@@ -590,7 +617,7 @@ namespace godrays::render
 
         const std::array<ID3D11ShaderResourceView*, 2> resources{
             depth.Get(),
-            packetShadow.Get()
+            shadow.shadowView.Get()
         };
         auto* sampler = packetComparisonSampler.Get();
         auto* constantBuffer = constants.Get();
@@ -649,6 +676,8 @@ namespace godrays::render
             result.depthIdentity = reinterpret_cast<std::uintptr_t>(
                 state.predecessorDepth.identity.Get());
             result.shadowIdentity = state.lastShadowIdentity;
+            result.packetReferenceIdentity =
+                state.lastPacketReferenceIdentity;
             result.comparisonSampler = state.lastComparisonSampler;
             result.depthWidth = state.predecessorDepth.width;
             result.depthHeight = state.predecessorDepth.height;
@@ -656,6 +685,8 @@ namespace godrays::render
             result.comparisonSamplerFilter =
                 state.lastComparisonSamplerFilter;
             result.comparisonFunction = state.lastComparisonFunction;
+            result.packetReferenceMatchesPopulated =
+                state.lastPacketReferenceMatchesPopulated;
             result.receiverBias = state.receiverBias;
             result.eyeOriginShadowCoordinate =
                 state.eyeOriginShadowCoordinate;

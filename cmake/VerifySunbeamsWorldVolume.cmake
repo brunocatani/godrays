@@ -42,8 +42,11 @@ function(godrays_verify_sunbeams_world_volume
       "captureStereoCameraSnapshot()"
       "acquireDirectionalShadowFrame(shadow)"
       "acquireDFLightPacketShadowBinding("
-      "validPacketShadowView("
-      "packetShadow.Get()"
+      "validDirectionalShadowView("
+      "shadow.shadowView.Get()"
+      "shadow.resourceIdentity"
+      "expectedResourceIdentity"
+      "packetReferenceMatchesPopulated"
       "packetComparisonSampler.Get()"
       "packetShadowBinding.bindingId"
       "acquireSunbeamsWorldSource(sun)"
@@ -77,6 +80,17 @@ function(godrays_verify_sunbeams_world_volume
         "Sunbeams world-volume path guessed native shadow state: '${forbidden_volume_text}'")
     endif()
   endforeach()
+
+  if(NOT volume_source MATCHES
+      "resources\\{[ \t\r\n]*depth\\.Get\\(\\),[ \t\r\n]*shadow\\.shadowView\\.Get\\(\\)")
+    message(FATAL_ERROR
+      "Sunbeams world-volume path no longer binds the populated projection-paired atlas")
+  endif()
+  if(volume_source MATCHES
+      "resources\\{[ \t\r\n]*depth\\.Get\\(\\),[ \t\r\n]*packetShadow\\.Get\\(\\)")
+    message(FATAL_ERROR
+      "Sunbeams world-volume path regressed to the unproven packet-staged atlas")
+  endif()
 
   foreach(required_model_text IN ITEMS
       "cascadeCount = 2"
