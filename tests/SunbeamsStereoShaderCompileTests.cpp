@@ -305,6 +305,99 @@ int main()
         return 1;
     }
 
+    Microsoft::WRL::ComPtr<ID3DBlob> diagnosticBytecode;
+    errors.Reset();
+    const auto diagnosticCompileResult = D3DCompile(
+        godrays::render::sunbeams_stereo_shaders::
+            receiverDiagnosticCompute,
+        std::strlen(
+            godrays::render::sunbeams_stereo_shaders::
+                receiverDiagnosticCompute),
+        "FO4VRGodraysSunbeamsReceiverDiagnosticCS",
+        nullptr,
+        nullptr,
+        "main",
+        "cs_5_0",
+        D3DCOMPILE_ENABLE_STRICTNESS |
+            D3DCOMPILE_WARNINGS_ARE_ERRORS |
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
+        0,
+        diagnosticBytecode.GetAddressOf(),
+        errors.GetAddressOf());
+    if (FAILED(diagnosticCompileResult) || !diagnosticBytecode) {
+        std::cerr << "Sunbeams receiver diagnostic shader compilation failed";
+        if (errors) {
+            std::cerr << ": "
+                      << static_cast<const char*>(
+                             errors->GetBufferPointer());
+        }
+        std::cerr << '\n';
+        return 1;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D11ShaderReflection>
+        diagnosticReflection;
+    const auto diagnosticReflectionResult = D3DReflect(
+        diagnosticBytecode->GetBufferPointer(),
+        diagnosticBytecode->GetBufferSize(),
+        __uuidof(ID3D11ShaderReflection),
+        reinterpret_cast<void**>(
+            diagnosticReflection.GetAddressOf()));
+    if (FAILED(diagnosticReflectionResult) || !diagnosticReflection) {
+        std::cerr << "Sunbeams receiver diagnostic reflection failed\n";
+        return 1;
+    }
+    auto* diagnosticConstants =
+        diagnosticReflection->GetConstantBufferByName("WorldVolume");
+    D3D11_SHADER_BUFFER_DESC diagnosticConstantDescription{};
+    if (!diagnosticConstants ||
+        FAILED(diagnosticConstants->GetDesc(
+            &diagnosticConstantDescription)) ||
+        diagnosticConstantDescription.Size != 304) {
+        std::cerr << "Sunbeams diagnostic constant ABI changed\n";
+        return 1;
+    }
+    if (!bindingMatches(
+            diagnosticReflection.Get(),
+            "WorldVolume",
+            D3D_SIT_CBUFFER,
+            0) ||
+        !bindingMatches(
+            diagnosticReflection.Get(),
+            "SceneDepth",
+            D3D_SIT_TEXTURE,
+            0) ||
+        !bindingMatches(
+            diagnosticReflection.Get(),
+            "DirectionalShadow",
+            D3D_SIT_TEXTURE,
+            1) ||
+        !bindingMatches(
+            diagnosticReflection.Get(),
+            "ShadowComparison",
+            D3D_SIT_SAMPLER,
+            0) ||
+        !bindingMatches(
+            diagnosticReflection.Get(),
+            "Results",
+            D3D_SIT_UAV_RWSTRUCTURED,
+            0)) {
+        std::cerr << "Sunbeams receiver diagnostic resource ABI changed\n";
+        return 1;
+    }
+    unsigned threadGroupX{};
+    unsigned threadGroupY{};
+    unsigned threadGroupZ{};
+    const auto threadCount = diagnosticReflection->GetThreadGroupSize(
+        &threadGroupX,
+        &threadGroupY,
+        &threadGroupZ);
+    if (threadCount != 8 || threadGroupX != 8 || threadGroupY != 1 ||
+        threadGroupZ != 1) {
+        std::cerr << "Sunbeams receiver diagnostic dispatch ABI changed\n";
+        return 1;
+    }
+
     constexpr std::array<float, 5> localCoordinates{
         0.01f,
         0.17f,

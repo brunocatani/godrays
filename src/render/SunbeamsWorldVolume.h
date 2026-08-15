@@ -12,14 +12,20 @@ namespace godrays::render
     {
         bool resourcesReady{};
         bool predecessorDepthReady{};
+        bool receiverDiagnosticReady{};
         bool firstReportQueued{};
         bool firstReportCompleted{};
         std::int32_t lastResult{};
+        std::int32_t receiverDiagnosticLastResult{};
         std::uint64_t predecessorCaptures{};
         std::uint64_t bindingAttempts{};
         std::uint64_t successfulBindings{};
         std::uint64_t fallbackDraws{};
         std::uint64_t restoreCount{};
+        std::uint64_t receiverDiagnosticDispatches{};
+        std::uint64_t receiverDiagnosticCompletedCaptures{};
+        std::uint64_t receiverDiagnosticReadbackFailures{};
+        std::uint64_t receiverDiagnosticQueueFailures{};
         std::uint64_t shadowProducerSequence{};
         std::uint64_t packetShadowBindingId{};
         std::uintptr_t depthIdentity{};

@@ -36,6 +36,7 @@ namespace godrays::render
             std::mutex preparationMutex;
             std::mutex shaderOwnerMutex;
             Microsoft::WRL::ComPtr<ID3DBlob> replacementBytecode;
+            Microsoft::WRL::ComPtr<ID3DBlob> diagnosticBytecode;
             Microsoft::WRL::ComPtr<ID3D11PixelShader>
                 replacementShaderOwner;
             std::atomic<bool> preparationAttempted{};
@@ -44,6 +45,8 @@ namespace godrays::render
             std::atomic<std::int32_t> compileResult{E_PENDING};
             std::atomic<const void*> publishedBytecode{};
             std::atomic<std::size_t> publishedBytecodeLength{};
+            std::atomic<const void*> publishedDiagnosticBytecode{};
+            std::atomic<std::size_t> publishedDiagnosticBytecodeLength{};
             std::atomic<ID3D11PixelShader*> replacementShader{};
             std::atomic<std::uint64_t> stockMatches{};
             std::atomic<std::uint64_t> replacementAttempts{};
@@ -142,10 +145,48 @@ namespace godrays::render
             fix.replacementBytecode->GetBufferPointer(),
             std::memory_order_relaxed);
         fix.replacementReady.store(true, std::memory_order_release);
+
+        Microsoft::WRL::ComPtr<ID3DBlob> diagnosticBytecode;
+        errors.Reset();
+        const auto diagnosticResult = D3DCompile(
+            sunbeams_stereo_shaders::receiverDiagnosticCompute,
+            std::strlen(
+                sunbeams_stereo_shaders::receiverDiagnosticCompute),
+            "FO4VRGodraysSunbeamsReceiverDiagnosticCS",
+            nullptr,
+            nullptr,
+            "main",
+            "cs_5_0",
+            D3DCOMPILE_ENABLE_STRICTNESS |
+                D3DCOMPILE_WARNINGS_ARE_ERRORS |
+                D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0,
+            diagnosticBytecode.GetAddressOf(),
+            errors.GetAddressOf());
+        if (SUCCEEDED(diagnosticResult) && diagnosticBytecode &&
+            diagnosticBytecode->GetBufferSize() != 0) {
+            fix.diagnosticBytecode = std::move(diagnosticBytecode);
+            fix.publishedDiagnosticBytecodeLength.store(
+                fix.diagnosticBytecode->GetBufferSize(),
+                std::memory_order_relaxed);
+            fix.publishedDiagnosticBytecode.store(
+                fix.diagnosticBytecode->GetBufferPointer(),
+                std::memory_order_release);
+        } else {
+            const auto* detail = errors ?
+                static_cast<const char*>(errors->GetBufferPointer()) :
+                "no compiler diagnostics";
+            logging::error(
+                "Sunbeams receiver diagnostic compute shader compilation failed without disabling the visible correction: result=0x{:08X}, detail={}",
+                static_cast<std::uint32_t>(diagnosticResult),
+                detail);
+        }
         logging::info(
-                "Prepared exact-identity retained Sunbeams correction: stockBytes={}, replacementBytes={}, fallbackSamples=128, worldShadowSamples=24.",
+            "Prepared exact-identity retained Sunbeams correction: stockBytes={}, replacementBytes={}, diagnosticBytes={}, fallbackSamples=128, worldShadowSamples=24.",
             stockSunbeamsPixelShaderSize,
-            fix.replacementBytecode->GetBufferSize());
+            fix.replacementBytecode->GetBufferSize(),
+            fix.publishedDiagnosticBytecodeLength.load(
+                std::memory_order_relaxed));
         return true;
     }
 
@@ -248,6 +289,21 @@ namespace godrays::render
     {
         return shader && shader == state().replacementShader.load(
             std::memory_order_acquire);
+    }
+
+    SunbeamsDiagnosticShaderBytecode
+        acquireSunbeamsDiagnosticShaderBytecode() noexcept
+    {
+        const auto& fix = state();
+        const auto* bytecode = fix.publishedDiagnosticBytecode.load(
+            std::memory_order_acquire);
+        const auto bytecodeLength =
+            fix.publishedDiagnosticBytecodeLength.load(
+                std::memory_order_relaxed);
+        return {
+            bytecode,
+            bytecode ? bytecodeLength : 0
+        };
     }
 
     SunbeamsStereoFixSnapshot sunbeamsStereoFixSnapshot() noexcept

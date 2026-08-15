@@ -229,4 +229,133 @@ float4 main(PixelInput input) : SV_Target
     return float4(imageColor + glare.xxx, 1.0f);
 }
 )";
+
+    // This diagnostic runs against the same resources and constants as the
+    // visible world-volume branch. It writes a fixed, bounded capture for
+    // four receiver locations in each eye; it never changes the framebuffer.
+    inline constexpr char receiverDiagnosticCompute[] = R"(
+cbuffer WorldVolume : register(b0)
+{
+    column_major float4x4 InverseComposite[2];
+    float4 EyeOrigin[2];
+    float4 ShadowRows[2][3];
+    float4 CascadeData;
+    float4 SunDirection;
+    float4 VolumeData;
+};
+
+Texture2D<float> SceneDepth : register(t0);
+Texture2DArray<float> DirectionalShadow : register(t1);
+SamplerComparisonState ShadowComparison : register(s0);
+RWStructuredBuffer<float4> Results : register(u0);
+
+float2 receiverUv(uint receiver)
+{
+    if (receiver == 0u)
+    {
+        return float2(0.5f, 0.5f);
+    }
+    if (receiver == 1u)
+    {
+        return float2(0.5f, 0.25f);
+    }
+    if (receiver == 2u)
+    {
+        return float2(0.5f, 0.75f);
+    }
+    return float2(0.75f, 0.5f);
+}
+
+[numthreads(8, 1, 1)]
+void main(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+    const uint probe = dispatchThreadId.x;
+    const uint eye = probe / 4u;
+    const uint receiver = probe % 4u;
+    const uint outputBase = probe * 27u;
+    const float2 eyeUv = receiverUv(receiver);
+    const float2 packedUv = float2(
+        ((float)eye + eyeUv.x) * 0.5f,
+        eyeUv.y);
+
+    uint depthWidth;
+    uint depthHeight;
+    SceneDepth.GetDimensions(depthWidth, depthHeight);
+    const uint2 depthCoordinate = min(
+        uint2(packedUv * float2(depthWidth, depthHeight)),
+        uint2(depthWidth - 1u, depthHeight - 1u));
+    const float depth = SceneDepth.Load(int3(depthCoordinate, 0));
+    const float4 clip = float4(
+        eyeUv.x * 2.0f - 1.0f,
+        1.0f - eyeUv.y * 2.0f,
+        depth,
+        1.0f);
+    const float4 relativeHomogeneous = mul(
+        InverseComposite[eye],
+        clip);
+    const float homogeneousW = abs(relativeHomogeneous.w) > 1.0e-7f ?
+        relativeHomogeneous.w : 1.0f;
+    const float3 relativePosition =
+        relativeHomogeneous.xyz / homogeneousW;
+    const float reconstructedDistance = length(relativePosition);
+    const float rayLength = min(reconstructedDistance, VolumeData.x);
+    Results[outputBase] = float4(
+        depth,
+        reconstructedDistance,
+        rayLength,
+        CascadeData.x);
+
+    const float3 viewDirection = reconstructedDistance > 1.0e-4f ?
+        relativePosition / reconstructedDistance : float3(0.0f, 0.0f, 0.0f);
+    const float sampleStep = rayLength / 24.0f;
+    float visibilitySum = 0.0f;
+    float inBoundsCount = 0.0f;
+    [loop]
+    for (uint sampleIndex = 0u; sampleIndex < 24u; ++sampleIndex)
+    {
+        const float eyeDistance =
+            ((float)sampleIndex + 0.5f) * sampleStep;
+        const uint cascade = eyeDistance <= CascadeData.x ? 0u : 1u;
+        const float3 absolutePosition =
+            EyeOrigin[eye].xyz + viewDirection * eyeDistance;
+        const float4 position = float4(absolutePosition, 1.0f);
+        const float3 shadowCoordinate = float3(
+            dot(ShadowRows[cascade][0], position),
+            dot(ShadowRows[cascade][1], position),
+            dot(ShadowRows[cascade][2], position));
+        const bool inBounds =
+            all(shadowCoordinate.xy >= 0.0f) &&
+            all(shadowCoordinate.xy <= 1.0f);
+        float visibility = -1.0f;
+        if (inBounds)
+        {
+            const float receiverBias = cascade == 0u ?
+                VolumeData.z : VolumeData.w;
+            visibility = DirectionalShadow.SampleCmpLevelZero(
+                ShadowComparison,
+                float3(shadowCoordinate.xy, (float)cascade),
+                shadowCoordinate.z - receiverBias);
+            visibilitySum += visibility;
+            inBoundsCount += 1.0f;
+        }
+        Results[outputBase + 1u + sampleIndex] =
+            float4(shadowCoordinate, visibility);
+    }
+
+    const float sourceAlignment = reconstructedDistance > 1.0e-4f ?
+        saturate(dot(viewDirection, normalize(SunDirection.xyz))) : 0.0f;
+    const float phase = lerp(
+        SunDirection.w,
+        1.0f,
+        sourceAlignment * sourceAlignment);
+    Results[outputBase + 25u] = float4(
+        visibilitySum,
+        inBoundsCount,
+        sourceAlignment,
+        phase);
+    Results[outputBase + 26u] = float4(
+        viewDirection,
+        sampleStep);
+}
+)";
 }

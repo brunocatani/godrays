@@ -15,6 +15,12 @@ namespace godrays::render
         bool replacementSelected{};
     };
 
+    struct SunbeamsDiagnosticShaderBytecode
+    {
+        const void* bytecode{};
+        std::size_t bytecodeLength{};
+    };
+
     struct SunbeamsStereoFixSnapshot
     {
         bool preparationAttempted{};
@@ -44,6 +50,8 @@ namespace godrays::render
         ID3D11PixelShader* finalShader) noexcept;
     [[nodiscard]] bool isSunbeamsStereoPixelShader(
         ID3D11PixelShader* shader) noexcept;
+    [[nodiscard]] SunbeamsDiagnosticShaderBytecode
+        acquireSunbeamsDiagnosticShaderBytecode() noexcept;
     [[nodiscard]] SunbeamsStereoFixSnapshot
         sunbeamsStereoFixSnapshot() noexcept;
 }

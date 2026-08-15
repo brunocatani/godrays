@@ -30,6 +30,12 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "D3DCOMPILE_ENABLE_STRICTNESS"
       "D3DCOMPILE_WARNINGS_ARE_ERRORS"
       "D3DCOMPILE_OPTIMIZATION_LEVEL3"
+      "sunbeams_stereo_shaders::receiverDiagnosticCompute"
+      "FO4VRGodraysSunbeamsReceiverDiagnosticCS"
+      "cs_5_0"
+      "publishedDiagnosticBytecode.store("
+      "publishedDiagnosticBytecodeLength.store("
+      "acquireSunbeamsDiagnosticShaderBytecode()"
       "replacementReady.store(true, std::memory_order_release)"
       "replacementEnabled.store(accepted, std::memory_order_release)"
       "setSunbeamsStereoFixEnabled("
@@ -98,6 +104,25 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Retained Sunbeams eye-local shader regression: '${required_shader_text}' is absent from ${shader_path}")
+    endif()
+  endforeach()
+
+  foreach(required_diagnostic_shader_text IN ITEMS
+      "inline constexpr char receiverDiagnosticCompute[]"
+      "cbuffer WorldVolume : register(b0)"
+      "Texture2D<float> SceneDepth : register(t0)"
+      "Texture2DArray<float> DirectionalShadow : register(t1)"
+      "SamplerComparisonState ShadowComparison : register(s0)"
+      "RWStructuredBuffer<float4> Results : register(u0)"
+      "[numthreads(8, 1, 1)]"
+      "probe * 27u"
+      "sampleIndex < 24u"
+      "Results[outputBase + 1u + sampleIndex]")
+    string(FIND "${shader_source}"
+      "${required_diagnostic_shader_text}" found_at)
+    if(found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Sunbeams receiver diagnostic shader regression: '${required_diagnostic_shader_text}' is absent")
     endif()
   endforeach()
 
