@@ -3,6 +3,9 @@
 #include <array>
 #include <cstdint>
 
+#include <d3d11.h>
+#include <wrl/client.h>
+
 namespace godrays::render
 {
     inline constexpr std::size_t directionalShadowCallsiteCount = 3;
@@ -90,6 +93,30 @@ namespace godrays::render
         std::uint32_t shaderResourceFormat{};
         std::int32_t shaderResourceResult{};
         std::int32_t fullArrayShaderResourceResult{};
+    };
+
+    struct DirectionalShadowFrame final
+    {
+        bool valid{};
+        std::uint64_t producerSequence{};
+        std::uint32_t cascadeMask{};
+        std::uint32_t cascadeCount{};
+        std::uint32_t width{};
+        std::uint32_t height{};
+        std::uint32_t arraySize{};
+        std::uintptr_t resourceIdentity{};
+        std::array<
+            DirectionalShadowCascadeSnapshot,
+            maximumDirectionalShadowCascades>
+            cascades{};
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> shadowView;
+
+        [[nodiscard]] explicit operator bool() const noexcept
+        {
+            return valid && producerSequence != 0 && cascadeMask != 0 &&
+                cascadeCount != 0 && width != 0 && height != 0 &&
+                arraySize >= cascadeCount && shadowView;
+        }
     };
 
     struct ShadowResourceDiagnosticSnapshot
@@ -219,4 +246,6 @@ namespace godrays::render
     [[nodiscard]] bool ownsShadowResourceDiagnosticHooks() noexcept;
     [[nodiscard]] ShadowResourceDiagnosticSnapshot
         shadowResourceDiagnosticSnapshot() noexcept;
+    [[nodiscard]] bool acquireDirectionalShadowFrame(
+        DirectionalShadowFrame& output) noexcept;
 }

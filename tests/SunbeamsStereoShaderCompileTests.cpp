@@ -248,6 +248,14 @@ int main()
         std::cerr << "Sunbeams shared SunParams ABI changed\n";
         return 1;
     }
+    auto* worldVolume = reflection->GetConstantBufferByName("WorldVolume");
+    D3D11_SHADER_BUFFER_DESC worldVolumeDescription{};
+    if (!worldVolume ||
+        FAILED(worldVolume->GetDesc(&worldVolumeDescription)) ||
+        worldVolumeDescription.Size != 304) {
+        std::cerr << "Sunbeams b3 world-volume ABI changed\n";
+        return 1;
+    }
     if (!bindingMatches(
             reflection.Get(),
             "ImageSpaceConstants",
@@ -272,7 +280,27 @@ int main()
             reflection.Get(),
             "NormalSampler",
             D3D_SIT_SAMPLER,
-            1)) {
+            1) ||
+        !bindingMatches(
+            reflection.Get(),
+            "WorldVolume",
+            D3D_SIT_CBUFFER,
+            3) ||
+        !bindingMatches(
+            reflection.Get(),
+            "SceneDepth",
+            D3D_SIT_TEXTURE,
+            2) ||
+        !bindingMatches(
+            reflection.Get(),
+            "DirectionalShadow",
+            D3D_SIT_TEXTURE,
+            3) ||
+        !bindingMatches(
+            reflection.Get(),
+            "ShadowComparison",
+            D3D_SIT_SAMPLER,
+            2)) {
         std::cerr << "Sunbeams shader resource ABI changed\n";
         return 1;
     }

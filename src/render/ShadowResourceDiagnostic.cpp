@@ -4,6 +4,7 @@
 
 #include "render/SunbeamsDrawDiagnostic.h"
 #include "render/SunbeamsStereoFix.h"
+#include "render/SunbeamsWorldVolume.h"
 
 #include "render/D3D11Bootstrap.h"
 #include "render/DFCompositeSceneProbe.h"
@@ -36,6 +37,7 @@ namespace godrays::render
             };
         constexpr std::size_t callsitePrefixSize = 16;
         constexpr std::uint64_t maximumCaptureAttempts = 16384;
+        constexpr std::size_t maximumRetainedDepthViews = 64;
         constexpr std::size_t outputMergerSetRenderTargetsVtableIndex = 33;
         constexpr std::size_t pixelShaderSetResourcesVtableIndex = 8;
         constexpr std::size_t pixelShaderSetSamplersVtableIndex = 10;
@@ -459,6 +461,16 @@ namespace godrays::render
             ComPtr<ID3D11ShaderResourceView> shaderResourceView;
             ComPtr<ID3D11ShaderResourceView> fullArrayShaderResourceView;
             DirectionalShadowResourceSnapshot observation{};
+            std::uint64_t writeProducerSequence{};
+            std::uint32_t writeSliceMask{};
+            std::uint64_t completionOrder{};
+        };
+
+        struct RetainedDepthView
+        {
+            ComPtr<ID3D11DepthStencilView> view;
+            std::size_t resourceIndex{};
+            std::uint32_t sliceMask{};
         };
 
         struct ActiveDirectionalShadowScope
@@ -521,6 +533,15 @@ namespace godrays::render
         std::array<RetainedResource, maximumDirectionalShadowResources>
             retainedResources{};
         std::size_t retainedResourceCount{};
+        std::array<RetainedDepthView, maximumRetainedDepthViews>
+            retainedDepthViews{};
+        std::size_t retainedDepthViewCount{};
+        std::uint64_t resourceCompletionOrder{};
+        GroupObservation pendingCompletedGroup{};
+        std::uint64_t pendingCompletedGroupSequence{};
+        DirectionalShadowFrame publishedDirectionalShadowFrame{};
+        std::atomic<bool> directionalShadowFrameTracking{};
+        std::atomic<std::uint64_t> publishedDirectionalShadowFrameCount{};
         GroupObservation lastGroupObservation{};
         std::uint32_t lastSourceIndex{};
         std::array<OutputMergerDetour, outputMergerDetourCapacity>
@@ -760,6 +781,153 @@ namespace godrays::render
                     IID_PPV_ARGS(result.GetAddressOf()));
             }
             return result;
+        }
+
+        [[nodiscard]] bool validDirectionalShadowFrameResource(
+            const RetainedResource& resource,
+            const GroupObservation& group) noexcept
+        {
+            return group.readable && group.cascadeMask == 0x3u &&
+                group.cascadeCount >= 2u &&
+                resource.fullArrayShaderResourceView &&
+                resource.observation.fullArrayShaderResourceViewCreated &&
+                resource.observation.width == 8192u &&
+                resource.observation.height == 8192u &&
+                resource.observation.textureFormat ==
+                    DXGI_FORMAT_R16_TYPELESS &&
+                resource.observation.shaderResourceFormat ==
+                    DXGI_FORMAT_R16_UNORM &&
+                resource.observation.sampleCount == 1u &&
+                resource.observation.textureArraySize >= 2u &&
+                (resource.observation.bindFlags &
+                    D3D11_BIND_SHADER_RESOURCE) != 0;
+        }
+
+        void tryPublishDirectionalShadowFrameLocked(
+            const std::uint64_t producerSequence) noexcept
+        {
+            if (producerSequence == 0 ||
+                pendingCompletedGroupSequence != producerSequence ||
+                pendingCompletedGroup.cascadeMask != 0x3u ||
+                pendingCompletedGroup.cascadeCount < 2u) {
+                return;
+            }
+
+            const RetainedResource* selected{};
+            for (std::size_t index = 0;
+                 index < retainedResourceCount;
+                 ++index) {
+                const auto& candidate = retainedResources[index];
+                if (candidate.writeProducerSequence != producerSequence ||
+                    (candidate.writeSliceMask &
+                        pendingCompletedGroup.cascadeMask) !=
+                        pendingCompletedGroup.cascadeMask ||
+                    !validDirectionalShadowFrameResource(
+                        candidate,
+                        pendingCompletedGroup) ||
+                    (selected && candidate.completionOrder <=
+                        selected->completionOrder)) {
+                    continue;
+                }
+                selected = &candidate;
+            }
+            if (!selected) {
+                return;
+            }
+
+            DirectionalShadowFrame frame{
+                .valid = true,
+                .producerSequence = producerSequence,
+                .cascadeMask = pendingCompletedGroup.cascadeMask,
+                .cascadeCount = 2u,
+                .width = selected->observation.width,
+                .height = selected->observation.height,
+                .arraySize = selected->observation.textureArraySize,
+                .resourceIdentity = selected->observation.identity,
+                .cascades = pendingCompletedGroup.cascades,
+                .shadowView = selected->fullArrayShaderResourceView
+            };
+            publishedDirectionalShadowFrame = std::move(frame);
+            publishedDirectionalShadowFrameCount.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            directionalShadowFrameTracking.store(
+                true,
+                std::memory_order_release);
+        }
+
+        void noteDirectionalShadowResourceWriteLocked(
+            RetainedResource& resource,
+            const std::uint64_t producerSequence,
+            const std::uint32_t sliceMask) noexcept
+        {
+            if (producerSequence == 0 || sliceMask == 0) {
+                return;
+            }
+            if (resource.writeProducerSequence != producerSequence) {
+                resource.writeProducerSequence = producerSequence;
+                resource.writeSliceMask = 0;
+            }
+            const auto previousMask = resource.writeSliceMask;
+            resource.writeSliceMask |= sliceMask;
+            if (resource.writeSliceMask != previousMask) {
+                resource.completionOrder = ++resourceCompletionOrder;
+            }
+            tryPublishDirectionalShadowFrameLocked(producerSequence);
+        }
+
+        void retainDirectionalShadowDepthViewLocked(
+            ID3D11DepthStencilView* view,
+            const std::size_t resourceIndex,
+            const std::uint32_t sliceMask) noexcept
+        {
+            if (!view || resourceIndex >= retainedResourceCount ||
+                sliceMask == 0) {
+                return;
+            }
+            for (std::size_t index = 0;
+                 index < retainedDepthViewCount;
+                 ++index) {
+                if (retainedDepthViews[index].view.Get() == view) {
+                    retainedDepthViews[index].resourceIndex = resourceIndex;
+                    retainedDepthViews[index].sliceMask = sliceMask;
+                    return;
+                }
+            }
+            if (retainedDepthViewCount >= retainedDepthViews.size()) {
+                return;
+            }
+            retainedDepthViews[retainedDepthViewCount++] = {
+                .view = view,
+                .resourceIndex = resourceIndex,
+                .sliceMask = sliceMask
+            };
+        }
+
+        [[nodiscard]] bool trackKnownDirectionalShadowDepthView(
+            ID3D11DepthStencilView* view) noexcept
+        {
+            if (!view) {
+                return false;
+            }
+            const auto producerSequence = latestProducerSequence.load(
+                std::memory_order_acquire);
+            std::scoped_lock lock(captureMutex);
+            for (std::size_t index = 0;
+                 index < retainedDepthViewCount;
+                 ++index) {
+                const auto& retainedView = retainedDepthViews[index];
+                if (retainedView.view.Get() != view ||
+                    retainedView.resourceIndex >= retainedResourceCount) {
+                    continue;
+                }
+                noteDirectionalShadowResourceWriteLocked(
+                    retainedResources[retainedView.resourceIndex],
+                    producerSequence,
+                    retainedView.sliceMask);
+                return true;
+            }
+            return false;
         }
 
         [[nodiscard]] bool observeGroup(
@@ -3006,10 +3174,15 @@ namespace godrays::render
             ID3D11DepthStencilView* depthView) noexcept
         {
             const auto* scope = activeDirectionalShadowScope;
+            if (!context || !depthView) {
+                return;
+            }
+            if (trackKnownDirectionalShadowDepthView(depthView)) {
+                return;
+            }
             if (outputMergerStrictPassThrough.load(
                     std::memory_order_acquire) ||
-                !captureRequested.load(std::memory_order_acquire) ||
-                !context || !depthView) {
+                !captureRequested.load(std::memory_order_acquire)) {
                 return;
             }
 
@@ -3082,6 +3255,8 @@ namespace godrays::render
             const auto sliceMask = observedArraySliceMask(
                 textureDescription,
                 viewDescription);
+            const auto producerSequence = latestProducerSequence.load(
+                std::memory_order_acquire);
 
             successfulCaptures.fetch_add(1, std::memory_order_relaxed);
             if (scope) {
@@ -3110,6 +3285,14 @@ namespace godrays::render
                             retained.observation.renderTargetCount,
                             renderTargetCount);
                     ++retained.observation.observations;
+                    retainDirectionalShadowDepthViewLocked(
+                        depthView,
+                        resourceIndex,
+                        sliceMask);
+                    noteDirectionalShadowResourceWriteLocked(
+                        retained,
+                        producerSequence,
+                        sliceMask);
                     if (previousSliceMask !=
                         retained.observation.observedArraySliceMask) {
                         logging::info(
@@ -3257,6 +3440,14 @@ namespace godrays::render
                             std::move(fullArrayShaderResourceView),
                         .observation = observation
                     };
+                    retainDirectionalShadowDepthViewLocked(
+                        depthView,
+                        resourceIndex,
+                        sliceMask);
+                    noteDirectionalShadowResourceWriteLocked(
+                        retainedResources[resourceIndex],
+                        producerSequence,
+                        sliceMask);
                     inserted = true;
                 }
             }
@@ -3310,9 +3501,11 @@ namespace godrays::render
             ID3D11DepthStencilView* depthStencilView) noexcept
         {
             if (!shadowResourceObservationSuppressed &&
-                !outputMergerStrictPassThrough.load(
-                    std::memory_order_acquire) &&
-                captureRequested.load(std::memory_order_acquire)) {
+                (directionalShadowFrameTracking.load(
+                     std::memory_order_acquire) ||
+                    (!outputMergerStrictPassThrough.load(
+                         std::memory_order_acquire) &&
+                        captureRequested.load(std::memory_order_acquire)))) {
                 try {
                     captureDepthBinding(
                         context,
@@ -3471,6 +3664,7 @@ namespace godrays::render
                 if (observationEnabled) {
                     observeDFCompositePixelShaderTransition(context, shader);
                 }
+                observeSunbeamsWorldVolumeTransition(context, shader);
                 observeSunbeamsPixelShaderTransition(context, shader);
                 original(
                     context,
@@ -3478,6 +3672,7 @@ namespace godrays::render
                     classInstances,
                     classInstanceCount);
                 observeSunbeamsPixelShaderBinding(context, shader);
+                observeSunbeamsWorldVolumePixelShaderBinding(context, shader);
                 if (observationEnabled) {
                     observeDFLightPixelShaderBinding(context, shader);
                     observeDFCompositePixelShaderBinding(context, shader);
@@ -3501,11 +3696,15 @@ namespace godrays::render
                 observeSunbeamsDraw(
                     context,
                     SunbeamsDrawMethod::drawIndexed);
-                original(
-                    context,
-                    indexCount,
-                    startIndexLocation,
-                    baseVertexLocation);
+                {
+                    ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
+                        context);
+                    original(
+                        context,
+                        indexCount,
+                        startIndexLocation,
+                        baseVertexLocation);
+                }
                 if (!shadowResourceObservationSuppressed &&
                     pixelShaderResourceWitnessEnabled.load(
                         std::memory_order_acquire)) {
@@ -3535,7 +3734,11 @@ namespace godrays::render
                 observeSunbeamsDraw(
                     context,
                     SunbeamsDrawMethod::draw);
-                original(context, vertexCount, startVertexLocation);
+                {
+                    ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
+                        context);
+                    original(context, vertexCount, startVertexLocation);
+                }
                 if (!shadowResourceObservationSuppressed &&
                     pixelShaderResourceWitnessEnabled.load(
                         std::memory_order_acquire)) {
@@ -3567,13 +3770,17 @@ namespace godrays::render
                 observeSunbeamsDraw(
                     context,
                     SunbeamsDrawMethod::drawIndexedInstanced);
-                original(
-                    context,
-                    indexCountPerInstance,
-                    instanceCount,
-                    startIndexLocation,
-                    baseVertexLocation,
-                    startInstanceLocation);
+                {
+                    ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
+                        context);
+                    original(
+                        context,
+                        indexCountPerInstance,
+                        instanceCount,
+                        startIndexLocation,
+                        baseVertexLocation,
+                        startInstanceLocation);
+                }
                 if (!shadowResourceObservationSuppressed &&
                     pixelShaderResourceWitnessEnabled.load(
                         std::memory_order_acquire)) {
@@ -3605,12 +3812,16 @@ namespace godrays::render
                 observeSunbeamsDraw(
                     context,
                     SunbeamsDrawMethod::drawInstanced);
-                original(
-                    context,
-                    vertexCountPerInstance,
-                    instanceCount,
-                    startVertexLocation,
-                    startInstanceLocation);
+                {
+                    ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
+                        context);
+                    original(
+                        context,
+                        vertexCountPerInstance,
+                        instanceCount,
+                        startVertexLocation,
+                        startInstanceLocation);
+                }
                 if (!shadowResourceObservationSuppressed &&
                     pixelShaderResourceWitnessEnabled.load(
                         std::memory_order_acquire)) {
@@ -3787,6 +3998,7 @@ namespace godrays::render
 
         void captureCompletedCascadeProjection(
             std::uint32_t sourceIndex,
+            std::uint64_t producerSequence,
             std::uintptr_t group,
             std::uintptr_t commandContext,
             std::uint32_t cascadeMask,
@@ -3796,11 +4008,6 @@ namespace godrays::render
             const DFLightShadowProjectionSnapshot&
                 dflightProjectionAfter) noexcept
         {
-            if (postRenderCascadeProjectionCaptured.load(
-                    std::memory_order_acquire)) {
-                return;
-            }
-
             GroupObservation completedGroup;
             if (!observeGroup(
                     group,
@@ -3821,6 +4028,12 @@ namespace godrays::render
             }
 
             recordGroupObservation(sourceIndex, completedGroup);
+            {
+                std::scoped_lock lock(captureMutex);
+                pendingCompletedGroup = completedGroup;
+                pendingCompletedGroupSequence = producerSequence;
+                tryPublishDirectionalShadowFrameLocked(producerSequence);
+            }
             bool expected{};
             if (!postRenderCascadeProjectionCaptured.compare_exchange_strong(
                     expected,
@@ -4130,6 +4343,7 @@ namespace godrays::render
                         dflightProjectionAfter);
                 captureCompletedCascadeProjection(
                     sourceIndex,
+                    producerSequence,
                     group,
                     commandContext,
                     cascadeMask,
@@ -4680,5 +4894,19 @@ namespace godrays::render
                     std::memory_order_relaxed);
         }
         return result;
+    }
+
+    bool acquireDirectionalShadowFrame(
+        DirectionalShadowFrame& output) noexcept
+    {
+        output = {};
+        std::scoped_lock lock(captureMutex);
+        if (!publishedDirectionalShadowFrame ||
+            publishedDirectionalShadowFrame.producerSequence !=
+                latestProducerSequence.load(std::memory_order_acquire)) {
+            return false;
+        }
+        output = publishedDirectionalShadowFrame;
+        return static_cast<bool>(output);
     }
 }

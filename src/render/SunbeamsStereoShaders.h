@@ -2,18 +2,13 @@
 
 namespace godrays::render::sunbeams_stereo_shaders
 {
-    // ImageSpace[126] is the retained FO4VR ISSunbeams pass. The stock pixel
-    // shader receives a side-by-side render target but traces both halves in
-    // the full packed UV domain toward one mono SunParams.x coordinate. Keep
-    // Bethesda's mask, sample count, intensity, fade, and image contribution.
-    // Convert the horizontal ray to an eye-local domain and preserve the
-    // unclamped shared source published by SunbeamsWorldFix. Forward-facing
-    // light retains Bethesda's radial pixel-to-source path. Rear-facing light
-    // is tagged in SunParams.x and carries one oriented projected world-light
-    // direction; every pixel then marches in parallel to the eye boundary
-    // instead of converging on a camera-relative point. Both modes redistribute
-    // all 128 samples over the in-eye segment without cross-eye reads or
-    // repeated edge-texel amplification.
+    // ImageSpace[126] is the retained FO4VR ISSunbeams pass. The legacy
+    // branch preserves the proven eye-local 128-sample correction and is the
+    // fail-closed path whenever the world-volume contract is unavailable.
+    // The world branch deliberately does not consume the pass-owned t1 mask:
+    // runtime evidence proved that mask is camera-relative. It reconstructs
+    // absolute position from the paired packed scene depth and integrates
+    // visibility through the exact native two-cascade directional atlas.
     inline constexpr char pixel[] = R"(
 cbuffer ImageSpaceConstants : register(b2)
 {
@@ -24,10 +19,23 @@ cbuffer ImageSpaceConstants : register(b2)
     float4 GlareColor;
 };
 
+cbuffer WorldVolume : register(b3)
+{
+    column_major float4x4 InverseComposite[2];
+    float4 EyeOrigin[2];
+    float4 ShadowRows[2][3];
+    float4 CascadeData;
+    float4 SunDirection;
+    float4 VolumeData;
+};
+
 Texture2D Image : register(t0);
 Texture2D Normal : register(t1);
+Texture2D<float> SceneDepth : register(t2);
+Texture2DArray<float> DirectionalShadow : register(t3);
 SamplerState ImageSampler : register(s0);
 SamplerState NormalSampler : register(s1);
+SamplerComparisonState ShadowComparison : register(s2);
 
 struct PixelInput
 {
@@ -35,11 +43,8 @@ struct PixelInput
     float2 uv : TEXCOORD0;
 };
 
-float4 main(PixelInput input) : SV_Target
+float legacySunbeamsGlare(float2 packedUv)
 {
-    const float2 packedUv = input.uv;
-    const float3 imageColor = Image.Sample(ImageSampler, packedUv).rgb;
-
     const float eyeIndex = packedUv.x >= 0.5f ? 1.0f : 0.0f;
     const float eyeBase = eyeIndex * 0.5f;
     const float eyeLocalX = saturate((packedUv.x - eyeBase) * 2.0f);
@@ -120,8 +125,105 @@ float4 main(PixelInput input) : SV_Target
         sampleUv += rayStep;
     }
 
-    const float glare = visibleSamples * GlareColor.x * SunParams.z *
-        0.0015625f;
+    return visibleSamples * GlareColor.x * SunParams.z * 0.0015625f;
+}
+
+float sampleWorldShadow(float3 absolutePosition, float eyeDistance)
+{
+    const uint cascade = eyeDistance <= CascadeData.x ? 0u : 1u;
+    const float4 position = float4(absolutePosition, 1.0f);
+    const float3 shadowCoordinate = float3(
+        dot(ShadowRows[cascade][0], position),
+        dot(ShadowRows[cascade][1], position),
+        dot(ShadowRows[cascade][2], position));
+    if (any(shadowCoordinate.xy < 0.0f) ||
+        any(shadowCoordinate.xy > 1.0f) ||
+        shadowCoordinate.z < 0.0f || shadowCoordinate.z > 1.0f)
+    {
+        return 0.0f;
+    }
+    const float receiverBias = cascade == 0u ?
+        VolumeData.z : VolumeData.w;
+    return DirectionalShadow.SampleCmpLevelZero(
+        ShadowComparison,
+        float3(shadowCoordinate.xy, (float)cascade),
+        shadowCoordinate.z - receiverBias);
+}
+
+float worldVolumeGlare(float2 packedUv)
+{
+    const uint eye = packedUv.x < 0.5f ? 0u : 1u;
+    const float eyeBase = eye == 0u ? 0.0f : 0.5f;
+    const float2 eyeUv = float2(
+        saturate((packedUv.x - eyeBase) * 2.0f),
+        saturate(packedUv.y));
+
+    uint depthWidth;
+    uint depthHeight;
+    SceneDepth.GetDimensions(depthWidth, depthHeight);
+    const uint2 depthCoordinate = min(
+        uint2(packedUv * float2(depthWidth, depthHeight)),
+        uint2(depthWidth - 1u, depthHeight - 1u));
+    const float depth = SceneDepth.Load(int3(depthCoordinate, 0));
+    const float4 clip = float4(
+        eyeUv.x * 2.0f - 1.0f,
+        1.0f - eyeUv.y * 2.0f,
+        depth,
+        1.0f);
+    const float4 relativeHomogeneous = mul(
+        InverseComposite[eye],
+        clip);
+    const float homogeneousW = abs(relativeHomogeneous.w) > 1.0e-7f ?
+        relativeHomogeneous.w : 1.0f;
+    const float3 relativePosition =
+        relativeHomogeneous.xyz / homogeneousW;
+    const float reconstructedDistance = length(relativePosition);
+    const float rayLength = min(reconstructedDistance, VolumeData.x);
+    if (rayLength <= 1.0e-4f)
+    {
+        return 0.0f;
+    }
+    const float3 viewDirection = relativePosition / reconstructedDistance;
+    const uint sampleCount = (uint)VolumeData.y;
+    const float sampleStep = rayLength / (float)sampleCount;
+    float visibleSamples = 0.0f;
+    [loop]
+    for (uint sampleIndex = 0u; sampleIndex < 24u; ++sampleIndex)
+    {
+        const float eyeDistance =
+            ((float)sampleIndex + 0.5f) * sampleStep;
+        const float3 absolutePosition =
+            EyeOrigin[eye].xyz + viewDirection * eyeDistance;
+        visibleSamples += sampleWorldShadow(
+            absolutePosition,
+            eyeDistance);
+    }
+
+    const float averageVisibility = visibleSamples / (float)sampleCount;
+    const float sourceAlignment = saturate(dot(
+        viewDirection,
+        normalize(SunDirection.xyz)));
+    const float phase = lerp(
+        SunDirection.w,
+        1.0f,
+        sourceAlignment * sourceAlignment);
+    const float pathAttenuation = 1.0f - exp(-rayLength / 600.0f);
+    return averageVisibility * phase * pathAttenuation *
+        GlareColor.x * SunParams.z * 0.2f;
+}
+
+float4 main(PixelInput input) : SV_Target
+{
+    const float2 packedUv = input.uv;
+    const float3 imageColor = Image.Sample(ImageSampler, packedUv).rgb;
+    const bool worldContractValid =
+        abs(CascadeData.w - 173.0f) < 0.01f &&
+        VolumeData.y == 24.0f &&
+        VolumeData.x > CascadeData.x &&
+        CascadeData.x > 0.0f;
+    const float glare = worldContractValid ?
+        worldVolumeGlare(packedUv) :
+        legacySunbeamsGlare(packedUv);
     return float4(imageColor + glare.xxx, 1.0f);
 }
 )";

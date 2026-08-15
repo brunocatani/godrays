@@ -516,7 +516,7 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
     "${draw_instanced_hook_at}" "${draw_instanced_hook_length}"
     draw_instanced_hook_source)
   string(FIND "${draw_indexed_hook_source}"
-    "original(\n                    context," draw_indexed_original_at)
+    "original(" draw_indexed_original_at)
   string(FIND "${draw_indexed_hook_source}"
     "DFLightDrawMethod::drawIndexed);" draw_indexed_observer_at)
   string(FIND "${draw_indexed_hook_source}"
@@ -528,7 +528,7 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
   string(FIND "${draw_hook_source}"
     "observeDFCompositeDrawCompletion(" draw_dfcomposite_at)
   string(FIND "${draw_indexed_instanced_hook_source}"
-    "original(\n                    context,"
+    "original("
     draw_indexed_instanced_original_at)
   string(FIND "${draw_indexed_instanced_hook_source}"
     "DFLightDrawMethod::drawIndexedInstanced);"
@@ -537,7 +537,7 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
     "observeDFCompositeDrawCompletion("
     draw_indexed_instanced_dfcomposite_at)
   string(FIND "${draw_instanced_hook_source}"
-    "original(\n                    context," draw_instanced_original_at)
+    "original(" draw_instanced_original_at)
   string(FIND "${draw_instanced_hook_source}"
     "DFLightDrawMethod::drawInstanced);" draw_instanced_observer_at)
   string(FIND "${draw_instanced_hook_source}"

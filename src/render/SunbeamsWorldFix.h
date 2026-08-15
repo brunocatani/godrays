@@ -33,8 +33,16 @@ namespace godrays::render
         std::array<float, 2> publishedSunParams{};
     };
 
+    struct SunbeamsWorldSource final
+    {
+        bool valid{};
+        std::array<float, 3> direction{};
+    };
+
     [[nodiscard]] bool installSunbeamsWorldFix() noexcept;
     [[nodiscard]] bool ownsSunbeamsWorldFixHook() noexcept;
     [[nodiscard]] SunbeamsWorldFixSnapshot
         sunbeamsWorldFixSnapshot() noexcept;
+    [[nodiscard]] bool acquireSunbeamsWorldSource(
+        SunbeamsWorldSource& output) noexcept;
 }

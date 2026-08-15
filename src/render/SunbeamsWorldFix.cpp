@@ -513,4 +513,18 @@ namespace godrays::render
                 std::memory_order_relaxed);
         return result;
     }
+
+    bool acquireSunbeamsWorldSource(
+        SunbeamsWorldSource& output) noexcept
+    {
+        output = {};
+        std::scoped_lock lock(snapshotMutex);
+        if (!latestSnapshot.sourceValid ||
+            !latestSnapshot.projectionValid) {
+            return false;
+        }
+        output.valid = true;
+        output.direction = latestSnapshot.sourceWorldDirection;
+        return true;
+    }
 }

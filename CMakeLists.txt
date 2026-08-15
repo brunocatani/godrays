@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.78)
+set(VERSION 0.17.79)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -90,6 +90,12 @@ set(SUNBEAMS_WORLD_FIX_SOURCE "${SOURCE_DIR}/render/SunbeamsWorldFix.cpp")
 set(SUNBEAMS_WORLD_FIX_HEADER "${SOURCE_DIR}/render/SunbeamsWorldFix.h")
 set(SUNBEAMS_PROJECTION_MODEL_HEADER
   "${SOURCE_DIR}/render/SunbeamsProjectionModel.h")
+set(SUNBEAMS_WORLD_VOLUME_SOURCE
+  "${SOURCE_DIR}/render/SunbeamsWorldVolume.cpp")
+set(SUNBEAMS_WORLD_VOLUME_HEADER
+  "${SOURCE_DIR}/render/SunbeamsWorldVolume.h")
+set(DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER
+  "${SOURCE_DIR}/render/DirectionalShadowProjectionModel.h")
 set(DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/DFLightShadowDiagnostic.cpp")
 set(STEREO_CAMERA_SOURCE "${SOURCE_DIR}/render/StereoCamera.cpp")
 set(STEREO_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/StereoDiagnosticCompositor.cpp")
@@ -109,6 +115,7 @@ include("${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsDrawDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsWorldFix.cmake")
+include("${ROOT_DIR}/cmake/VerifySunbeamsWorldVolume.cmake")
 include("${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoCamera.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
@@ -168,6 +175,15 @@ godrays_verify_sunbeams_world_fix(
   "${STEREO_CAMERA_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}"
   "${LOADER_SOURCE}")
+godrays_verify_sunbeams_world_volume(
+  "${SUNBEAMS_WORLD_VOLUME_SOURCE}"
+  "${SUNBEAMS_WORLD_VOLUME_HEADER}"
+  "${DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER}"
+  "${SUNBEAMS_STEREO_SHADER_SOURCE}"
+  "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+  "${SOURCE_DIR}/render/ShadowResourceDiagnostic.h"
+  "${SUNBEAMS_WORLD_FIX_SOURCE}"
+  "${SUNBEAMS_WORLD_FIX_HEADER}")
 godrays_verify_dflight_shadow_diagnostic(
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}")
 godrays_verify_stereo_camera(
@@ -208,6 +224,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SUNBEAMS_WORLD_FIX_SOURCE}"
   "${SUNBEAMS_WORLD_FIX_HEADER}"
   "${SUNBEAMS_PROJECTION_MODEL_HEADER}"
+  "${SUNBEAMS_WORLD_VOLUME_SOURCE}"
+  "${SUNBEAMS_WORLD_VOLUME_HEADER}"
+  "${DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER}"
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
   "${STEREO_CAMERA_SOURCE}"
   "${STEREO_DIAGNOSTIC_SOURCE}"
@@ -226,6 +245,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake"
   "${ROOT_DIR}/cmake/VerifySunbeamsWorldFix.cmake"
+  "${ROOT_DIR}/cmake/VerifySunbeamsWorldVolume.cmake"
   "${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoCamera.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
@@ -365,6 +385,19 @@ add_custom_target(VerifySunbeamsWorldFix ALL
     -P "${ROOT_DIR}/cmake/VerifySunbeamsWorldFix.cmake"
   COMMENT "Verifying retained Sunbeams continuous world-projection contract"
   VERBATIM)
+add_custom_target(VerifySunbeamsWorldVolume ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSUNBEAMS_WORLD_VOLUME_SOURCE=${SUNBEAMS_WORLD_VOLUME_SOURCE}"
+    "-DSUNBEAMS_WORLD_VOLUME_HEADER=${SUNBEAMS_WORLD_VOLUME_HEADER}"
+    "-DDIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER=${DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER}"
+    "-DSUNBEAMS_STEREO_SHADER_SOURCE=${SUNBEAMS_STEREO_SHADER_SOURCE}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+    "-DSHADOW_RESOURCE_DIAGNOSTIC_HEADER=${SOURCE_DIR}/render/ShadowResourceDiagnostic.h"
+    "-DSUNBEAMS_WORLD_FIX_SOURCE=${SUNBEAMS_WORLD_FIX_SOURCE}"
+    "-DSUNBEAMS_WORLD_FIX_HEADER=${SUNBEAMS_WORLD_FIX_HEADER}"
+    -P "${ROOT_DIR}/cmake/VerifySunbeamsWorldVolume.cmake"
+  COMMENT "Verifying retained Sunbeams world-volume reconstruction contract"
+  VERBATIM)
 add_custom_target(VerifyDFLightShadowDiagnostic ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
@@ -428,6 +461,9 @@ add_library(${PROJECT_NAME} SHARED
   "${SUNBEAMS_WORLD_FIX_SOURCE}"
   "${SUNBEAMS_WORLD_FIX_HEADER}"
   "${SUNBEAMS_PROJECTION_MODEL_HEADER}"
+  "${SUNBEAMS_WORLD_VOLUME_SOURCE}"
+  "${SUNBEAMS_WORLD_VOLUME_HEADER}"
+  "${DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER}"
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
   "${SOURCE_DIR}/render/DFLightShadowDiagnostic.h"
   "${STEREO_CAMERA_SOURCE}"
@@ -455,6 +491,7 @@ add_dependencies(${PROJECT_NAME}
   VerifySunbeamsStereoFix
   VerifySunbeamsDrawDiagnostic
   VerifySunbeamsWorldFix
+  VerifySunbeamsWorldVolume
   VerifyDFLightShadowDiagnostic
   VerifyStereoCamera
   VerifyStereoDiagnostic
@@ -578,6 +615,14 @@ if(BUILD_GODRAYS_TESTS)
     FO4VRGodraysSunbeamsProjectionModelTests PRIVATE cxx_std_23)
   target_include_directories(
     FO4VRGodraysSunbeamsProjectionModelTests PRIVATE "${SOURCE_DIR}")
+
+  add_executable(FO4VRGodraysDirectionalShadowProjectionModelTests
+    "${ROOT_DIR}/tests/DirectionalShadowProjectionModelTests.cpp"
+    "${DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER}")
+  target_compile_features(
+    FO4VRGodraysDirectionalShadowProjectionModelTests PRIVATE cxx_std_23)
+  target_include_directories(
+    FO4VRGodraysDirectionalShadowProjectionModelTests PRIVATE "${SOURCE_DIR}")
 
   add_executable(FO4VRGodraysOutputMergerDetourSmokeTests
     "${ROOT_DIR}/tests/OutputMergerDetourSmokeTests.cpp")
@@ -719,6 +764,17 @@ if(BUILD_GODRAYS_TESTS)
       "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
       "-DLOADER_SOURCE=${LOADER_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifySunbeamsWorldFix.cmake")
+  add_test(NAME FO4VRGodrays.SunbeamsWorldVolumeSourceContract
+    COMMAND "${CMAKE_COMMAND}"
+      "-DSUNBEAMS_WORLD_VOLUME_SOURCE=${SUNBEAMS_WORLD_VOLUME_SOURCE}"
+      "-DSUNBEAMS_WORLD_VOLUME_HEADER=${SUNBEAMS_WORLD_VOLUME_HEADER}"
+      "-DDIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER=${DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER}"
+      "-DSUNBEAMS_STEREO_SHADER_SOURCE=${SUNBEAMS_STEREO_SHADER_SOURCE}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
+      "-DSHADOW_RESOURCE_DIAGNOSTIC_HEADER=${SOURCE_DIR}/render/ShadowResourceDiagnostic.h"
+      "-DSUNBEAMS_WORLD_FIX_SOURCE=${SUNBEAMS_WORLD_FIX_SOURCE}"
+      "-DSUNBEAMS_WORLD_FIX_HEADER=${SUNBEAMS_WORLD_FIX_HEADER}"
+      -P "${ROOT_DIR}/cmake/VerifySunbeamsWorldVolume.cmake")
   add_test(NAME FO4VRGodrays.DFLightShadowDiagnosticSourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DDFLIGHT_SHADOW_DIAGNOSTIC_SOURCE=${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
@@ -878,6 +934,8 @@ if(BUILD_GODRAYS_TESTS)
     COMMAND FO4VRGodraysSunbeamsStereoShaderCompileTests)
   add_test(NAME FO4VRGodrays.SunbeamsProjectionModel
     COMMAND FO4VRGodraysSunbeamsProjectionModelTests)
+  add_test(NAME FO4VRGodrays.DirectionalShadowProjectionModel
+    COMMAND FO4VRGodraysDirectionalShadowProjectionModelTests)
   add_test(NAME FO4VRGodrays.GfsdkDescriptors
     COMMAND FO4VRGodraysGfsdkDescriptorsTests)
   add_test(NAME FO4VRGodrays.DFCompositeSceneModel

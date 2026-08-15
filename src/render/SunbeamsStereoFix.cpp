@@ -143,7 +143,7 @@ namespace godrays::render
             std::memory_order_relaxed);
         fix.replacementReady.store(true, std::memory_order_release);
         logging::info(
-            "Prepared exact-identity retained Sunbeams stereo correction: stockBytes={}, replacementBytes={}, samples=128.",
+                "Prepared exact-identity retained Sunbeams correction: stockBytes={}, replacementBytes={}, fallbackSamples=128, worldShadowSamples=24.",
             stockSunbeamsPixelShaderSize,
             fix.replacementBytecode->GetBufferSize());
         return true;
