@@ -8,6 +8,8 @@ namespace godrays::render::directional_shadow_projection_model
 {
     inline constexpr std::size_t cascadeCount = 2;
     inline constexpr std::size_t projectionRowCount = 3;
+    inline constexpr std::array<float, cascadeCount>
+        nativeReceiverBiasScale{ 0.275F, 1.0F };
 
     struct CascadeInput final
     {
@@ -26,6 +28,7 @@ namespace godrays::render::directional_shadow_projection_model
             cascadeCount>
             absoluteWorldRows{};
         std::array<float, cascadeCount> splitDistances{};
+        std::array<float, cascadeCount> receiverBias{};
     };
 
     template <std::size_t Size>
@@ -58,6 +61,17 @@ namespace godrays::render::directional_shadow_projection_model
             }
 
             result.splitDistances[cascade] = source.splitDistance;
+            // The native DFLight shader subtracts 0.275 / depthSpan for
+            // cascade 0 and 1.0 / depthSpan for cascade 1. The populated
+            // texture projection stores -1 / depthSpan in M[2][2], so keep
+            // the comparison bias in the same normalized depth domain.
+            result.receiverBias[cascade] =
+                nativeReceiverBiasScale[cascade] *
+                std::abs(source.nativeTextureProjection[10]);
+            if (!std::isfinite(result.receiverBias[cascade]) ||
+                result.receiverBias[cascade] <= 0.0F) {
+                return {};
+            }
             for (std::size_t row = 0; row < projectionRowCount; ++row) {
                 // Fallout4VR.exe 1.2.72.0 0x14286F350 consumes the camera
                 // basis in projection-axis order +0x90, +0x80, +0x70. The

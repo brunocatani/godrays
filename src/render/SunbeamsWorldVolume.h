@@ -26,6 +26,9 @@ namespace godrays::render
         std::uint32_t depthWidth{};
         std::uint32_t depthHeight{};
         std::uint32_t shadowArraySize{};
+        std::array<float, 2> receiverBias{};
+        std::array<std::array<std::array<float, 3>, 2>, 2>
+            eyeOriginShadowCoordinate{};
     };
 
     void observeSunbeamsWorldVolumeTransition(

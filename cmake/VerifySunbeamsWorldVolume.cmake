@@ -45,6 +45,8 @@ function(godrays_verify_sunbeams_world_volume
       "acquireDirectionalShadowFrame(shadow)"
       "acquireSunbeamsWorldSource(sun)"
       "directional_shadow_projection_model::buildAbsoluteWorldRows("
+      "constants->volumeData[2] = projection.receiverBias[0]"
+      "constants->volumeData[3] = projection.receiverBias[1]"
       "depthResourceDiagnosticSnapshot()"
       "constants->volumeData[1] = 24.0F"
       "PSGetShaderResources(2, 2"
@@ -67,6 +69,8 @@ function(godrays_verify_sunbeams_world_volume
       "cascadeCount = 2"
       "projectionRowCount = 3"
       "projectionScale *"
+      "nativeReceiverBiasScale{ 0.275F, 1.0F }"
+      "std::abs(source.nativeTextureProjection[10])"
       "projectionRowCount - row - 1"
       "source.builderBasis[projectionBasisIndex][column]"
       "source.nativeTextureProjection[12 + row] -"
@@ -122,12 +126,37 @@ function(godrays_verify_sunbeams_world_volume
       "EyeOrigin[eye].xyz + viewDirection * eyeDistance"
       "sampleIndex < 24u"
       "DirectionalShadow.SampleCmpLevelZero("
+      "projected depth is a comparison"
       "legacySunbeamsGlare(packedUv)"
       "sampleIndex < 128u")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Sunbeams world-volume shader regression: '${required_shader_text}' is absent")
+    endif()
+  endforeach()
+
+  string(FIND "${shader_source}"
+    "float sampleWorldShadow(" shadow_sample_start)
+  string(FIND "${shader_source}"
+    "float worldVolumeGlare(" shadow_sample_end)
+  if(shadow_sample_start EQUAL -1 OR shadow_sample_end EQUAL -1 OR
+      NOT shadow_sample_start LESS shadow_sample_end)
+    message(FATAL_ERROR
+      "Sunbeams world-shadow sample boundary could not be isolated")
+  endif()
+  math(EXPR shadow_sample_length
+    "${shadow_sample_end} - ${shadow_sample_start}")
+  string(SUBSTRING "${shader_source}"
+    ${shadow_sample_start} ${shadow_sample_length} shadow_sample_source)
+  foreach(forbidden_shadow_sample_text IN ITEMS
+      "shadowCoordinate.z < 0.0f"
+      "shadowCoordinate.z > 1.0f")
+    string(FIND "${shadow_sample_source}"
+      "${forbidden_shadow_sample_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Sunbeams world-shadow path clipped the native comparison reference: '${forbidden_shadow_sample_text}'")
     endif()
   endforeach()
 

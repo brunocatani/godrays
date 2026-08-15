@@ -25,8 +25,6 @@ namespace godrays::render
         using Microsoft::WRL::ComPtr;
 
         constexpr float worldVolumeContractMagic = 173.0F;
-        constexpr float cascade0ReceiverBias = 0.00020F;
-        constexpr float cascade1ReceiverBias = 0.00025F;
 
         struct alignas(16) SunbeamsWorldVolumeConstants final
         {
@@ -63,6 +61,9 @@ namespace godrays::render
             std::uint64_t lastShadowProducerSequence{};
             std::uintptr_t lastShadowIdentity{};
             std::uint32_t lastShadowArraySize{};
+            std::array<float, 2> receiverBias{};
+            std::array<std::array<std::array<float, 3>, 2>, 2>
+                eyeOriginShadowCoordinate{};
         };
 
         Runtime& runtime() noexcept
@@ -330,8 +331,26 @@ namespace godrays::render
             constants->sunDirection[3] = 0.55F;
             constants->volumeData[0] = projection.splitDistances[1];
             constants->volumeData[1] = 24.0F;
-            constants->volumeData[2] = cascade0ReceiverBias;
-            constants->volumeData[3] = cascade1ReceiverBias;
+            constants->volumeData[2] = projection.receiverBias[0];
+            constants->volumeData[3] = projection.receiverBias[1];
+            state.receiverBias = projection.receiverBias;
+            for (std::size_t eye = 0; eye < 2; ++eye) {
+                for (std::size_t cascade = 0; cascade < 2; ++cascade) {
+                    for (std::size_t row = 0; row < 3; ++row) {
+                        const auto& projectionRow =
+                            projection.absoluteWorldRows[cascade][row];
+                        auto coordinate = projectionRow[3];
+                        for (std::size_t component = 0;
+                             component < 3;
+                             ++component) {
+                            coordinate += projectionRow[component] *
+                                camera.origin[eye][component];
+                        }
+                        state.eyeOriginShadowCoordinate[eye][cascade][row] =
+                            coordinate;
+                    }
+                }
+            }
             context->Unmap(state.constants.Get(), 0);
             return true;
         }
@@ -341,7 +360,7 @@ namespace godrays::render
             firstReportCompleted.store(true, std::memory_order_release);
             const auto snapshot = sunbeamsWorldVolumeSnapshot();
             logging::info(
-                "Retained Sunbeams world-volume binding active: depth=0x{:X}/{}x{}, shadow=0x{:X}/array{}, producerSequence={}, successfulBindings={}, fallbackDraws={}, lastResult=0x{:08X}.",
+                "Retained Sunbeams world-volume binding active: depth=0x{:X}/{}x{}, shadow=0x{:X}/array{}, producerSequence={}, successfulBindings={}, fallbackDraws={}, lastResult=0x{:08X}, receiverBias=[{},{}], eyeOriginShadow=[eye0=[{},{},{}]/[{},{},{}],eye1=[{},{},{}]/[{},{},{}]].",
                 snapshot.depthIdentity,
                 snapshot.depthWidth,
                 snapshot.depthHeight,
@@ -350,7 +369,21 @@ namespace godrays::render
                 snapshot.shadowProducerSequence,
                 snapshot.successfulBindings,
                 snapshot.fallbackDraws,
-                static_cast<std::uint32_t>(snapshot.lastResult));
+                static_cast<std::uint32_t>(snapshot.lastResult),
+                snapshot.receiverBias[0],
+                snapshot.receiverBias[1],
+                snapshot.eyeOriginShadowCoordinate[0][0][0],
+                snapshot.eyeOriginShadowCoordinate[0][0][1],
+                snapshot.eyeOriginShadowCoordinate[0][0][2],
+                snapshot.eyeOriginShadowCoordinate[0][1][0],
+                snapshot.eyeOriginShadowCoordinate[0][1][1],
+                snapshot.eyeOriginShadowCoordinate[0][1][2],
+                snapshot.eyeOriginShadowCoordinate[1][0][0],
+                snapshot.eyeOriginShadowCoordinate[1][0][1],
+                snapshot.eyeOriginShadowCoordinate[1][0][2],
+                snapshot.eyeOriginShadowCoordinate[1][1][0],
+                snapshot.eyeOriginShadowCoordinate[1][1][1],
+                snapshot.eyeOriginShadowCoordinate[1][1][2]);
             return 0;
         }
 
@@ -551,6 +584,9 @@ namespace godrays::render
             result.depthWidth = state.predecessorDepth.width;
             result.depthHeight = state.predecessorDepth.height;
             result.shadowArraySize = state.lastShadowArraySize;
+            result.receiverBias = state.receiverBias;
+            result.eyeOriginShadowCoordinate =
+                state.eyeOriginShadowCoordinate;
         }
         result.firstReportQueued = firstReportQueued.load(
             std::memory_order_acquire);

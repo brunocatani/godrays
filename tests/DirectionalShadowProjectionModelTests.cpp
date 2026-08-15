@@ -15,6 +15,11 @@ namespace
         return std::abs(left - right) <= 0.00001F;
     }
 
+    [[nodiscard]] bool nearBias(const float left, const float right) noexcept
+    {
+        return std::abs(left - right) <= 0.000000001F;
+    }
+
     [[nodiscard]] float applyRow(
         const std::array<float, 4>& row,
         const std::array<float, 3>& position) noexcept
@@ -49,6 +54,8 @@ int main()
 
     const auto projection = model::buildAbsoluteWorldRows(input);
     if (!projection.valid ||
+        !near(projection.receiverBias[0], 1.1F) ||
+        !near(projection.receiverBias[1], 7.0F) ||
         !near(projection.absoluteWorldRows[0][0][0], 2.0F) ||
         !near(projection.absoluteWorldRows[0][0][3], -19.9F) ||
         !near(projection.absoluteWorldRows[0][1][1], 3.0F) ||
@@ -96,6 +103,12 @@ int main()
         observedProjection.absoluteWorldRows[0][1],
         observedReceiver);
     if (!observedProjection.valid ||
+        !nearBias(
+            observedProjection.receiverBias[0],
+            0.275F * 1.8822657e-05F) ||
+        !nearBias(
+            observedProjection.receiverBias[1],
+            1.8822657e-05F) ||
         !near(observedU, 0.29249048F) ||
         !near(observedV, 0.71974564F) ||
         observedU < 0.0F || observedU > 1.0F ||
@@ -115,6 +128,12 @@ int main()
     invalid[0].active = false;
     if (model::buildAbsoluteWorldRows(invalid).valid) {
         std::cerr << "Inactive cascade was accepted\n";
+        return 1;
+    }
+    invalid = input;
+    invalid[0].nativeTextureProjection[10] = 0.0F;
+    if (model::buildAbsoluteWorldRows(invalid).valid) {
+        std::cerr << "Zero native depth scale was accepted\n";
         return 1;
     }
     invalid = input;

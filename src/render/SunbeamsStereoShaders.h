@@ -137,11 +137,13 @@ float sampleWorldShadow(float3 absolutePosition, float eyeDistance)
         dot(ShadowRows[cascade][1], position),
         dot(ShadowRows[cascade][2], position));
     if (any(shadowCoordinate.xy < 0.0f) ||
-        any(shadowCoordinate.xy > 1.0f) ||
-        shadowCoordinate.z < 0.0f || shadowCoordinate.z > 1.0f)
+        any(shadowCoordinate.xy > 1.0f))
     {
         return 0.0f;
     }
+    // Match the native DFLight path: projected depth is a comparison
+    // reference, not texture addressing, and is intentionally not clipped.
+    // Values just outside [0,1] still have defined shadow-test semantics.
     const float receiverBias = cascade == 0u ?
         VolumeData.z : VolumeData.w;
     return DirectionalShadow.SampleCmpLevelZero(
