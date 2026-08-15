@@ -99,11 +99,16 @@ namespace godrays::render
     {
         bool valid{};
         std::uint64_t producerSequence{};
+        std::uint64_t resourceCompletionOrder{};
+        std::size_t resourceIndex{ static_cast<std::size_t>(-1) };
+        std::uint32_t producerSourceIndex{};
         std::uint32_t cascadeMask{};
         std::uint32_t cascadeCount{};
         std::uint32_t width{};
         std::uint32_t height{};
         std::uint32_t arraySize{};
+        std::uintptr_t producerGroup{};
+        std::uintptr_t producerEntries{};
         std::uintptr_t resourceIdentity{};
         std::array<
             DirectionalShadowCascadeSnapshot,

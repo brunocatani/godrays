@@ -539,6 +539,7 @@ namespace godrays::render
         std::uint64_t resourceCompletionOrder{};
         GroupObservation pendingCompletedGroup{};
         std::uint64_t pendingCompletedGroupSequence{};
+        std::uint32_t pendingCompletedSourceIndex{};
         DirectionalShadowFrame publishedDirectionalShadowFrame{};
         std::atomic<bool> directionalShadowFrameTracking{};
         std::atomic<std::uint64_t> publishedDirectionalShadowFrameCount{};
@@ -814,6 +815,9 @@ namespace godrays::render
             }
 
             const RetainedResource* selected{};
+            std::size_t selectedIndex{
+                (std::numeric_limits<std::size_t>::max)()
+            };
             for (std::size_t index = 0;
                  index < retainedResourceCount;
                  ++index) {
@@ -830,6 +834,7 @@ namespace godrays::render
                     continue;
                 }
                 selected = &candidate;
+                selectedIndex = index;
             }
             if (!selected) {
                 return;
@@ -838,11 +843,16 @@ namespace godrays::render
             DirectionalShadowFrame frame{
                 .valid = true,
                 .producerSequence = producerSequence,
+                .resourceCompletionOrder = selected->completionOrder,
+                .resourceIndex = selectedIndex,
+                .producerSourceIndex = pendingCompletedSourceIndex,
                 .cascadeMask = pendingCompletedGroup.cascadeMask,
                 .cascadeCount = 2u,
                 .width = selected->observation.width,
                 .height = selected->observation.height,
                 .arraySize = selected->observation.textureArraySize,
+                .producerGroup = pendingCompletedGroup.group,
+                .producerEntries = pendingCompletedGroup.entries,
                 .resourceIdentity = selected->observation.identity,
                 .cascades = pendingCompletedGroup.cascades,
                 .shadowView = selected->fullArrayShaderResourceView
@@ -4032,6 +4042,7 @@ namespace godrays::render
                 std::scoped_lock lock(captureMutex);
                 pendingCompletedGroup = completedGroup;
                 pendingCompletedGroupSequence = producerSequence;
+                pendingCompletedSourceIndex = sourceIndex;
                 tryPublishDirectionalShadowFrameLocked(producerSequence);
             }
             bool expected{};

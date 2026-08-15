@@ -67,6 +67,22 @@ namespace godrays::render
         {
             std::uint64_t sequence{};
             std::uint64_t qualifiedDraw{};
+            struct FrameMetadata final
+            {
+                std::uint64_t producerSequence{};
+                std::uint64_t resourceCompletionOrder{};
+                std::size_t resourceIndex{ static_cast<std::size_t>(-1) };
+                std::uint32_t producerSourceIndex{};
+                std::uintptr_t producerGroup{};
+                std::uintptr_t producerEntries{};
+                std::uintptr_t resourceIdentity{};
+                std::array<std::array<float, 3>, 2>
+                    builderPosition{};
+                std::array<std::array<float, 3>, 2>
+                    nativeProjectionTranslation{};
+                std::array<std::array<std::array<float, 3>, 2>, 2>
+                    eyeOriginShadowCoordinate{};
+            } frame{};
             std::array<
                 DiagnosticFloat4,
                 receiverDiagnosticFloat4Count>
@@ -104,6 +120,8 @@ namespace godrays::render
             std::uint64_t receiverDiagnosticDispatches{};
             std::uint64_t receiverDiagnosticPendingSequence{};
             std::uint64_t receiverDiagnosticPendingQualifiedDraw{};
+            ReceiverDiagnosticCapture::FrameMetadata
+                receiverDiagnosticPendingFrame{};
             std::uint64_t receiverDiagnosticCompletedCaptures{};
             std::uint64_t receiverDiagnosticReadbackFailures{};
             std::uint64_t receiverDiagnosticQueueFailures{};
@@ -419,9 +437,40 @@ namespace godrays::render
             }
 
             logging::info(
-                "Sunbeams receiver diagnostic capture {} completed from qualified draw {} (8 probes x 24 samples).",
+                "Sunbeams receiver diagnostic capture {} completed from qualified draw {} (8 probes x 24 samples): frame=[producerSequence={},sourceIndex={},group=0x{:X},entries=0x{:X},resourceIndex={},resourceIdentity=0x{:X},completionOrder={}], cascade0=[builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], cascade1=[builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], eyeOriginShadow=[eye0=[{},{},{}]/[{},{},{}],eye1=[{},{},{}]/[{},{},{}]].",
                 capture.sequence,
-                capture.qualifiedDraw);
+                capture.qualifiedDraw,
+                capture.frame.producerSequence,
+                capture.frame.producerSourceIndex,
+                capture.frame.producerGroup,
+                capture.frame.producerEntries,
+                capture.frame.resourceIndex,
+                capture.frame.resourceIdentity,
+                capture.frame.resourceCompletionOrder,
+                capture.frame.builderPosition[0][0],
+                capture.frame.builderPosition[0][1],
+                capture.frame.builderPosition[0][2],
+                capture.frame.nativeProjectionTranslation[0][0],
+                capture.frame.nativeProjectionTranslation[0][1],
+                capture.frame.nativeProjectionTranslation[0][2],
+                capture.frame.builderPosition[1][0],
+                capture.frame.builderPosition[1][1],
+                capture.frame.builderPosition[1][2],
+                capture.frame.nativeProjectionTranslation[1][0],
+                capture.frame.nativeProjectionTranslation[1][1],
+                capture.frame.nativeProjectionTranslation[1][2],
+                capture.frame.eyeOriginShadowCoordinate[0][0][0],
+                capture.frame.eyeOriginShadowCoordinate[0][0][1],
+                capture.frame.eyeOriginShadowCoordinate[0][0][2],
+                capture.frame.eyeOriginShadowCoordinate[0][1][0],
+                capture.frame.eyeOriginShadowCoordinate[0][1][1],
+                capture.frame.eyeOriginShadowCoordinate[0][1][2],
+                capture.frame.eyeOriginShadowCoordinate[1][0][0],
+                capture.frame.eyeOriginShadowCoordinate[1][0][1],
+                capture.frame.eyeOriginShadowCoordinate[1][0][2],
+                capture.frame.eyeOriginShadowCoordinate[1][1][0],
+                capture.frame.eyeOriginShadowCoordinate[1][1][1],
+                capture.frame.eyeOriginShadowCoordinate[1][1][2]);
             constexpr std::array<const char*, 4> receiverNames{
                 "center",
                 "upper",
@@ -685,6 +734,7 @@ namespace godrays::render
             capture.sequence = state.receiverDiagnosticPendingSequence;
             capture.qualifiedDraw =
                 state.receiverDiagnosticPendingQualifiedDraw;
+            capture.frame = state.receiverDiagnosticPendingFrame;
             std::memcpy(
                 capture.records.data(),
                 mapped.pData,
@@ -707,7 +757,8 @@ namespace godrays::render
             ID3D11ShaderResourceView* depth,
             ID3D11ShaderResourceView* shadow,
             ID3D11SamplerState* sampler,
-            ID3D11Buffer* constants) noexcept
+            ID3D11Buffer* constants,
+            const DirectionalShadowFrame& shadowFrame) noexcept
         {
             if (!state.receiverDiagnosticReady || !context || !depth ||
                 !shadow || !sampler || !constants) {
@@ -756,6 +807,31 @@ namespace godrays::render
                 state.receiverDiagnosticDispatches;
             state.receiverDiagnosticPendingQualifiedDraw =
                 state.receiverDiagnosticQualifiedDraws;
+            state.receiverDiagnosticPendingFrame = {
+                .producerSequence = shadowFrame.producerSequence,
+                .resourceCompletionOrder =
+                    shadowFrame.resourceCompletionOrder,
+                .resourceIndex = shadowFrame.resourceIndex,
+                .producerSourceIndex = shadowFrame.producerSourceIndex,
+                .producerGroup = shadowFrame.producerGroup,
+                .producerEntries = shadowFrame.producerEntries,
+                .resourceIdentity = shadowFrame.resourceIdentity,
+                .eyeOriginShadowCoordinate =
+                    state.eyeOriginShadowCoordinate
+            };
+            for (std::size_t cascade = 0; cascade < 2; ++cascade) {
+                state.receiverDiagnosticPendingFrame
+                    .builderPosition[cascade] =
+                    shadowFrame.cascades[cascade].builderPosition;
+                for (std::size_t component = 0;
+                     component < 3;
+                     ++component) {
+                    state.receiverDiagnosticPendingFrame
+                        .nativeProjectionTranslation[cascade][component] =
+                        shadowFrame.cascades[cascade]
+                            .nativeProjection[12 + component];
+                }
+            }
             state.receiverDiagnosticReadbackPending = true;
             state.receiverDiagnosticNextCaptureDraw =
                 state.receiverDiagnosticQualifiedDraws +
@@ -1098,7 +1174,8 @@ namespace godrays::render
                 depth.Get(),
                 shadow.shadowView.Get(),
                 packetComparisonSampler.Get(),
-                constants.Get());
+                constants.Get(),
+                shadow);
             D3D11_SHADER_RESOURCE_VIEW_DESC packetViewDescription{};
             D3D11_TEXTURE2D_DESC packetTextureDescription{};
             ComPtr<ID3D11Texture2D> packetTexture;
