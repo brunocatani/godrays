@@ -44,9 +44,10 @@ namespace godrays::render
             14695981039346656037ull;
         constexpr std::uint64_t readbackHashPrime = 1099511628211ull;
         // One runtime A/B only: remove this gate after the next user report.
-        // It distinguishes repeated GFSDK state effects from the retained
-        // ImageSpace[126] source becoming black in specific view directions.
-        constexpr bool retainOnlyAfterQualification = true;
+        // Repeated GFSDK execution remains active, but its output cannot
+        // replace ImageSpace[126]. This separates execution/state effects
+        // from the final native-composite shader and resource bindings.
+        constexpr bool nativeFinalCompositeEnabled = false;
         std::atomic<ID3D11DeviceContext*> visibleOutputActiveContext{};
 
         struct OwnedEyeResources
@@ -1304,7 +1305,7 @@ namespace godrays::render
                 true,
                 std::memory_order_release);
             logging::info(
-                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, rejection=[mask=0x{:X},statuses=[viewer={},medium={},light={},pass={}],dimensions={}x{}/expected={}x{}], failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], outputBindings=[attempts={},bindings={},failures={}], lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
+                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, rejection=[mask=0x{:X},statuses=[viewer={},medium={},light={},pass={}],dimensions={}x{}/expected={}x{}], failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], nativeCompositeEnabled={}, outputBindings=[attempts={},bindings={},failures={}], lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
                 gfsdkResourceProbeStatusName(snapshot.status),
                 snapshot.visibleReady,
                 snapshot.visibleComposed,
@@ -1340,6 +1341,7 @@ namespace godrays::render
                     std::memory_order_relaxed),
                 state.visibleOwnershipActualInput.load(
                     std::memory_order_relaxed),
+                nativeFinalCompositeEnabled,
                 state.visibleOutputBindingAttempts.load(
                     std::memory_order_relaxed),
                 state.visibleOutputBindings.load(
@@ -1501,13 +1503,7 @@ namespace godrays::render
             state.snapshot.completed = true;
             state.readbackPending = false;
             if (state.snapshot.succeeded) {
-                if (retainOnlyAfterQualification) {
-                    state.snapshot.visibleTerminal = true;
-                    state.snapshot.visibleReady = false;
-                    releasePreparedState(state, true);
-                } else {
-                    state.snapshot.visibleReady = true;
-                }
+                state.snapshot.visibleReady = true;
             } else {
                 releasePreparedState(state, true);
             }
@@ -1861,6 +1857,9 @@ namespace godrays::render
             1,
             std::memory_order_relaxed);
         queueVisibleFollowupReport(state);
+        if (!nativeFinalCompositeEnabled) {
+            return false;
+        }
         return true;
     }
 
