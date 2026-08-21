@@ -40,11 +40,13 @@ function(godrays_verify_sunbeams_owned_renderer
       "state.blurVerticalShader.Get()"
       "state.temporalShader.Get()"
       "state.compositeShader.Get()"
+      "state.samplingConstants.Get()"
       "state.historyGlareTargets[writeIndex].Get()"
       "state.historyDepthTargets[writeIndex].Get()"
       "captureStereoCameraSnapshot()"
       "cameraHistoryIsContinuous("
       "uploadTemporalConstants("
+      "uploadSamplingConstants("
       "Applied first owned Godrays temporal history frame"
       "fullWidth % 2u != 0"
       "halfWidth % 2u != 0"
@@ -61,7 +63,10 @@ function(godrays_verify_sunbeams_owned_renderer
 
   foreach(required_shader_text IN ITEMS
       "OpticalSampleCount = 64u"
-      "normalized * normalized * VolumeData.x"
+      "terminalTransmittance"
+      "interleavedGradientNoise("
+      "SamplingParameters.x"
+      "startTransmittance - endTransmittance"
       "SamplerComparisonState ShadowComparison"
       "DirectionalShadow.SampleCmpLevelZero("
       "float glare : SV_Target0"
@@ -88,7 +93,8 @@ function(godrays_verify_sunbeams_owned_renderer
 
   foreach(forbidden_shader_text IN ITEMS
       "dimensions.x / 2"
-      "fullWidth / 2u")
+      "fullWidth / 2u"
+      "normalized * normalized * VolumeData.x")
     string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

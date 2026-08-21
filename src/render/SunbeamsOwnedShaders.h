@@ -57,6 +57,11 @@ cbuffer NativeCamera : register(b4)
     float4 NativeCameraData[51];
 };
 
+cbuffer SamplingData : register(b5)
+{
+    float4 SamplingParameters;
+};
+
 Texture2D<float> SceneDepth : register(t0);
 Texture2DArray<float> DirectionalShadow : register(t1);
 SamplerComparisonState ShadowComparison : register(s0);
@@ -91,12 +96,36 @@ float opticalSampleEdge(uint edge)
 {
     const float normalized =
         (float)edge / (float)OpticalSampleCount;
-    return normalized * normalized * VolumeData.x;
+    const float extinctionDistance = max(VolumeData.z, 1.0e-4f);
+    const float terminalTransmittance = exp(
+        -VolumeData.x / extinctionDistance);
+    const float edgeTransmittance = lerp(
+        1.0f,
+        terminalTransmittance,
+        normalized);
+    return -extinctionDistance * log(
+        max(edgeTransmittance, 1.0e-7f));
 }
 
 float opticalTransmittance(float eyeDistance)
 {
-    return exp(-eyeDistance / VolumeData.z);
+    return exp(-eyeDistance / max(VolumeData.z, 1.0e-4f));
+}
+
+float interleavedGradientNoise(float2 pixelPosition)
+{
+    return frac(
+        52.9829189f * frac(dot(
+            pixelPosition,
+            float2(0.06711056f, 0.00583715f))));
+}
+
+float intervalJitter(float2 pixelPosition, uint sampleIndex)
+{
+    return frac(
+        interleavedGradientNoise(pixelPosition) +
+        SamplingParameters.x +
+        (float)sampleIndex * 0.61803398875f);
 }
 
 float3 reconstructNativeRelativePosition(
@@ -219,41 +248,6 @@ float sampleNativeWorldShadow(uint eye, float3 relativePosition)
             lerp(firstVisibility, secondVisibility, blend));
 }
 
-float refineNativeShadowTransition(
-    uint eye,
-    float3 viewDirection,
-    float firstDistance,
-    float firstVisibility,
-    float secondDistance,
-    float secondVisibility)
-{
-    float lowerDistance = firstDistance;
-    float upperDistance = secondDistance;
-    const bool lowerLit = firstVisibility >= 0.5f;
-    if (lowerLit == (secondVisibility >= 0.5f))
-    {
-        return (firstDistance + secondDistance) * 0.5f;
-    }
-    [unroll]
-    for (uint iteration = 0u; iteration < 3u; ++iteration)
-    {
-        const float middleDistance =
-            (lowerDistance + upperDistance) * 0.5f;
-        const float middleVisibility = sampleNativeWorldShadow(
-            eye,
-            viewDirection * middleDistance);
-        if ((middleVisibility >= 0.5f) == lowerLit)
-        {
-            lowerDistance = middleDistance;
-        }
-        else
-        {
-            upperDistance = middleDistance;
-        }
-    }
-    return (lowerDistance + upperDistance) * 0.5f;
-}
-
 float integrateGlare(PixelInput input, float depth)
 {
     const uint eye = input.uv.x < 0.5f ? 0u : 1u;
@@ -274,10 +268,6 @@ float integrateGlare(PixelInput input, float depth)
 
     const float3 viewDirection = relativePosition / reconstructedDistance;
     float integratedScattering = 0.0f;
-    float previousDistance = 0.0f;
-    float previousVisibility = 0.0f;
-    float previousTransmittance = 1.0f;
-    bool previousSampleValid = false;
     [loop]
     for (uint sampleIndex = 0u;
          sampleIndex < OpticalSampleCount;
@@ -291,61 +281,32 @@ float integrateGlare(PixelInput input, float depth)
         const float intervalEnd = min(
             opticalSampleEdge(sampleIndex + 1u),
             rayLength);
-        const float eyeDistance =
-            (intervalStart + intervalEnd) * 0.5f;
+        const float startTransmittance = opticalTransmittance(
+            intervalStart);
+        const float endTransmittance = opticalTransmittance(
+            intervalEnd);
+        const float jitter = intervalJitter(
+            input.position.xy,
+            sampleIndex);
+        const float sampledTransmittance = lerp(
+            startTransmittance,
+            endTransmittance,
+            jitter);
+        const float eyeDistance = -max(VolumeData.z, 1.0e-4f) * log(
+            max(sampledTransmittance, 1.0e-7f));
+        if (!finiteValue(eyeDistance))
+        {
+            continue;
+        }
         const float sampledVisibility = sampleNativeWorldShadow(
             eye,
             viewDirection * eyeDistance);
         const float visibility = finiteValue(sampledVisibility) ?
             saturate(sampledVisibility) : 0.0f;
-        const float sampledTransmittance =
-            opticalTransmittance(eyeDistance);
-        const float transmittance = finiteValue(sampledTransmittance) ?
-            saturate(sampledTransmittance) : 0.0f;
-        if (!previousSampleValid)
-        {
-            integratedScattering = visibility *
-                (1.0f - transmittance);
-            previousSampleValid = true;
-        }
-        else if ((previousVisibility >= 0.5f) !=
-                 (visibility >= 0.5f))
-        {
-            const float transitionDistance =
-                refineNativeShadowTransition(
-                    eye,
-                    viewDirection,
-                    previousDistance,
-                    previousVisibility,
-                    eyeDistance,
-                    visibility);
-            const float transitionTransmittance =
-                opticalTransmittance(transitionDistance);
-            integratedScattering +=
-                previousVisibility *
-                    (previousTransmittance - transitionTransmittance) +
-                visibility *
-                    (transitionTransmittance - transmittance);
-        }
-        else
-        {
-            integratedScattering +=
-                (previousVisibility + visibility) * 0.5f *
-                (previousTransmittance - transmittance);
-        }
-        previousDistance = eyeDistance;
-        previousVisibility = visibility;
-        previousTransmittance = transmittance;
+        integratedScattering += visibility * max(
+            startTransmittance - endTransmittance,
+            0.0f);
     }
-
-    const float sampledReceiverTransmittance =
-        opticalTransmittance(rayLength);
-    const float receiverTransmittance =
-        finiteValue(sampledReceiverTransmittance) ?
-        saturate(sampledReceiverTransmittance) : 0.0f;
-    integratedScattering += previousVisibility * max(
-        previousTransmittance - receiverTransmittance,
-        0.0f);
 
     const float sunDirectionLengthSquared = dot(
         SunDirection.xyz,

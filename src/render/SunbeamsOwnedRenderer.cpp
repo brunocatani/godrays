@@ -45,6 +45,13 @@ namespace godrays::render
         static_assert(sizeof(TemporalConstants) == 208);
         static_assert(sizeof(TemporalConstants) % 16 == 0);
 
+        struct alignas(16) SamplingConstants final
+        {
+            float parameters[4]{};
+        };
+
+        static_assert(sizeof(SamplingConstants) == 16);
+
         struct Runtime final
         {
             std::mutex mutex;
@@ -81,6 +88,7 @@ namespace godrays::render
             std::array<ComPtr<ID3D11RenderTargetView>, 2>
                 historyDepthTargets;
             ComPtr<ID3D11Buffer> temporalConstants;
+            ComPtr<ID3D11Buffer> samplingConstants;
             ComPtr<ID3D11SamplerState> historySampler;
             ComPtr<ID3D11BlendState> additiveBlendState;
             ComPtr<ID3D11DepthStencilState> depthState;
@@ -92,6 +100,7 @@ namespace godrays::render
             std::uint32_t historyWriteIndex{};
             std::uint64_t temporalFrames{};
             std::uint64_t temporalResets{};
+            std::uint64_t samplingFrames{};
             StereoCameraSnapshot previousCamera;
             std::int32_t lastResult{ E_PENDING };
             std::uint32_t fullWidth{};
@@ -239,7 +248,8 @@ namespace godrays::render
             if (state.vertexShader && state.raymarchShader &&
                 state.blurHorizontalShader && state.blurVerticalShader &&
                 state.temporalShader && state.compositeShader &&
-                state.temporalConstants && state.historySampler &&
+                state.temporalConstants && state.samplingConstants &&
+                state.historySampler &&
                 state.additiveBlendState &&
                 state.depthState && state.rasterState) {
                 return true;
@@ -317,6 +327,16 @@ namespace godrays::render
                     state.temporalConstants.ReleaseAndGetAddressOf());
             }
 
+            D3D11_BUFFER_DESC samplingConstants = temporalConstants;
+            samplingConstants.ByteWidth =
+                static_cast<UINT>(sizeof(SamplingConstants));
+            if (SUCCEEDED(result)) {
+                result = device->CreateBuffer(
+                    &samplingConstants,
+                    nullptr,
+                    state.samplingConstants.ReleaseAndGetAddressOf());
+            }
+
             D3D11_BLEND_DESC blend{};
             blend.RenderTarget[0].BlendEnable = TRUE;
             blend.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
@@ -360,7 +380,7 @@ namespace godrays::render
                 !state.raymarchShader || !state.blurHorizontalShader ||
                 !state.blurVerticalShader || !state.temporalShader ||
                 !state.compositeShader || !state.temporalConstants ||
-                !state.historySampler ||
+                !state.samplingConstants || !state.historySampler ||
                 !state.additiveBlendState || !state.depthState ||
                 !state.rasterState) {
                 return false;
@@ -542,6 +562,45 @@ namespace godrays::render
             return true;
         }
 
+        [[nodiscard]] bool uploadSamplingConstants(
+            Runtime& state,
+            ID3D11DeviceContext* context) noexcept
+        {
+            if (!context || !state.samplingConstants) {
+                state.lastResult = E_POINTER;
+                return false;
+            }
+            constexpr std::array<float, 8> temporalPhases{
+                0.0F,
+                0.5F,
+                0.25F,
+                0.75F,
+                0.125F,
+                0.625F,
+                0.375F,
+                0.875F
+            };
+            SamplingConstants values{};
+            values.parameters[0] = temporalPhases[
+                state.samplingFrames & 7u];
+
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            const auto result = context->Map(
+                state.samplingConstants.Get(),
+                0,
+                D3D11_MAP_WRITE_DISCARD,
+                0,
+                &mapped);
+            state.lastResult = result;
+            if (FAILED(result) || !mapped.pData) {
+                return false;
+            }
+            std::memcpy(mapped.pData, &values, sizeof(values));
+            context->Unmap(state.samplingConstants.Get(), 0);
+            ++state.samplingFrames;
+            return true;
+        }
+
         [[nodiscard]] bool uploadTemporalConstants(
             Runtime& state,
             ID3D11DeviceContext* context,
@@ -662,7 +721,7 @@ namespace godrays::render
             state.compositeBytecode;
         if (state.shadersReady) {
             logging::info(
-                "Prepared owned Godrays pipeline: half-resolution 64-sample integration, stereo-seam-safe bilateral and temporal filtering, and full-resolution additive composition.");
+                "Prepared owned Godrays pipeline: half-resolution 64-sample equal-extinction stratified integration, stereo-seam-safe bilateral and temporal filtering, and full-resolution additive composition.");
         }
         return state.shadersReady;
     }
@@ -747,6 +806,10 @@ namespace godrays::render
             return;
         }
         const auto currentCamera = captureStereoCameraSnapshot();
+        if (!uploadSamplingConstants(state, context)) {
+            failures.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
 
         ScopedShadowResourceObservationSuppression suppression;
         D3D11StateGuard guard(context);
@@ -777,12 +840,13 @@ namespace godrays::render
             raymarchInputs.data());
         auto* rawSampler = comparisonSampler.Get();
         context->PSSetSamplers(0, 1, &rawSampler);
-        std::array<ID3D11Buffer*, 5> raymarchConstants{
+        std::array<ID3D11Buffer*, 6> raymarchConstants{
             constants[0].Get(),
             constants[1].Get(),
             constants[2].Get(),
             constants[3].Get(),
-            constants[4].Get()
+            constants[4].Get(),
+            state.samplingConstants.Get()
         };
         context->PSSetConstantBuffers(
             0,
@@ -933,7 +997,7 @@ namespace godrays::render
                 true,
                 std::memory_order_acq_rel)) {
             logging::info(
-                "Issued first owned Godrays frame: full={}x{}, half={}x{}, opticalSamples=64, filters=bilateral-HV+temporal-reprojection, composite=additive, frame={}, temporalFrames={}, historyValid={}.",
+                "Issued first owned Godrays frame: full={}x{}, half={}x{}, opticalSamples=64, sampling=equal-extinction-8-phase, filters=bilateral-HV+temporal-reprojection, composite=additive, frame={}, temporalFrames={}, historyValid={}.",
                 state.fullWidth,
                 state.fullHeight,
                 state.halfWidth,
