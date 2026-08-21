@@ -43,6 +43,10 @@ namespace godrays::render
         constexpr std::uint64_t readbackHashOffset =
             14695981039346656037ull;
         constexpr std::uint64_t readbackHashPrime = 1099511628211ull;
+        // One runtime A/B only: remove this gate after the next user report.
+        // It distinguishes repeated GFSDK state effects from the retained
+        // ImageSpace[126] source becoming black in specific view directions.
+        constexpr bool retainOnlyAfterQualification = true;
         std::atomic<ID3D11DeviceContext*> visibleOutputActiveContext{};
 
         struct OwnedEyeResources
@@ -1497,7 +1501,13 @@ namespace godrays::render
             state.snapshot.completed = true;
             state.readbackPending = false;
             if (state.snapshot.succeeded) {
-                state.snapshot.visibleReady = true;
+                if (retainOnlyAfterQualification) {
+                    state.snapshot.visibleTerminal = true;
+                    state.snapshot.visibleReady = false;
+                    releasePreparedState(state, true);
+                } else {
+                    state.snapshot.visibleReady = true;
+                }
             } else {
                 releasePreparedState(state, true);
             }
