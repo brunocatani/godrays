@@ -104,7 +104,7 @@ namespace
             sunbeams.acceptedReloads,
             sunbeams.rejectedReloads);
         godrays::logging::info(
-            "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}.",
+            "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}; nativePassThrough=[compile=0x{:08X},bytes={},attempts={},creations={},failures={},bindings={},fallbackBindings={}].",
             trigger ? trigger : "unknown",
             sunbeamsStereo.preparationAttempted,
             sunbeamsStereo.replacementReady,
@@ -116,7 +116,15 @@ namespace
             sunbeamsStereo.replacementCreations,
             sunbeamsStereo.replacementCreationFailures,
             sunbeamsStereo.stockFallbacks,
-            sunbeamsStereo.stockFallbackFailures);
+            sunbeamsStereo.stockFallbackFailures,
+            static_cast<std::uint32_t>(
+                sunbeamsStereo.nativePassThroughCompileResult),
+            sunbeamsStereo.nativePassThroughBytecodeLength,
+            sunbeamsStereo.nativePassThroughCreationAttempts,
+            sunbeamsStereo.nativePassThroughCreations,
+            sunbeamsStereo.nativePassThroughCreationFailures,
+            sunbeamsStereo.nativePassThroughBindings,
+            sunbeamsStereo.nativePassThroughFallbackBindings);
         godrays::logging::info(
             "Retained Sunbeams world snapshot [{}]: installed={}, owned={}, sourceValid={}, projectionValid={}, invocations={}, overrides={}, rejected=[source={},projection={}], rear=[facing={},directional={},frames={},lineValid={},line=[{},{}]], rearReport=[queued={},completed={},failures={}], world=[{},{},{}], center=[{},{},{}], direction=[{},{},{}], projectiveW=[shared={},eyes=[{},{}]], negativeW=[{},{}], frontEyeUv=[[{},{}],[{},{}]], sunParams=[{},{}].",
             trigger ? trigger : "unknown",

@@ -462,6 +462,26 @@ float4 main(PixelInput input) : SV_Target
 }
 )";
 
+    // Native GFSDK composition writes the complete scene plus volumetric
+    // lighting into ImageSpace[126]'s packed stereo input. Fallout still
+    // requires the image-space pass to propagate that input to its next
+    // ping-pong target. Binding no pixel shader leaves that target empty.
+    inline constexpr char nativePassThroughPixel[] = R"(
+Texture2D Image : register(t0);
+SamplerState ImageSampler : register(s0);
+
+struct PixelInput
+{
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+float4 main(PixelInput input) : SV_Target
+{
+    return float4(Image.Sample(ImageSampler, input.uv).rgb, 1.0f);
+}
+)";
+
     // This diagnostic runs against the same resources and constants as the
     // visible world-volume branch. It writes a fixed, bounded capture for
     // four receiver locations in each eye; it never changes the framebuffer.

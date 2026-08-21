@@ -320,6 +320,63 @@ int main()
         return 1;
     }
 
+    Microsoft::WRL::ComPtr<ID3DBlob> nativePassThroughBytecode;
+    errors.Reset();
+    const auto nativePassThroughCompileResult = D3DCompile(
+        godrays::render::sunbeams_stereo_shaders::
+            nativePassThroughPixel,
+        std::strlen(
+            godrays::render::sunbeams_stereo_shaders::
+                nativePassThroughPixel),
+        "FO4VRGodraysNativeSunbeamsPassThroughPS",
+        nullptr,
+        nullptr,
+        "main",
+        "ps_5_0",
+        D3DCOMPILE_ENABLE_STRICTNESS |
+            D3DCOMPILE_WARNINGS_ARE_ERRORS |
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
+        0,
+        nativePassThroughBytecode.GetAddressOf(),
+        errors.GetAddressOf());
+    if (FAILED(nativePassThroughCompileResult) ||
+        !nativePassThroughBytecode) {
+        std::cerr <<
+            "Native GFSDK Sunbeams pass-through shader compilation failed";
+        if (errors) {
+            std::cerr << ": "
+                      << static_cast<const char*>(
+                             errors->GetBufferPointer());
+        }
+        std::cerr << '\n';
+        return 1;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D11ShaderReflection>
+        nativePassThroughReflection;
+    const auto nativePassThroughReflectionResult = D3DReflect(
+        nativePassThroughBytecode->GetBufferPointer(),
+        nativePassThroughBytecode->GetBufferSize(),
+        __uuidof(ID3D11ShaderReflection),
+        reinterpret_cast<void**>(
+            nativePassThroughReflection.GetAddressOf()));
+    if (FAILED(nativePassThroughReflectionResult) ||
+        !nativePassThroughReflection ||
+        !bindingMatches(
+            nativePassThroughReflection.Get(),
+            "Image",
+            D3D_SIT_TEXTURE,
+            0) ||
+        !bindingMatches(
+            nativePassThroughReflection.Get(),
+            "ImageSampler",
+            D3D_SIT_SAMPLER,
+            0)) {
+        std::cerr <<
+            "Native GFSDK Sunbeams pass-through resource ABI changed\n";
+        return 1;
+    }
+
     Microsoft::WRL::ComPtr<ID3DBlob> diagnosticBytecode;
     errors.Reset();
     const auto diagnosticCompileResult = D3DCompile(

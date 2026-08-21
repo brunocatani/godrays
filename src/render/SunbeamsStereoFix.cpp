@@ -37,8 +37,11 @@ namespace godrays::render
             std::mutex shaderOwnerMutex;
             Microsoft::WRL::ComPtr<ID3DBlob> replacementBytecode;
             Microsoft::WRL::ComPtr<ID3DBlob> diagnosticBytecode;
+            Microsoft::WRL::ComPtr<ID3DBlob> nativePassThroughBytecode;
             Microsoft::WRL::ComPtr<ID3D11PixelShader>
                 replacementShaderOwner;
+            Microsoft::WRL::ComPtr<ID3D11PixelShader>
+                nativePassThroughShaderOwner;
             std::atomic<bool> preparationAttempted{};
             std::atomic<bool> replacementReady{};
             std::atomic<bool> replacementEnabled{};
@@ -47,15 +50,32 @@ namespace godrays::render
             std::atomic<std::size_t> publishedBytecodeLength{};
             std::atomic<const void*> publishedDiagnosticBytecode{};
             std::atomic<std::size_t> publishedDiagnosticBytecodeLength{};
+            std::atomic<const void*> publishedNativePassThroughBytecode{};
+            std::atomic<std::size_t>
+                publishedNativePassThroughBytecodeLength{};
             std::atomic<ID3D11PixelShader*> replacementShader{};
+            std::atomic<ID3D11PixelShader*> nativePassThroughShader{};
+            std::atomic<std::int32_t>
+                nativePassThroughCompileResult{E_PENDING};
             std::atomic<std::uint64_t> stockMatches{};
             std::atomic<std::uint64_t> replacementAttempts{};
             std::atomic<std::uint64_t> replacementCreations{};
             std::atomic<std::uint64_t> replacementCreationFailures{};
             std::atomic<std::uint64_t> stockFallbacks{};
             std::atomic<std::uint64_t> stockFallbackFailures{};
+            std::atomic<std::uint64_t>
+                nativePassThroughCreationAttempts{};
+            std::atomic<std::uint64_t> nativePassThroughCreations{};
+            std::atomic<std::uint64_t>
+                nativePassThroughCreationFailures{};
+            std::atomic<std::uint64_t> nativePassThroughBindings{};
+            std::atomic<std::uint64_t>
+                nativePassThroughFallbackBindings{};
             std::atomic<bool> firstCreationLogged{};
             std::atomic<bool> firstFallbackLogged{};
+            std::atomic<bool> firstNativePassThroughCreationLogged{};
+            std::atomic<bool> firstNativePassThroughFailureLogged{};
+            std::atomic<bool> firstNativePassThroughFallbackLogged{};
         };
 
         [[nodiscard]] SunbeamsStereoFixState& state() noexcept
@@ -146,6 +166,47 @@ namespace godrays::render
             std::memory_order_relaxed);
         fix.replacementReady.store(true, std::memory_order_release);
 
+        Microsoft::WRL::ComPtr<ID3DBlob> nativePassThroughBytecode;
+        errors.Reset();
+        const auto nativePassThroughResult = D3DCompile(
+            sunbeams_stereo_shaders::nativePassThroughPixel,
+            std::strlen(
+                sunbeams_stereo_shaders::nativePassThroughPixel),
+            "FO4VRGodraysNativeSunbeamsPassThroughPS",
+            nullptr,
+            nullptr,
+            "main",
+            "ps_5_0",
+            D3DCOMPILE_ENABLE_STRICTNESS |
+                D3DCOMPILE_WARNINGS_ARE_ERRORS |
+                D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            0,
+            nativePassThroughBytecode.GetAddressOf(),
+            errors.GetAddressOf());
+        fix.nativePassThroughCompileResult.store(
+            nativePassThroughResult,
+            std::memory_order_relaxed);
+        if (SUCCEEDED(nativePassThroughResult) &&
+            nativePassThroughBytecode &&
+            nativePassThroughBytecode->GetBufferSize() != 0) {
+            fix.nativePassThroughBytecode =
+                std::move(nativePassThroughBytecode);
+            fix.publishedNativePassThroughBytecodeLength.store(
+                fix.nativePassThroughBytecode->GetBufferSize(),
+                std::memory_order_relaxed);
+            fix.publishedNativePassThroughBytecode.store(
+                fix.nativePassThroughBytecode->GetBufferPointer(),
+                std::memory_order_release);
+        } else {
+            const auto* detail = errors ?
+                static_cast<const char*>(errors->GetBufferPointer()) :
+                "no compiler diagnostics";
+            logging::error(
+                "Native GFSDK Sunbeams pass-through shader compilation failed without disabling the retained correction: result=0x{:08X}, detail={}",
+                static_cast<std::uint32_t>(nativePassThroughResult),
+                detail);
+        }
+
         Microsoft::WRL::ComPtr<ID3DBlob> diagnosticBytecode;
         errors.Reset();
         const auto diagnosticResult = D3DCompile(
@@ -182,9 +243,11 @@ namespace godrays::render
                 detail);
         }
         logging::info(
-            "Prepared exact-identity retained Sunbeams correction: stockBytes={}, replacementBytes={}, diagnosticBytes={}, fallbackSamples=128, worldShadowSamples=32, opticalDistance=600, transitionRefinement=3.",
+            "Prepared exact-identity retained Sunbeams correction: stockBytes={}, replacementBytes={}, nativePassThroughBytes={}, diagnosticBytes={}, fallbackSamples=128, worldShadowSamples=32, opticalDistance=600, transitionRefinement=3.",
             stockSunbeamsPixelShaderSize,
             fix.replacementBytecode->GetBufferSize(),
+            fix.publishedNativePassThroughBytecodeLength.load(
+                std::memory_order_relaxed),
             fix.publishedDiagnosticBytecodeLength.load(
                 std::memory_order_relaxed));
         return true;
@@ -306,6 +369,93 @@ namespace godrays::render
         };
     }
 
+    SunbeamsNativePassThroughBytecode
+        acquireSunbeamsNativePassThroughBytecode() noexcept
+    {
+        const auto& fix = state();
+        const auto* bytecode =
+            fix.publishedNativePassThroughBytecode.load(
+                std::memory_order_acquire);
+        const auto bytecodeLength =
+            fix.publishedNativePassThroughBytecodeLength.load(
+                std::memory_order_relaxed);
+        return {
+            bytecode,
+            bytecode ? bytecodeLength : 0
+        };
+    }
+
+    void recordSunbeamsNativePassThroughCreation(
+        const std::int32_t result,
+        ID3D11PixelShader* shader) noexcept
+    {
+        auto& fix = state();
+        fix.nativePassThroughCreationAttempts.fetch_add(
+            1,
+            std::memory_order_relaxed);
+        if (result >= 0 && shader) {
+            Microsoft::WRL::ComPtr<ID3D11PixelShader> previousOwner;
+            {
+                std::scoped_lock lock(fix.shaderOwnerMutex);
+                previousOwner =
+                    std::move(fix.nativePassThroughShaderOwner);
+                fix.nativePassThroughShaderOwner = shader;
+                fix.nativePassThroughShader.store(
+                    shader,
+                    std::memory_order_release);
+            }
+            fix.nativePassThroughCreations.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            if (!fix.firstNativePassThroughCreationLogged.exchange(
+                    true,
+                    std::memory_order_acq_rel)) {
+                logging::info(
+                    "Created the native GFSDK Sunbeams pass-through pixel shader; native-owned frames will preserve Fallout's image-space ping-pong output.");
+            }
+            return;
+        }
+
+        fix.nativePassThroughCreationFailures.fetch_add(
+            1,
+            std::memory_order_relaxed);
+        if (!fix.firstNativePassThroughFailureLogged.exchange(
+                true,
+                std::memory_order_acq_rel)) {
+            logging::critical(
+                "Native GFSDK Sunbeams pass-through pixel shader creation failed: result=0x{:08X}. The retained correction remains active instead of leaving the image-space output empty.",
+                static_cast<std::uint32_t>(result));
+        }
+    }
+
+    ID3D11PixelShader* selectSunbeamsNativeHandoffPixelShader(
+        ID3D11PixelShader* retainedShader) noexcept
+    {
+        if (!isSunbeamsStereoPixelShader(retainedShader)) {
+            return retainedShader;
+        }
+        auto& fix = state();
+        auto* const passThrough = fix.nativePassThroughShader.load(
+            std::memory_order_acquire);
+        if (passThrough) {
+            fix.nativePassThroughBindings.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            return passThrough;
+        }
+
+        fix.nativePassThroughFallbackBindings.fetch_add(
+            1,
+            std::memory_order_relaxed);
+        if (!fix.firstNativePassThroughFallbackLogged.exchange(
+                true,
+                std::memory_order_acq_rel)) {
+            logging::critical(
+                "Native GFSDK frame ownership could not bind the Sunbeams pass-through shader. The retained correction remains active to preserve the scene output.");
+        }
+        return retainedShader;
+    }
+
     SunbeamsStereoFixSnapshot sunbeamsStereoFixSnapshot() noexcept
     {
         const auto& fix = state();
@@ -321,6 +471,20 @@ namespace godrays::render
             fix.replacementCreationFailures.load(
                 std::memory_order_relaxed),
             fix.stockFallbacks.load(std::memory_order_relaxed),
-            fix.stockFallbackFailures.load(std::memory_order_relaxed)};
+            fix.stockFallbackFailures.load(std::memory_order_relaxed),
+            fix.nativePassThroughCompileResult.load(
+                std::memory_order_relaxed),
+            fix.publishedNativePassThroughBytecodeLength.load(
+                std::memory_order_relaxed),
+            fix.nativePassThroughCreationAttempts.load(
+                std::memory_order_relaxed),
+            fix.nativePassThroughCreations.load(
+                std::memory_order_relaxed),
+            fix.nativePassThroughCreationFailures.load(
+                std::memory_order_relaxed),
+            fix.nativePassThroughBindings.load(
+                std::memory_order_relaxed),
+            fix.nativePassThroughFallbackBindings.load(
+                std::memory_order_relaxed)};
     }
 }

@@ -21,6 +21,12 @@ namespace godrays::render
         std::size_t bytecodeLength{};
     };
 
+    struct SunbeamsNativePassThroughBytecode
+    {
+        const void* bytecode{};
+        std::size_t bytecodeLength{};
+    };
+
     struct SunbeamsStereoFixSnapshot
     {
         bool preparationAttempted{};
@@ -34,6 +40,13 @@ namespace godrays::render
         std::uint64_t replacementCreationFailures{};
         std::uint64_t stockFallbacks{};
         std::uint64_t stockFallbackFailures{};
+        std::int32_t nativePassThroughCompileResult{};
+        std::size_t nativePassThroughBytecodeLength{};
+        std::uint64_t nativePassThroughCreationAttempts{};
+        std::uint64_t nativePassThroughCreations{};
+        std::uint64_t nativePassThroughCreationFailures{};
+        std::uint64_t nativePassThroughBindings{};
+        std::uint64_t nativePassThroughFallbackBindings{};
     };
 
     [[nodiscard]] bool prepareSunbeamsStereoFix() noexcept;
@@ -52,6 +65,14 @@ namespace godrays::render
         ID3D11PixelShader* shader) noexcept;
     [[nodiscard]] SunbeamsDiagnosticShaderBytecode
         acquireSunbeamsDiagnosticShaderBytecode() noexcept;
+    [[nodiscard]] SunbeamsNativePassThroughBytecode
+        acquireSunbeamsNativePassThroughBytecode() noexcept;
+    void recordSunbeamsNativePassThroughCreation(
+        std::int32_t result,
+        ID3D11PixelShader* shader) noexcept;
+    [[nodiscard]] ID3D11PixelShader*
+        selectSunbeamsNativeHandoffPixelShader(
+            ID3D11PixelShader* retainedShader) noexcept;
     [[nodiscard]] SunbeamsStereoFixSnapshot
         sunbeamsStereoFixSnapshot() noexcept;
 }

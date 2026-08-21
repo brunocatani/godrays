@@ -3850,6 +3850,26 @@ namespace godrays::render
                 stockFallbackAttempted,
                 result,
                 shader ? *shader : nullptr);
+            if (selection.replacementSelected &&
+                SUCCEEDED(replacementResult) &&
+                shader && *shader) {
+                const auto passThroughBytecode =
+                    acquireSunbeamsNativePassThroughBytecode();
+                ComPtr<ID3D11PixelShader> passThroughShader;
+                const auto passThroughResult =
+                    passThroughBytecode.bytecode &&
+                        passThroughBytecode.bytecodeLength != 0 ?
+                    original(
+                        device,
+                        passThroughBytecode.bytecode,
+                        passThroughBytecode.bytecodeLength,
+                        nullptr,
+                        passThroughShader.GetAddressOf()) :
+                    E_NOINTERFACE;
+                recordSunbeamsNativePassThroughCreation(
+                    passThroughResult,
+                    passThroughShader.Get());
+            }
             if (!shadowResourceObservationSuppressed &&
                 SUCCEEDED(result) && shader && *shader &&
                 pixelShaderResourceWitnessEnabled.load(
@@ -3885,7 +3905,8 @@ namespace godrays::render
                 if (isSunbeamsStereoPixelShader(shader) &&
                     gfsdkResourceProbeOwnsVisibleFrame(
                         currentDepthResourceFrameEpoch())) {
-                    boundShader = nullptr;
+                    boundShader =
+                        selectSunbeamsNativeHandoffPixelShader(shader);
                 }
                 observeSunbeamsWorldVolumeTransition(context, boundShader);
                 observeSunbeamsPixelShaderTransition(context, boundShader);
