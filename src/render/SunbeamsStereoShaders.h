@@ -495,15 +495,13 @@ float worldVolumeGlare(PixelInput input)
 float4 main(PixelInput input) : SV_Target
 {
     const float2 packedUv = input.uv;
-    const float3 sampledImageColor =
-        Image.Sample(ImageSampler, packedUv).rgb;
-    const float3 imageColor = float3(
-        finiteValue(sampledImageColor.r) ?
-            clamp(sampledImageColor.r, 0.0f, MaximumHdrChannel) : 0.0f,
-        finiteValue(sampledImageColor.g) ?
-            clamp(sampledImageColor.g, 0.0f, MaximumHdrChannel) : 0.0f,
-        finiteValue(sampledImageColor.b) ?
-            clamp(sampledImageColor.b, 0.0f, MaximumHdrChannel) : 0.0f);
+    // Preserve the stock ImageSpace[126] HDR scene-transfer contract. The
+    // engine can use the complete R11G11B10_FLOAT value domain here; changing
+    // a source representation to zero turns the corresponding sky pixel
+    // black. Only the plugin-owned glare term is sanitized below.
+    const float3 imageColor = Image.Sample(
+        ImageSampler,
+        packedUv).rgb;
     const bool worldContractValid =
         finiteValue4(CascadeData) &&
         finiteValue4(SunDirection) &&
@@ -519,9 +517,7 @@ float4 main(PixelInput input) : SV_Target
         0.0f;
     const float glare = finiteValue(rawGlare) ?
         clamp(rawGlare, 0.0f, MaximumHdrChannel) : 0.0f;
-    return float4(
-        min(imageColor + glare.xxx, MaximumHdrChannel.xxx),
-        1.0f);
+    return float4(imageColor + glare.xxx, 1.0f);
 }
 )";
 
