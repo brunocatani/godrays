@@ -528,6 +528,7 @@ struct PixelOutput
 };
 
 static const float MaximumHdrChannel = 65000.0f;
+static const float SkyDepthThreshold = 0.999999f;
 
 bool finiteValue(float value)
 {
@@ -593,7 +594,8 @@ PixelOutput main(PixelInput input)
     output.glare = finiteValue(currentGlare) ? currentGlare : 0.0f;
     output.receiverDepth = finiteValue(currentDepth) ? currentDepth : 0.0f;
     if (TemporalParameters.x < 0.5f ||
-        !finiteValue(currentDepth))
+        !finiteValue(currentDepth) ||
+        currentDepth >= SkyDepthThreshold)
     {
         return output;
     }
@@ -660,7 +662,8 @@ PixelOutput main(PixelInput input)
     if (!finiteValue(previousDepth) ||
         !finiteValue(previousGlare) ||
         !finiteValue(expectedPreviousNativeDepth) ||
-        !finiteValue(storedPreviousNativeDepth))
+        !finiteValue(storedPreviousNativeDepth) ||
+        previousDepth >= SkyDepthThreshold)
     {
         return output;
     }

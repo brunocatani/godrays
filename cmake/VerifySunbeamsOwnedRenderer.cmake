@@ -87,6 +87,8 @@ function(godrays_verify_sunbeams_owned_renderer
       "previousEyeUv"
       "expectedPreviousNativeDepth"
       "depthConfidence"
+      "currentDepth >= SkyDepthThreshold"
+      "previousDepth >= SkyDepthThreshold"
       "input.position.xy * 0.5f - 0.5f"
       "relativeDifference"
       "return float4(glare.xxx, 0.0f)")
