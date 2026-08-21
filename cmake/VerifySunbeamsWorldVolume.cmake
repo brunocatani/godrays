@@ -168,8 +168,6 @@ function(godrays_verify_sunbeams_world_volume
       "Texture2D<float> SceneDepth : register(t2)"
       "Texture2DArray<float> DirectionalShadow : register(t3)"
       "SamplerComparisonState ShadowComparison : register(s2)"
-      "abs(CascadeData.w - 173.0f) < 0.01f"
-      "VolumeData.w > 0.5f"
       "SceneDepth.Load("
       "reconstructNativeRelativePosition("
       "projectNativeShadowPosition("
@@ -194,7 +192,7 @@ function(godrays_verify_sunbeams_world_volume
       "MaximumHdrChannel"
       "sampleIndex < 32u"
       "DirectionalShadow.SampleCmpLevelZero("
-      "worldVolumeGlare(input) :\n        0.0f"
+      "return float4(imageColor, 1.0f)"
       "sampleIndex < 128u")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
@@ -301,6 +299,14 @@ function(godrays_verify_sunbeams_world_volume
   if(NOT draw_binding_count EQUAL 4)
     message(FATAL_ERROR
       "Sunbeams world-volume binding must wrap all four draw entry points")
+  endif()
+  string(REGEX MATCHALL
+    "renderSunbeamsOwnedRenderer\\(context\\)"
+    owned_draws "${shadow_source}")
+  list(LENGTH owned_draws owned_draw_count)
+  if(NOT owned_draw_count EQUAL 4)
+    message(FATAL_ERROR
+      "Owned Godrays renderer must follow all four retained draw entry points")
   endif()
 endfunction()
 

@@ -2,20 +2,9 @@
 
 namespace godrays::render::sunbeams_stereo_shaders
 {
-    // ImageSpace[126] is the retained FO4VR ISSunbeams pass. The legacy
-    // branch preserves the proven eye-local 128-sample correction and is the
-    // fail-closed path whenever the world-volume contract is unavailable.
-    // The world branch deliberately does not consume the pass-owned t1 mask:
-    // runtime evidence proved that mask is camera-relative. It uses the exact
-    // native DFLight stereo-camera reconstruction, per-eye cascade matrices,
-    // projected-depth cascade blending, comparison bias, sampler, and paired
-    // directional atlas. The 32-sample path integral uses a receiver-
-    // independent optical-distance lattice across the complete volume range.
-    // Opaque depth clips only the final interval and never rescales the
-    // preceding sample positions.
-    // Detected lit/occluded transitions receive three bounded refinement
-    // samples. This resolves fractional illuminated path length without a
-    // spatial or temporal phase pattern across the framebuffer.
+    // ImageSpace[126] remains the verified scene-transfer host. Visible
+    // scattering is produced by the owned half-resolution pipeline after
+    // this draw, so the retained shader only preserves stock scene color.
     inline constexpr char pixel[] = R"(
 cbuffer ImageSpaceConstants : register(b2)
 {
@@ -502,22 +491,7 @@ float4 main(PixelInput input) : SV_Target
     const float3 imageColor = Image.Sample(
         ImageSampler,
         packedUv).rgb;
-    const bool worldContractValid =
-        finiteValue4(CascadeData) &&
-        finiteValue4(SunDirection) &&
-        finiteValue4(VolumeData) &&
-        abs(CascadeData.w - 173.0f) < 0.01f &&
-        VolumeData.y == 32.0f &&
-        VolumeData.z > 0.0f &&
-        VolumeData.w > 0.5f &&
-        VolumeData.x > CascadeData.x &&
-        CascadeData.x > 0.0f;
-    const float rawGlare = worldContractValid ?
-        worldVolumeGlare(input) :
-        0.0f;
-    const float glare = finiteValue(rawGlare) ?
-        clamp(rawGlare, 0.0f, MaximumHdrChannel) : 0.0f;
-    return float4(imageColor + glare.xxx, 1.0f);
+    return float4(imageColor, 1.0f);
 }
 )";
 

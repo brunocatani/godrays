@@ -1,0 +1,30 @@
+#pragma once
+
+#include <cstdint>
+
+#include <d3d11.h>
+
+namespace godrays::render
+{
+    struct SunbeamsOwnedRendererSnapshot final
+    {
+        bool preparationAttempted{};
+        bool shadersReady{};
+        bool resourcesReady{};
+        bool firstDrawReported{};
+        std::int32_t lastResult{};
+        std::uint64_t attempts{};
+        std::uint64_t draws{};
+        std::uint64_t failures{};
+        std::uint32_t fullWidth{};
+        std::uint32_t fullHeight{};
+        std::uint32_t halfWidth{};
+        std::uint32_t halfHeight{};
+    };
+
+    [[nodiscard]] bool prepareSunbeamsOwnedRenderer() noexcept;
+    void renderSunbeamsOwnedRenderer(
+        ID3D11DeviceContext* context) noexcept;
+    [[nodiscard]] SunbeamsOwnedRendererSnapshot
+        sunbeamsOwnedRendererSnapshot() noexcept;
+}

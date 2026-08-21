@@ -12,6 +12,7 @@
 #include "render/GfsdkContextProbe.h"
 #include "render/ShadowResourceDiagnostic.h"
 #include "render/SunbeamsStereoFix.h"
+#include "render/SunbeamsOwnedRenderer.h"
 #include "render/SunbeamsWorldFix.h"
 #include "render/StereoCamera.h"
 #include "render/StereoDiagnosticCompositor.h"
@@ -950,6 +951,13 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             sunbeamsGateStarted = false;
             godrays::logging::critical(
                 "Retained Sunbeams eye-local stereo shader could not be prepared; refusing to expose an uncorrected availability gate.");
+            return false;
+        }
+        if (!godrays::render::prepareSunbeamsOwnedRenderer()) {
+            godrays::runtime::restoreSunbeamsAvailabilityGate();
+            sunbeamsGateStarted = false;
+            godrays::logging::critical(
+                "Owned Godrays shaders could not be prepared; refusing to replace the retained Sunbeams output without a complete visible path.");
             return false;
         }
 

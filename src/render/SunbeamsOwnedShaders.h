@@ -1,0 +1,548 @@
+#pragma once
+
+namespace godrays::render::sunbeams_owned_shaders
+{
+    inline constexpr char vertex[] = R"(
+struct VertexOutput
+{
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+VertexOutput main(uint vertexId : SV_VertexID)
+{
+    const float2 corner = float2(
+        (vertexId << 1u) & 2u,
+        vertexId & 2u);
+    VertexOutput output;
+    output.position = float4(
+        corner.x * 2.0f - 1.0f,
+        1.0f - corner.y * 2.0f,
+        0.0f,
+        1.0f);
+    output.uv = corner;
+    return output;
+}
+)";
+
+    inline constexpr char raymarch[] = R"(
+cbuffer ImageSpaceConstants : register(b0)
+{
+    float4 Reserved0;
+    float4 TexelSize;
+    float4 CameraParams;
+    float4 SunParams;
+    float4 GlareColor;
+};
+
+cbuffer WorldVolume : register(b1)
+{
+    float4 CascadeData;
+    float4 SunDirection;
+    float4 VolumeData;
+};
+
+cbuffer NativeDFLight : register(b2)
+{
+    float4 NativeLight[46];
+};
+
+cbuffer NativeStereo : register(b3)
+{
+    float4 NativeStereoData[1];
+};
+
+cbuffer NativeCamera : register(b4)
+{
+    float4 NativeCameraData[51];
+};
+
+Texture2D<float> SceneDepth : register(t0);
+Texture2DArray<float> DirectionalShadow : register(t1);
+SamplerComparisonState ShadowComparison : register(s0);
+
+struct PixelInput
+{
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+struct PixelOutput
+{
+    float glare : SV_Target0;
+    float receiverDepth : SV_Target1;
+};
+
+static const uint OpticalSampleCount = 64u;
+static const float MaximumHdrChannel = 65000.0f;
+
+bool finiteValue(float value)
+{
+    return (asuint(value) & 0x7F800000u) != 0x7F800000u;
+}
+
+bool finiteValue3(float3 value)
+{
+    return all(
+        (asuint(value) & 0x7F800000u) != 0x7F800000u);
+}
+
+float opticalSampleEdge(uint edge)
+{
+    const float normalized =
+        (float)edge / (float)OpticalSampleCount;
+    return normalized * normalized * VolumeData.x;
+}
+
+float opticalTransmittance(float eyeDistance)
+{
+    return exp(-eyeDistance / VolumeData.z);
+}
+
+float3 reconstructNativeRelativePosition(
+    float2 fullPixelPosition,
+    uint eye,
+    float depth)
+{
+    const bool compressedNearDepth = depth <= 0.01f;
+    const float nativeDepth = compressedNearDepth ?
+        depth * 100.0f : depth * 1.01f - 0.01f;
+    const float baseClipX =
+        fullPixelPosition.x * NativeLight[0].x * 2.0f - 1.0f;
+    const float eyeClipOffset = eye == 0u ? 0.5f : -0.5f;
+    const float nativeClipX =
+        (baseClipX + eyeClipOffset * NativeStereoData[0].x) *
+        (NativeStereoData[0].x + 1.0f);
+    const float4 nativeClip = float4(
+        nativeClipX,
+        1.0f - fullPixelPosition.y * NativeLight[0].y * 2.0f,
+        nativeDepth,
+        1.0f);
+    const uint cameraRow = eye * 4u +
+        (compressedNearDepth ? 40u : 32u);
+    const float4 homogeneous = float4(
+        dot(NativeCameraData[cameraRow + 0u], nativeClip),
+        dot(NativeCameraData[cameraRow + 1u], nativeClip),
+        dot(NativeCameraData[cameraRow + 2u], nativeClip),
+        dot(NativeCameraData[cameraRow + 3u], nativeClip));
+    const float homogeneousW = abs(homogeneous.w) > 1.0e-7f ?
+        homogeneous.w : 1.0f;
+    return homogeneous.xyz / homogeneousW;
+}
+
+float3 projectNativeShadowPosition(
+    uint eye,
+    uint cascade,
+    float3 relativePosition)
+{
+    const float4 position = float4(relativePosition, 1.0f);
+    const uint matrixRow = eye == 0u ?
+        (cascade == 0u ? 13u : 16u) :
+        (cascade == 0u ? 25u : 28u);
+    return float3(
+        dot(NativeLight[matrixRow + 0u], position),
+        dot(NativeLight[matrixRow + 1u], position),
+        dot(NativeLight[matrixRow + 2u], position));
+}
+
+float projectNativeDepth(uint eye, float3 relativePosition)
+{
+    const float4 position = float4(relativePosition, 1.0f);
+    const uint projectionRow = 4u + eye * 4u;
+    const float projectedDepth = dot(
+        NativeCameraData[projectionRow + 2u],
+        position);
+    const float projectedW = dot(
+        NativeCameraData[projectionRow + 3u],
+        position);
+    const float validW = abs(projectedW) > 1.0e-7f ?
+        projectedW : 1.0f;
+    return projectedDepth / validW;
+}
+
+float sampleNativeCascade(
+    uint eye,
+    uint cascade,
+    float3 relativePosition)
+{
+    const float3 shadowCoordinate = projectNativeShadowPosition(
+        eye,
+        cascade,
+        relativePosition);
+    if (any(shadowCoordinate.xy < 0.0f) ||
+        any(shadowCoordinate.xy > 1.0f))
+    {
+        return 0.0f;
+    }
+    const float2 depthRange = cascade == 0u ?
+        NativeLight[38].zw : NativeLight[39].zw;
+    const float receiverDepth = shadowCoordinate.z -
+        0.275f / max(depthRange.y - depthRange.x, 1.0e-7f);
+    return DirectionalShadow.SampleCmpLevelZero(
+        ShadowComparison,
+        float3(shadowCoordinate.xy, (float)cascade),
+        receiverDepth);
+}
+
+float sampleNativeWorldShadow(uint eye, float3 relativePosition)
+{
+    const float nativeDepth = projectNativeDepth(
+        eye,
+        relativePosition);
+    const float splitNear = NativeLight[11].x;
+    const float splitFar = NativeLight[12].x;
+    float firstVisibility = 1.0f;
+    if (nativeDepth < splitFar)
+    {
+        firstVisibility = sampleNativeCascade(
+            eye,
+            0u,
+            relativePosition);
+    }
+    float secondVisibility = 1.0f;
+    if (nativeDepth > splitNear)
+    {
+        secondVisibility = sampleNativeCascade(
+            eye,
+            1u,
+            relativePosition);
+    }
+    const float blendLinear = saturate(
+        (nativeDepth - splitNear) /
+        max(splitFar - splitNear, 1.0e-7f));
+    const float blend = blendLinear * blendLinear *
+        (3.0f - 2.0f * blendLinear);
+    return nativeDepth < splitNear ?
+        firstVisibility :
+        (nativeDepth > splitFar ?
+            secondVisibility :
+            lerp(firstVisibility, secondVisibility, blend));
+}
+
+float refineNativeShadowTransition(
+    uint eye,
+    float3 viewDirection,
+    float firstDistance,
+    float firstVisibility,
+    float secondDistance,
+    float secondVisibility)
+{
+    float lowerDistance = firstDistance;
+    float upperDistance = secondDistance;
+    const bool lowerLit = firstVisibility >= 0.5f;
+    if (lowerLit == (secondVisibility >= 0.5f))
+    {
+        return (firstDistance + secondDistance) * 0.5f;
+    }
+    [unroll]
+    for (uint iteration = 0u; iteration < 3u; ++iteration)
+    {
+        const float middleDistance =
+            (lowerDistance + upperDistance) * 0.5f;
+        const float middleVisibility = sampleNativeWorldShadow(
+            eye,
+            viewDirection * middleDistance);
+        if ((middleVisibility >= 0.5f) == lowerLit)
+        {
+            lowerDistance = middleDistance;
+        }
+        else
+        {
+            upperDistance = middleDistance;
+        }
+    }
+    return (lowerDistance + upperDistance) * 0.5f;
+}
+
+float integrateGlare(PixelInput input, float depth)
+{
+    const uint eye = input.uv.x < 0.5f ? 0u : 1u;
+    const float2 fullPixelPosition = input.position.xy * 2.0f;
+    const float3 relativePosition = reconstructNativeRelativePosition(
+        fullPixelPosition,
+        eye,
+        depth);
+    const float reconstructedDistance = length(relativePosition);
+    const float rayLength = min(reconstructedDistance, VolumeData.x);
+    if (!finiteValue3(relativePosition) ||
+        !finiteValue(reconstructedDistance) ||
+        !finiteValue(rayLength) ||
+        rayLength <= 1.0e-4f)
+    {
+        return 0.0f;
+    }
+
+    const float3 viewDirection = relativePosition / reconstructedDistance;
+    float integratedScattering = 0.0f;
+    float previousDistance = 0.0f;
+    float previousVisibility = 0.0f;
+    float previousTransmittance = 1.0f;
+    bool previousSampleValid = false;
+    [loop]
+    for (uint sampleIndex = 0u;
+         sampleIndex < OpticalSampleCount;
+         ++sampleIndex)
+    {
+        const float intervalStart = opticalSampleEdge(sampleIndex);
+        if (intervalStart >= rayLength)
+        {
+            break;
+        }
+        const float intervalEnd = min(
+            opticalSampleEdge(sampleIndex + 1u),
+            rayLength);
+        const float eyeDistance =
+            (intervalStart + intervalEnd) * 0.5f;
+        const float sampledVisibility = sampleNativeWorldShadow(
+            eye,
+            viewDirection * eyeDistance);
+        const float visibility = finiteValue(sampledVisibility) ?
+            saturate(sampledVisibility) : 0.0f;
+        const float sampledTransmittance =
+            opticalTransmittance(eyeDistance);
+        const float transmittance = finiteValue(sampledTransmittance) ?
+            saturate(sampledTransmittance) : 0.0f;
+        if (!previousSampleValid)
+        {
+            integratedScattering = visibility *
+                (1.0f - transmittance);
+            previousSampleValid = true;
+        }
+        else if ((previousVisibility >= 0.5f) !=
+                 (visibility >= 0.5f))
+        {
+            const float transitionDistance =
+                refineNativeShadowTransition(
+                    eye,
+                    viewDirection,
+                    previousDistance,
+                    previousVisibility,
+                    eyeDistance,
+                    visibility);
+            const float transitionTransmittance =
+                opticalTransmittance(transitionDistance);
+            integratedScattering +=
+                previousVisibility *
+                    (previousTransmittance - transitionTransmittance) +
+                visibility *
+                    (transitionTransmittance - transmittance);
+        }
+        else
+        {
+            integratedScattering +=
+                (previousVisibility + visibility) * 0.5f *
+                (previousTransmittance - transmittance);
+        }
+        previousDistance = eyeDistance;
+        previousVisibility = visibility;
+        previousTransmittance = transmittance;
+    }
+
+    const float sampledReceiverTransmittance =
+        opticalTransmittance(rayLength);
+    const float receiverTransmittance =
+        finiteValue(sampledReceiverTransmittance) ?
+        saturate(sampledReceiverTransmittance) : 0.0f;
+    integratedScattering += previousVisibility * max(
+        previousTransmittance - receiverTransmittance,
+        0.0f);
+
+    const float sunDirectionLengthSquared = dot(
+        SunDirection.xyz,
+        SunDirection.xyz);
+    const float3 normalizedSunDirection =
+        finiteValue(sunDirectionLengthSquared) &&
+            sunDirectionLengthSquared > 1.0e-8f ?
+        SunDirection.xyz * rsqrt(sunDirectionLengthSquared) :
+        float3(0.0f, 0.0f, 0.0f);
+    const float sourceAlignment = saturate(dot(
+        viewDirection,
+        normalizedSunDirection));
+    const float rawPhase = lerp(
+        SunDirection.w,
+        1.0f,
+        sourceAlignment * sourceAlignment);
+    const float phase = finiteValue(rawPhase) ?
+        max(rawPhase, 0.0f) : 0.0f;
+    const float rawGlare = integratedScattering * phase *
+        GlareColor.x * SunParams.z * 0.2f;
+    return finiteValue(rawGlare) ?
+        clamp(rawGlare, 0.0f, MaximumHdrChannel) : 0.0f;
+}
+
+PixelOutput main(PixelInput input)
+{
+    uint depthWidth;
+    uint depthHeight;
+    SceneDepth.GetDimensions(depthWidth, depthHeight);
+    const uint2 depthCoordinate = min(
+        uint2(input.uv * float2(depthWidth, depthHeight)),
+        uint2(depthWidth - 1u, depthHeight - 1u));
+    const float depth = SceneDepth.Load(int3(depthCoordinate, 0));
+
+    PixelOutput output;
+    output.receiverDepth = finiteValue(depth) ? depth : 0.0f;
+    output.glare = finiteValue(depth) ? integrateGlare(input, depth) : 0.0f;
+    return output;
+}
+)";
+
+    inline constexpr char blur[] = R"(
+Texture2D<float> InputGlare : register(t0);
+Texture2D<float> ReceiverDepth : register(t1);
+
+struct PixelInput
+{
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+int2 clampCoordinate(int2 coordinate, int2 dimensions, uint eye)
+{
+    coordinate.y = clamp(coordinate.y, 0, dimensions.y - 1);
+    const int halfWidth = dimensions.x / 2;
+    const int minimumX = eye == 0u ? 0 : halfWidth;
+    const int maximumX = eye == 0u ?
+        halfWidth - 1 : dimensions.x - 1;
+    coordinate.x = clamp(coordinate.x, minimumX, maximumX);
+    return coordinate;
+}
+
+float main(PixelInput input) : SV_Target0
+{
+    uint width;
+    uint height;
+    InputGlare.GetDimensions(width, height);
+    const int2 dimensions = int2(width, height);
+    const int2 center = min(
+        int2(input.position.xy),
+        dimensions - 1);
+    const uint eye = center.x < dimensions.x / 2 ? 0u : 1u;
+
+#if defined(BLUR_HORIZONTAL)
+    const int2 offset6 = int2(6, 0);
+    const int2 offset12 = int2(12, 0);
+#else
+    const int2 offset6 = int2(0, 6);
+    const int2 offset12 = int2(0, 12);
+#endif
+
+    const int2 minus12 = clampCoordinate(
+        center - offset12,
+        dimensions,
+        eye);
+    const int2 minus6 = clampCoordinate(
+        center - offset6,
+        dimensions,
+        eye);
+    const int2 plus6 = clampCoordinate(
+        center + offset6,
+        dimensions,
+        eye);
+    const int2 plus12 = clampCoordinate(
+        center + offset12,
+        dimensions,
+        eye);
+
+    const float centerDepth = ReceiverDepth.Load(int3(center, 0));
+    const float depthDifference = abs(
+        centerDepth * 4.0f -
+        ReceiverDepth.Load(int3(minus12, 0)) -
+        ReceiverDepth.Load(int3(minus6, 0)) -
+        ReceiverDepth.Load(int3(plus6, 0)) -
+        ReceiverDepth.Load(int3(plus12, 0)));
+    const float centerGlare = InputGlare.Load(int3(center, 0));
+    if (depthDifference > 0.002f)
+    {
+        return centerGlare;
+    }
+    return
+        InputGlare.Load(int3(minus12, 0)) * 0.178400f +
+        InputGlare.Load(int3(minus6, 0)) * 0.210431f +
+        centerGlare * 0.222338f +
+        InputGlare.Load(int3(plus6, 0)) * 0.210431f +
+        InputGlare.Load(int3(plus12, 0)) * 0.178400f;
+}
+)";
+
+    inline constexpr char composite[] = R"(
+Texture2D<float> FilteredGlare : register(t0);
+Texture2D<float> ReceiverDepth : register(t1);
+Texture2D<float> FullDepth : register(t2);
+
+struct PixelInput
+{
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+
+int2 clampHalfCoordinate(
+    int2 coordinate,
+    int2 dimensions,
+    uint eye)
+{
+    coordinate.y = clamp(coordinate.y, 0, dimensions.y - 1);
+    const int halfWidth = dimensions.x / 2;
+    const int minimumX = eye == 0u ? 0 : halfWidth;
+    const int maximumX = eye == 0u ?
+        halfWidth - 1 : dimensions.x - 1;
+    coordinate.x = clamp(coordinate.x, minimumX, maximumX);
+    return coordinate;
+}
+
+float4 main(PixelInput input) : SV_Target0
+{
+    uint halfWidth;
+    uint halfHeight;
+    FilteredGlare.GetDimensions(halfWidth, halfHeight);
+    uint fullWidth;
+    uint fullHeight;
+    FullDepth.GetDimensions(fullWidth, fullHeight);
+
+    const int2 fullCoordinate = min(
+        int2(input.position.xy),
+        int2(fullWidth - 1u, fullHeight - 1u));
+    const uint eye = fullCoordinate.x < int(fullWidth / 2u) ? 0u : 1u;
+    const float2 halfPixel = input.position.xy * 0.5f - 0.5f;
+    const int2 baseCoordinate = int2(floor(halfPixel));
+    const float2 fraction = halfPixel - floor(halfPixel);
+    const int2 halfDimensions = int2(halfWidth, halfHeight);
+    const int2 coordinates[4] = {
+        clampHalfCoordinate(baseCoordinate, halfDimensions, eye),
+        clampHalfCoordinate(baseCoordinate + int2(1, 0), halfDimensions, eye),
+        clampHalfCoordinate(baseCoordinate + int2(0, 1), halfDimensions, eye),
+        clampHalfCoordinate(baseCoordinate + int2(1, 1), halfDimensions, eye)
+    };
+    const float weights[4] = {
+        (1.0f - fraction.x) * (1.0f - fraction.y),
+        fraction.x * (1.0f - fraction.y),
+        (1.0f - fraction.x) * fraction.y,
+        fraction.x * fraction.y
+    };
+
+    const float fullReceiverDepth = FullDepth.Load(
+        int3(fullCoordinate, 0));
+    const float depthScale = max(
+        abs(1.0f - fullReceiverDepth),
+        1.0e-4f);
+    float weightedGlare = 0.0f;
+    float weightSum = 0.0f;
+    [unroll]
+    for (uint tap = 0u; tap < 4u; ++tap)
+    {
+        const float tapDepth = ReceiverDepth.Load(
+            int3(coordinates[tap], 0));
+        const float relativeDifference =
+            abs(fullReceiverDepth - tapDepth) / depthScale;
+        const float weight = weights[tap] /
+            (0.01f + relativeDifference);
+        weightedGlare += weight * FilteredGlare.Load(
+            int3(coordinates[tap], 0));
+        weightSum += weight;
+    }
+    const float glare = weightSum > 1.0e-6f ?
+        weightedGlare / weightSum : 0.0f;
+    return float4(glare.xxx, 0.0f);
+}
+)";
+}

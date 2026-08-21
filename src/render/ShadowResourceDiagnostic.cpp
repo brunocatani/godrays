@@ -3,6 +3,7 @@
 #include "render/ShadowResourceDiagnostic.h"
 
 #include "render/SunbeamsDrawDiagnostic.h"
+#include "render/SunbeamsOwnedRenderer.h"
 #include "render/SunbeamsStereoFix.h"
 #include "render/SunbeamsWorldVolume.h"
 
@@ -3917,14 +3918,15 @@ namespace godrays::render
                 observeSunbeamsDraw(
                     context,
                     SunbeamsDrawMethod::drawIndexed);
-                {
-                    ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
-                        context);
-                    original(
-                        context,
-                        indexCount,
-                        startIndexLocation,
-                        baseVertexLocation);
+                ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
+                    context);
+                original(
+                    context,
+                    indexCount,
+                    startIndexLocation,
+                    baseVertexLocation);
+                if (worldVolumeBinding.active()) {
+                    renderSunbeamsOwnedRenderer(context);
                 }
                 if (!shadowResourceObservationSuppressed &&
                     pixelShaderResourceWitnessEnabled.load(
@@ -3955,10 +3957,11 @@ namespace godrays::render
                 observeSunbeamsDraw(
                     context,
                     SunbeamsDrawMethod::draw);
-                {
-                    ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
-                        context);
-                    original(context, vertexCount, startVertexLocation);
+                ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
+                    context);
+                original(context, vertexCount, startVertexLocation);
+                if (worldVolumeBinding.active()) {
+                    renderSunbeamsOwnedRenderer(context);
                 }
                 if (!shadowResourceObservationSuppressed &&
                     pixelShaderResourceWitnessEnabled.load(
@@ -3991,16 +3994,17 @@ namespace godrays::render
                 observeSunbeamsDraw(
                     context,
                     SunbeamsDrawMethod::drawIndexedInstanced);
-                {
-                    ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
-                        context);
-                    original(
-                        context,
-                        indexCountPerInstance,
-                        instanceCount,
-                        startIndexLocation,
-                        baseVertexLocation,
-                        startInstanceLocation);
+                ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
+                    context);
+                original(
+                    context,
+                    indexCountPerInstance,
+                    instanceCount,
+                    startIndexLocation,
+                    baseVertexLocation,
+                    startInstanceLocation);
+                if (worldVolumeBinding.active()) {
+                    renderSunbeamsOwnedRenderer(context);
                 }
                 if (!shadowResourceObservationSuppressed &&
                     pixelShaderResourceWitnessEnabled.load(
@@ -4033,15 +4037,16 @@ namespace godrays::render
                 observeSunbeamsDraw(
                     context,
                     SunbeamsDrawMethod::drawInstanced);
-                {
-                    ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
-                        context);
-                    original(
-                        context,
-                        vertexCountPerInstance,
-                        instanceCount,
-                        startVertexLocation,
-                        startInstanceLocation);
+                ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
+                    context);
+                original(
+                    context,
+                    vertexCountPerInstance,
+                    instanceCount,
+                    startVertexLocation,
+                    startInstanceLocation);
+                if (worldVolumeBinding.active()) {
+                    renderSunbeamsOwnedRenderer(context);
                 }
                 if (!shadowResourceObservationSuppressed &&
                     pixelShaderResourceWitnessEnabled.load(

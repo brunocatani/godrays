@@ -1,0 +1,670 @@
+#include "PCH.h"
+
+#include "render/SunbeamsOwnedRenderer.h"
+
+#include "render/D3D11Bootstrap.h"
+#include "render/D3D11StateGuard.h"
+#include "render/ShadowResourceDiagnostic.h"
+#include "render/SunbeamsOwnedShaders.h"
+#include "support/Logger.h"
+
+#include <array>
+#include <atomic>
+#include <cstring>
+#include <mutex>
+
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+
+namespace godrays::render
+{
+    namespace
+    {
+        using Microsoft::WRL::ComPtr;
+
+        constexpr std::uint32_t imageSpaceConstantsSlot = 2;
+        constexpr std::uint32_t sceneDepthSlot = 2;
+        constexpr std::uint32_t directionalShadowSlot = 3;
+        constexpr std::uint32_t comparisonSamplerSlot = 2;
+
+        struct Runtime final
+        {
+            std::mutex mutex;
+            ComPtr<ID3DBlob> vertexBytecode;
+            ComPtr<ID3DBlob> raymarchBytecode;
+            ComPtr<ID3DBlob> blurHorizontalBytecode;
+            ComPtr<ID3DBlob> blurVerticalBytecode;
+            ComPtr<ID3DBlob> compositeBytecode;
+            ComPtr<ID3D11Device> device;
+            ComPtr<ID3D11VertexShader> vertexShader;
+            ComPtr<ID3D11PixelShader> raymarchShader;
+            ComPtr<ID3D11PixelShader> blurHorizontalShader;
+            ComPtr<ID3D11PixelShader> blurVerticalShader;
+            ComPtr<ID3D11PixelShader> compositeShader;
+            ComPtr<ID3D11Texture2D> glareTextureA;
+            ComPtr<ID3D11ShaderResourceView> glareSourceA;
+            ComPtr<ID3D11RenderTargetView> glareTargetA;
+            ComPtr<ID3D11Texture2D> glareTextureB;
+            ComPtr<ID3D11ShaderResourceView> glareSourceB;
+            ComPtr<ID3D11RenderTargetView> glareTargetB;
+            ComPtr<ID3D11Texture2D> receiverDepthTexture;
+            ComPtr<ID3D11ShaderResourceView> receiverDepthSource;
+            ComPtr<ID3D11RenderTargetView> receiverDepthTarget;
+            ComPtr<ID3D11BlendState> additiveBlendState;
+            ComPtr<ID3D11DepthStencilState> depthState;
+            ComPtr<ID3D11RasterizerState> rasterState;
+            bool preparationAttempted{};
+            bool shadersReady{};
+            bool resourcesReady{};
+            std::int32_t lastResult{ E_PENDING };
+            std::uint32_t fullWidth{};
+            std::uint32_t fullHeight{};
+            std::uint32_t halfWidth{};
+            std::uint32_t halfHeight{};
+        };
+
+        Runtime& runtime() noexcept
+        {
+            static Runtime value;
+            return value;
+        }
+
+        std::atomic_uint64_t attempts{};
+        std::atomic_uint64_t draws{};
+        std::atomic_uint64_t failures{};
+        std::atomic_bool firstDrawReported{};
+
+        [[nodiscard]] HRESULT compileShader(
+            const char* source,
+            const char* sourceName,
+            const char* target,
+            const D3D_SHADER_MACRO* macros,
+            ComPtr<ID3DBlob>& bytecode) noexcept
+        {
+            ComPtr<ID3DBlob> errors;
+            const auto result = D3DCompile(
+                source,
+                std::strlen(source),
+                sourceName,
+                macros,
+                nullptr,
+                "main",
+                target,
+                D3DCOMPILE_ENABLE_STRICTNESS |
+                    D3DCOMPILE_WARNINGS_ARE_ERRORS |
+                    D3DCOMPILE_OPTIMIZATION_LEVEL3,
+                0,
+                bytecode.ReleaseAndGetAddressOf(),
+                errors.GetAddressOf());
+            if (FAILED(result)) {
+                logging::critical(
+                    "Owned Godrays shader compilation failed [{}]: result=0x{:08X}, detail={}",
+                    sourceName,
+                    static_cast<std::uint32_t>(result),
+                    errors ?
+                        static_cast<const char*>(
+                            errors->GetBufferPointer()) :
+                        "no compiler diagnostics");
+            }
+            return result;
+        }
+
+        void releaseSizeDependentResources(Runtime& state) noexcept
+        {
+            state.glareTextureA.Reset();
+            state.glareSourceA.Reset();
+            state.glareTargetA.Reset();
+            state.glareTextureB.Reset();
+            state.glareSourceB.Reset();
+            state.glareTargetB.Reset();
+            state.receiverDepthTexture.Reset();
+            state.receiverDepthSource.Reset();
+            state.receiverDepthTarget.Reset();
+            state.resourcesReady = false;
+            state.fullWidth = 0;
+            state.fullHeight = 0;
+            state.halfWidth = 0;
+            state.halfHeight = 0;
+        }
+
+        [[nodiscard]] HRESULT createScalarTarget(
+            ID3D11Device* device,
+            std::uint32_t width,
+            std::uint32_t height,
+            DXGI_FORMAT format,
+            ComPtr<ID3D11Texture2D>& texture,
+            ComPtr<ID3D11ShaderResourceView>& source,
+            ComPtr<ID3D11RenderTargetView>& target) noexcept
+        {
+            D3D11_TEXTURE2D_DESC description{};
+            description.Width = width;
+            description.Height = height;
+            description.MipLevels = 1;
+            description.ArraySize = 1;
+            description.Format = format;
+            description.SampleDesc = { 1, 0 };
+            description.Usage = D3D11_USAGE_DEFAULT;
+            description.BindFlags =
+                D3D11_BIND_SHADER_RESOURCE |
+                D3D11_BIND_RENDER_TARGET;
+            auto result = device->CreateTexture2D(
+                &description,
+                nullptr,
+                texture.ReleaseAndGetAddressOf());
+            if (SUCCEEDED(result)) {
+                result = device->CreateShaderResourceView(
+                    texture.Get(),
+                    nullptr,
+                    source.ReleaseAndGetAddressOf());
+            }
+            if (SUCCEEDED(result)) {
+                result = device->CreateRenderTargetView(
+                    texture.Get(),
+                    nullptr,
+                    target.ReleaseAndGetAddressOf());
+            }
+            return result;
+        }
+
+        [[nodiscard]] bool initializeDeviceResources(
+            Runtime& state,
+            ID3D11Device* device) noexcept
+        {
+            if (state.device && state.device.Get() != device) {
+                state.lastResult = E_NOINTERFACE;
+                return false;
+            }
+            if (state.vertexShader && state.raymarchShader &&
+                state.blurHorizontalShader && state.blurVerticalShader &&
+                state.compositeShader && state.additiveBlendState &&
+                state.depthState && state.rasterState) {
+                return true;
+            }
+            if (!device || !state.shadersReady) {
+                state.lastResult = E_POINTER;
+                return false;
+            }
+
+            auto result = device->CreateVertexShader(
+                state.vertexBytecode->GetBufferPointer(),
+                state.vertexBytecode->GetBufferSize(),
+                nullptr,
+                state.vertexShader.ReleaseAndGetAddressOf());
+            if (SUCCEEDED(result)) {
+                result = device->CreatePixelShader(
+                    state.raymarchBytecode->GetBufferPointer(),
+                    state.raymarchBytecode->GetBufferSize(),
+                    nullptr,
+                    state.raymarchShader.ReleaseAndGetAddressOf());
+            }
+            if (SUCCEEDED(result)) {
+                result = device->CreatePixelShader(
+                    state.blurHorizontalBytecode->GetBufferPointer(),
+                    state.blurHorizontalBytecode->GetBufferSize(),
+                    nullptr,
+                    state.blurHorizontalShader.ReleaseAndGetAddressOf());
+            }
+            if (SUCCEEDED(result)) {
+                result = device->CreatePixelShader(
+                    state.blurVerticalBytecode->GetBufferPointer(),
+                    state.blurVerticalBytecode->GetBufferSize(),
+                    nullptr,
+                    state.blurVerticalShader.ReleaseAndGetAddressOf());
+            }
+            if (SUCCEEDED(result)) {
+                result = device->CreatePixelShader(
+                    state.compositeBytecode->GetBufferPointer(),
+                    state.compositeBytecode->GetBufferSize(),
+                    nullptr,
+                    state.compositeShader.ReleaseAndGetAddressOf());
+            }
+
+            D3D11_BLEND_DESC blend{};
+            blend.RenderTarget[0].BlendEnable = TRUE;
+            blend.RenderTarget[0].SrcBlend = D3D11_BLEND_ONE;
+            blend.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+            blend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+            blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+            blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+            blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            blend.RenderTarget[0].RenderTargetWriteMask =
+                D3D11_COLOR_WRITE_ENABLE_RED |
+                D3D11_COLOR_WRITE_ENABLE_GREEN |
+                D3D11_COLOR_WRITE_ENABLE_BLUE;
+            if (SUCCEEDED(result)) {
+                result = device->CreateBlendState(
+                    &blend,
+                    state.additiveBlendState.ReleaseAndGetAddressOf());
+            }
+
+            D3D11_DEPTH_STENCIL_DESC depth{};
+            depth.DepthEnable = FALSE;
+            depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+            depth.DepthFunc = D3D11_COMPARISON_ALWAYS;
+            if (SUCCEEDED(result)) {
+                result = device->CreateDepthStencilState(
+                    &depth,
+                    state.depthState.ReleaseAndGetAddressOf());
+            }
+
+            D3D11_RASTERIZER_DESC raster{};
+            raster.FillMode = D3D11_FILL_SOLID;
+            raster.CullMode = D3D11_CULL_NONE;
+            raster.DepthClipEnable = TRUE;
+            if (SUCCEEDED(result)) {
+                result = device->CreateRasterizerState(
+                    &raster,
+                    state.rasterState.ReleaseAndGetAddressOf());
+            }
+
+            state.lastResult = result;
+            if (FAILED(result) || !state.vertexShader ||
+                !state.raymarchShader || !state.blurHorizontalShader ||
+                !state.blurVerticalShader || !state.compositeShader ||
+                !state.additiveBlendState || !state.depthState ||
+                !state.rasterState) {
+                return false;
+            }
+            state.device = device;
+            return true;
+        }
+
+        [[nodiscard]] bool initializeSizeDependentResources(
+            Runtime& state,
+            std::uint32_t fullWidth,
+            std::uint32_t fullHeight) noexcept
+        {
+            const auto halfWidth = (fullWidth + 1u) / 2u;
+            const auto halfHeight = (fullHeight + 1u) / 2u;
+            if (state.resourcesReady && state.fullWidth == fullWidth &&
+                state.fullHeight == fullHeight &&
+                state.halfWidth == halfWidth &&
+                state.halfHeight == halfHeight) {
+                return true;
+            }
+            releaseSizeDependentResources(state);
+            if (!state.device || fullWidth == 0 || fullHeight == 0 ||
+                fullWidth % 2u != 0 || halfWidth % 2u != 0) {
+                state.lastResult = E_INVALIDARG;
+                return false;
+            }
+
+            auto result = createScalarTarget(
+                state.device.Get(),
+                halfWidth,
+                halfHeight,
+                DXGI_FORMAT_R16_FLOAT,
+                state.glareTextureA,
+                state.glareSourceA,
+                state.glareTargetA);
+            if (SUCCEEDED(result)) {
+                result = createScalarTarget(
+                    state.device.Get(),
+                    halfWidth,
+                    halfHeight,
+                    DXGI_FORMAT_R16_FLOAT,
+                    state.glareTextureB,
+                    state.glareSourceB,
+                    state.glareTargetB);
+            }
+            if (SUCCEEDED(result)) {
+                result = createScalarTarget(
+                    state.device.Get(),
+                    halfWidth,
+                    halfHeight,
+                    DXGI_FORMAT_R32_FLOAT,
+                    state.receiverDepthTexture,
+                    state.receiverDepthSource,
+                    state.receiverDepthTarget);
+            }
+            state.lastResult = result;
+            state.resourcesReady = SUCCEEDED(result) &&
+                state.glareSourceA && state.glareTargetA &&
+                state.glareSourceB && state.glareTargetB &&
+                state.receiverDepthSource && state.receiverDepthTarget;
+            if (!state.resourcesReady) {
+                releaseSizeDependentResources(state);
+                return false;
+            }
+            state.fullWidth = fullWidth;
+            state.fullHeight = fullHeight;
+            state.halfWidth = halfWidth;
+            state.halfHeight = halfHeight;
+            return true;
+        }
+
+        [[nodiscard]] bool inspectRenderTarget(
+            ID3D11RenderTargetView* target,
+            ComPtr<ID3D11Texture2D>& texture,
+            D3D11_TEXTURE2D_DESC& description) noexcept
+        {
+            if (!target) {
+                return false;
+            }
+            ComPtr<ID3D11Resource> resource;
+            target->GetResource(&resource);
+            if (!resource || FAILED(resource.As(&texture)) || !texture) {
+                return false;
+            }
+            texture->GetDesc(&description);
+            return description.Width > 0 && description.Height > 0 &&
+                description.MipLevels == 1 &&
+                description.ArraySize == 1 &&
+                description.Format == DXGI_FORMAT_R11G11B10_FLOAT &&
+                description.SampleDesc.Count == 1;
+        }
+
+        void bindFullscreenState(
+            Runtime& state,
+            ID3D11DeviceContext* context,
+            float width,
+            float height) noexcept
+        {
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(
+                D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(state.vertexShader.Get(), nullptr, 0);
+            context->GSSetShader(nullptr, nullptr, 0);
+            context->HSSetShader(nullptr, nullptr, 0);
+            context->DSSetShader(nullptr, nullptr, 0);
+            context->OMSetDepthStencilState(state.depthState.Get(), 0);
+            context->RSSetState(state.rasterState.Get());
+            const D3D11_VIEWPORT viewport{
+                .TopLeftX = 0.0f,
+                .TopLeftY = 0.0f,
+                .Width = width,
+                .Height = height,
+                .MinDepth = 0.0f,
+                .MaxDepth = 1.0f
+            };
+            context->RSSetViewports(1, &viewport);
+            context->SetPredication(nullptr, FALSE);
+        }
+    }
+
+    bool prepareSunbeamsOwnedRenderer() noexcept
+    {
+        auto& state = runtime();
+        std::scoped_lock lock(state.mutex);
+        if (state.preparationAttempted) {
+            return state.shadersReady;
+        }
+        state.preparationAttempted = true;
+
+        auto result = compileShader(
+            sunbeams_owned_shaders::vertex,
+            "FO4VRGodraysOwnedVS",
+            "vs_5_0",
+            nullptr,
+            state.vertexBytecode);
+        if (SUCCEEDED(result)) {
+            result = compileShader(
+                sunbeams_owned_shaders::raymarch,
+                "FO4VRGodraysOwnedRaymarchPS",
+                "ps_5_0",
+                nullptr,
+                state.raymarchBytecode);
+        }
+        constexpr D3D_SHADER_MACRO horizontalMacros[]{
+            { "BLUR_HORIZONTAL", "1" },
+            { nullptr, nullptr }
+        };
+        if (SUCCEEDED(result)) {
+            result = compileShader(
+                sunbeams_owned_shaders::blur,
+                "FO4VRGodraysOwnedBlurHPS",
+                "ps_5_0",
+                horizontalMacros,
+                state.blurHorizontalBytecode);
+        }
+        constexpr D3D_SHADER_MACRO verticalMacros[]{
+            { "BLUR_VERTICAL", "1" },
+            { nullptr, nullptr }
+        };
+        if (SUCCEEDED(result)) {
+            result = compileShader(
+                sunbeams_owned_shaders::blur,
+                "FO4VRGodraysOwnedBlurVPS",
+                "ps_5_0",
+                verticalMacros,
+                state.blurVerticalBytecode);
+        }
+        if (SUCCEEDED(result)) {
+            result = compileShader(
+                sunbeams_owned_shaders::composite,
+                "FO4VRGodraysOwnedCompositePS",
+                "ps_5_0",
+                nullptr,
+                state.compositeBytecode);
+        }
+        state.lastResult = result;
+        state.shadersReady = SUCCEEDED(result) &&
+            state.vertexBytecode && state.raymarchBytecode &&
+            state.blurHorizontalBytecode &&
+            state.blurVerticalBytecode && state.compositeBytecode;
+        if (state.shadersReady) {
+            logging::info(
+                "Prepared owned Godrays pipeline: half-resolution 64-sample integration, stereo-seam-safe bilateral filtering, and full-resolution additive composition.");
+        }
+        return state.shadersReady;
+    }
+
+    void renderSunbeamsOwnedRenderer(
+        ID3D11DeviceContext* context) noexcept
+    {
+        attempts.fetch_add(1, std::memory_order_relaxed);
+        if (!context || context->GetType() !=
+                D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+            failures.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+
+        auto& state = runtime();
+        std::unique_lock lock(state.mutex, std::try_to_lock);
+        if (!lock.owns_lock() || !state.shadersReady) {
+            failures.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+
+        ComPtr<ID3D11RenderTargetView> outputTarget;
+        ID3D11RenderTargetView* rawOutputTarget{};
+        context->OMGetRenderTargets(1, &rawOutputTarget, nullptr);
+        outputTarget.Attach(rawOutputTarget);
+        ComPtr<ID3D11Texture2D> outputTexture;
+        D3D11_TEXTURE2D_DESC outputDescription{};
+        if (!inspectRenderTarget(
+                outputTarget.Get(),
+                outputTexture,
+                outputDescription)) {
+            state.lastResult = E_INVALIDARG;
+            failures.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+
+        std::array<ID3D11ShaderResourceView*, 2> rawInputs{};
+        context->PSGetShaderResources(
+            sceneDepthSlot,
+            static_cast<UINT>(rawInputs.size()),
+            rawInputs.data());
+        std::array<ComPtr<ID3D11ShaderResourceView>, 2> inputs;
+        for (std::size_t index = 0; index < inputs.size(); ++index) {
+            inputs[index].Attach(rawInputs[index]);
+        }
+        ID3D11SamplerState* rawComparisonSampler{};
+        context->PSGetSamplers(
+            comparisonSamplerSlot,
+            1,
+            &rawComparisonSampler);
+        ComPtr<ID3D11SamplerState> comparisonSampler;
+        comparisonSampler.Attach(rawComparisonSampler);
+        std::array<ID3D11Buffer*, 5> rawConstants{};
+        context->PSGetConstantBuffers(
+            imageSpaceConstantsSlot,
+            static_cast<UINT>(rawConstants.size()),
+            rawConstants.data());
+        std::array<ComPtr<ID3D11Buffer>, 5> constants;
+        for (std::size_t index = 0; index < constants.size(); ++index) {
+            constants[index].Attach(rawConstants[index]);
+        }
+        if (!inputs[0] || !inputs[1] || !comparisonSampler ||
+            !constants[0] || !constants[1] || !constants[2] ||
+            !constants[3] || !constants[4]) {
+            state.lastResult = E_POINTER;
+            failures.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+
+        ComPtr<ID3D11Device> device;
+        context->GetDevice(device.GetAddressOf());
+        const auto bootstrap = d3d11BootstrapSnapshot();
+        if (!device || !bootstrap.deviceCaptured ||
+            bootstrap.device != reinterpret_cast<std::uintptr_t>(
+                device.Get()) ||
+            !initializeDeviceResources(state, device.Get()) ||
+            !initializeSizeDependentResources(
+                state,
+                outputDescription.Width,
+                outputDescription.Height)) {
+            failures.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+
+        ScopedShadowResourceObservationSuppression suppression;
+        D3D11StateGuard guard(context);
+        bindFullscreenState(
+            state,
+            context,
+            static_cast<float>(state.halfWidth),
+            static_cast<float>(state.halfHeight));
+
+        constexpr float blendFactor[4]{};
+        context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFu);
+        std::array<ID3D11RenderTargetView*, 2> raymarchTargets{
+            state.glareTargetA.Get(),
+            state.receiverDepthTarget.Get()
+        };
+        context->OMSetRenderTargets(
+            static_cast<UINT>(raymarchTargets.size()),
+            raymarchTargets.data(),
+            nullptr);
+        context->PSSetShader(state.raymarchShader.Get(), nullptr, 0);
+        std::array<ID3D11ShaderResourceView*, 2> raymarchInputs{
+            inputs[0].Get(),
+            inputs[1].Get()
+        };
+        context->PSSetShaderResources(
+            0,
+            static_cast<UINT>(raymarchInputs.size()),
+            raymarchInputs.data());
+        auto* rawSampler = comparisonSampler.Get();
+        context->PSSetSamplers(0, 1, &rawSampler);
+        std::array<ID3D11Buffer*, 5> raymarchConstants{
+            constants[0].Get(),
+            constants[1].Get(),
+            constants[2].Get(),
+            constants[3].Get(),
+            constants[4].Get()
+        };
+        context->PSSetConstantBuffers(
+            0,
+            static_cast<UINT>(raymarchConstants.size()),
+            raymarchConstants.data());
+        context->Draw(3, 0);
+
+        auto* blurTarget = state.glareTargetB.Get();
+        context->OMSetRenderTargets(1, &blurTarget, nullptr);
+        context->PSSetShader(
+            state.blurHorizontalShader.Get(),
+            nullptr,
+            0);
+        std::array<ID3D11ShaderResourceView*, 2> blurInputs{
+            state.glareSourceA.Get(),
+            state.receiverDepthSource.Get()
+        };
+        context->PSSetShaderResources(
+            0,
+            static_cast<UINT>(blurInputs.size()),
+            blurInputs.data());
+        context->Draw(3, 0);
+
+        blurTarget = state.glareTargetA.Get();
+        context->OMSetRenderTargets(1, &blurTarget, nullptr);
+        context->PSSetShader(
+            state.blurVerticalShader.Get(),
+            nullptr,
+            0);
+        blurInputs[0] = state.glareSourceB.Get();
+        context->PSSetShaderResources(
+            0,
+            static_cast<UINT>(blurInputs.size()),
+            blurInputs.data());
+        context->Draw(3, 0);
+
+        bindFullscreenState(
+            state,
+            context,
+            static_cast<float>(state.fullWidth),
+            static_cast<float>(state.fullHeight));
+        auto* rawOutput = outputTarget.Get();
+        context->OMSetRenderTargets(1, &rawOutput, nullptr);
+        context->OMSetBlendState(
+            state.additiveBlendState.Get(),
+            blendFactor,
+            0xFFFFFFFFu);
+        context->PSSetShader(state.compositeShader.Get(), nullptr, 0);
+        std::array<ID3D11ShaderResourceView*, 3> compositeInputs{
+            state.glareSourceA.Get(),
+            state.receiverDepthSource.Get(),
+            inputs[0].Get()
+        };
+        context->PSSetShaderResources(
+            0,
+            static_cast<UINT>(compositeInputs.size()),
+            compositeInputs.data());
+        context->Draw(3, 0);
+
+        constexpr std::array<ID3D11ShaderResourceView*, 3> nullInputs{};
+        context->PSSetShaderResources(
+            0,
+            static_cast<UINT>(nullInputs.size()),
+            nullInputs.data());
+        state.lastResult = S_OK;
+        const auto completedDraws = draws.fetch_add(
+                                        1,
+                                        std::memory_order_relaxed) +
+            1;
+        if (!firstDrawReported.exchange(
+                true,
+                std::memory_order_acq_rel)) {
+            logging::info(
+                "Issued first owned Godrays frame: full={}x{}, half={}x{}, opticalSamples=64, filters=bilateral-HV, composite=additive, frame={}.",
+                state.fullWidth,
+                state.fullHeight,
+                state.halfWidth,
+                state.halfHeight,
+                completedDraws);
+        }
+    }
+
+    SunbeamsOwnedRendererSnapshot
+        sunbeamsOwnedRendererSnapshot() noexcept
+    {
+        auto& state = runtime();
+        std::scoped_lock lock(state.mutex);
+        return {
+            .preparationAttempted = state.preparationAttempted,
+            .shadersReady = state.shadersReady,
+            .resourcesReady = state.resourcesReady,
+            .firstDrawReported = firstDrawReported.load(
+                std::memory_order_acquire),
+            .lastResult = state.lastResult,
+            .attempts = attempts.load(std::memory_order_relaxed),
+            .draws = draws.load(std::memory_order_relaxed),
+            .failures = failures.load(std::memory_order_relaxed),
+            .fullWidth = state.fullWidth,
+            .fullHeight = state.fullHeight,
+            .halfWidth = state.halfWidth,
+            .halfHeight = state.halfHeight
+        };
+    }
+}
