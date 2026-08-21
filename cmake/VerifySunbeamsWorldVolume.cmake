@@ -69,6 +69,7 @@ function(godrays_verify_sunbeams_world_volume
       "shadowFrame.producerSourceIndex"
       "shadowFrame.producerGroup"
       "shadowFrame.producerEntries"
+      "projectionBuilderCaptured"
       "issueReceiverDiagnosticLocked("
       "captureStereoCameraSnapshot()"
       "acquireDirectionalShadowFrame(shadow)"

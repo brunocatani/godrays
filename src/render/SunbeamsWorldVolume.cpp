@@ -80,6 +80,7 @@ namespace godrays::render
                     builderPosition{};
                 std::array<std::array<float, 3>, 2>
                     nativeProjectionTranslation{};
+                std::array<bool, 2> projectionBuilderCaptured{};
                 std::array<std::array<std::array<float, 3>, 2>, 2>
                     eyeOriginShadowCoordinate{};
             } frame{};
@@ -437,7 +438,7 @@ namespace godrays::render
             }
 
             logging::info(
-                "Sunbeams receiver diagnostic capture {} completed from qualified draw {} (8 probes x 24 samples): frame=[producerSequence={},sourceIndex={},group=0x{:X},entries=0x{:X},resourceIndex={},resourceIdentity=0x{:X},completionOrder={}], cascade0=[builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], cascade1=[builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], eyeOriginShadow=[eye0=[{},{},{}]/[{},{},{}],eye1=[{},{},{}]/[{},{},{}]].",
+                "Sunbeams receiver diagnostic capture {} completed from qualified draw {} (8 probes x 24 samples): frame=[producerSequence={},sourceIndex={},group=0x{:X},entries=0x{:X},resourceIndex={},resourceIdentity=0x{:X},completionOrder={}], cascade0=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], cascade1=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], eyeOriginShadow=[eye0=[{},{},{}]/[{},{},{}],eye1=[{},{},{}]/[{},{},{}]].",
                 capture.sequence,
                 capture.qualifiedDraw,
                 capture.frame.producerSequence,
@@ -447,12 +448,14 @@ namespace godrays::render
                 capture.frame.resourceIndex,
                 capture.frame.resourceIdentity,
                 capture.frame.resourceCompletionOrder,
+                capture.frame.projectionBuilderCaptured[0],
                 capture.frame.builderPosition[0][0],
                 capture.frame.builderPosition[0][1],
                 capture.frame.builderPosition[0][2],
                 capture.frame.nativeProjectionTranslation[0][0],
                 capture.frame.nativeProjectionTranslation[0][1],
                 capture.frame.nativeProjectionTranslation[0][2],
+                capture.frame.projectionBuilderCaptured[1],
                 capture.frame.builderPosition[1][0],
                 capture.frame.builderPosition[1][1],
                 capture.frame.builderPosition[1][2],
@@ -823,6 +826,10 @@ namespace godrays::render
                 state.receiverDiagnosticPendingFrame
                     .builderPosition[cascade] =
                     shadowFrame.cascades[cascade].builderPosition;
+                state.receiverDiagnosticPendingFrame
+                    .projectionBuilderCaptured[cascade] =
+                    shadowFrame.cascades[cascade]
+                        .projectionBuilderCaptured;
                 for (std::size_t component = 0;
                      component < 3;
                      ++component) {

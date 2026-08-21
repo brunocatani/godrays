@@ -40,6 +40,7 @@ namespace godrays::render
         bool lightSpaceBoundsOrdered{};
         bool nativeProjectionFinite{};
         bool nativeProjectionPopulated{};
+        bool projectionBuilderCaptured{};
         bool builderBasisFinite{};
         bool builderPositionFinite{};
         bool transformFinite{};

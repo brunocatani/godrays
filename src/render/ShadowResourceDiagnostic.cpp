@@ -17,6 +17,7 @@
 #include <MinHook.h>
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -62,6 +63,9 @@ namespace godrays::render
         constexpr std::uintptr_t cascadeCameraCropWriteRva = 0x290F591;
         constexpr std::uintptr_t cascadeProjectionBuilderCallRva =
             0x2932134;
+        constexpr std::uintptr_t cascadeProjectionBuilderInstructionRva =
+            0x2932153;
+        constexpr std::uintptr_t cascadeProjectionBuilderRva = 0x286F350;
         constexpr std::uintptr_t cascadeProjectionBasisReadRva = 0x286F420;
         constexpr std::uintptr_t cascadeProjectionPositionReadRva =
             0x286F5E7;
@@ -157,6 +161,11 @@ namespace godrays::render
                 0x88, 0x44, 0x24, 0x20,
                 0xE8, 0xF8, 0xD1, 0xF3, 0xFF
             };
+        constexpr std::array<std::uint8_t, 5>
+            originalCascadeProjectionBuilderCall{
+                0xE8, 0xF8, 0xD1, 0xF3, 0xFF
+            };
+        constexpr std::size_t projectionBuilderCaptureCapacity = 16;
         // Raw 0x14286F420..0x14286F4A1. The retained builder copies three
         // xyz basis vectors from camera +0x70/+0x80/+0x90 before calling the
         // pure matrix helper.
@@ -278,6 +287,12 @@ namespace godrays::render
             std::uintptr_t,
             std::uint32_t,
             std::uintptr_t);
+        using BuildCascadeProjection = void (*)(
+            std::uintptr_t,
+            float*,
+            std::uintptr_t,
+            float*,
+            std::uint8_t);
         using OutputMergerSetRenderTargets = void(STDMETHODCALLTYPE*)(
             ID3D11DeviceContext*,
             UINT,
@@ -479,6 +494,26 @@ namespace godrays::render
             const GroupObservation* group{};
         };
 
+        struct ProjectionBuilderCapture final
+        {
+            std::uintptr_t outputEntry{};
+            std::uintptr_t camera{};
+            std::array<float, 16> nativeProjection{};
+            std::array<std::array<float, 3>, 3> builderBasis{};
+            std::array<float, 3> builderPosition{};
+        };
+
+        struct AtomicProjectionBuilderCapture final
+        {
+            std::atomic_flag writer = ATOMIC_FLAG_INIT;
+            std::atomic<std::uintptr_t> outputEntry{};
+            std::atomic<std::uintptr_t> camera{};
+            std::atomic<std::uint64_t> generation{};
+            std::array<std::atomic<std::uint32_t>, 16> nativeProjection{};
+            std::array<std::atomic<std::uint32_t>, 9> builderBasis{};
+            std::array<std::atomic<std::uint32_t>, 3> builderPosition{};
+        };
+
         std::mutex lifecycleMutex;
         std::mutex captureMutex;
         std::atomic<bool> installed{};
@@ -523,13 +558,23 @@ namespace godrays::render
         std::atomic<bool> drawInstancedDispatchFailureLogged{};
         std::atomic<std::uint64_t> contextTypeDispatchFallbacks{};
         std::uintptr_t directionalShadowRenderTarget{};
+        std::uintptr_t cascadeProjectionBuilderTarget{};
+        std::uintptr_t cascadeProjectionBuilderCallsite{};
         std::array<std::uintptr_t, directionalShadowCallsiteCount>
             renderCallsites{};
         RenderDirectionalShadows originalDirectionalShadowRender{};
+        BuildCascadeProjection originalCascadeProjectionBuilder{};
+        runtime::ExecutableCallPatch cascadeProjectionBuilderPatch{};
         std::array<
             runtime::ExecutableCallPatch,
             directionalShadowCallsiteCount>
             callPatches{};
+        std::array<
+            AtomicProjectionBuilderCapture,
+            projectionBuilderCaptureCapacity>
+            projectionBuilderCaptures{};
+        std::atomic<std::uint64_t> projectionBuilderCaptureCount{};
+        std::atomic<std::uint64_t> projectionBuilderCaptureDrops{};
         std::array<RetainedResource, maximumDirectionalShadowResources>
             retainedResources{};
         std::size_t retainedResourceCount{};
@@ -608,6 +653,165 @@ namespace godrays::render
         {
             return value >= 0x10000 &&
                 value <= 0x00007FFFFFFFFFFFULL;
+        }
+
+        template <std::size_t Size>
+        void storeProjectionBuilderFloats(
+            const float* source,
+            std::array<std::atomic<std::uint32_t>, Size>& destination)
+            noexcept
+        {
+            for (std::size_t index = 0; index < Size; ++index) {
+                destination[index].store(
+                    std::bit_cast<std::uint32_t>(source[index]),
+                    std::memory_order_relaxed);
+            }
+        }
+
+        template <std::size_t Size>
+        void loadProjectionBuilderFloats(
+            const std::array<std::atomic<std::uint32_t>, Size>& source,
+            float* destination) noexcept
+        {
+            for (std::size_t index = 0; index < Size; ++index) {
+                destination[index] = std::bit_cast<float>(
+                    source[index].load(std::memory_order_relaxed));
+            }
+        }
+
+        void publishProjectionBuilderCapture(
+            const ProjectionBuilderCapture& capture) noexcept
+        {
+            AtomicProjectionBuilderCapture* selected{};
+            for (auto& slot : projectionBuilderCaptures) {
+                const auto observed = slot.outputEntry.load(
+                    std::memory_order_acquire);
+                if (observed == capture.outputEntry) {
+                    selected = std::addressof(slot);
+                    break;
+                }
+                if (observed != 0) {
+                    continue;
+                }
+                auto expected = std::uintptr_t{};
+                if (slot.outputEntry.compare_exchange_strong(
+                        expected,
+                        capture.outputEntry,
+                        std::memory_order_acq_rel,
+                        std::memory_order_acquire)) {
+                    selected = std::addressof(slot);
+                    break;
+                }
+                if (expected == capture.outputEntry) {
+                    selected = std::addressof(slot);
+                    break;
+                }
+            }
+            if (!selected || selected->writer.test_and_set(
+                    std::memory_order_acquire)) {
+                projectionBuilderCaptureDrops.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
+
+            selected->generation.fetch_add(1, std::memory_order_acq_rel);
+            selected->camera.store(capture.camera, std::memory_order_relaxed);
+            storeProjectionBuilderFloats(
+                capture.nativeProjection.data(),
+                selected->nativeProjection);
+            storeProjectionBuilderFloats(
+                capture.builderBasis[0].data(),
+                selected->builderBasis);
+            storeProjectionBuilderFloats(
+                capture.builderPosition.data(),
+                selected->builderPosition);
+            selected->generation.fetch_add(1, std::memory_order_release);
+            selected->writer.clear(std::memory_order_release);
+            projectionBuilderCaptureCount.fetch_add(
+                1,
+                std::memory_order_relaxed);
+        }
+
+        [[nodiscard]] bool acquireProjectionBuilderCapture(
+            const std::uintptr_t outputEntry,
+            ProjectionBuilderCapture& output) noexcept
+        {
+            output = {};
+            for (const auto& slot : projectionBuilderCaptures) {
+                if (slot.outputEntry.load(std::memory_order_acquire) !=
+                    outputEntry) {
+                    continue;
+                }
+                for (std::uint32_t attempt = 0; attempt < 3; ++attempt) {
+                    const auto before = slot.generation.load(
+                        std::memory_order_acquire);
+                    if (before == 0 || (before & 1u) != 0) {
+                        continue;
+                    }
+                    ProjectionBuilderCapture candidate;
+                    candidate.outputEntry = outputEntry;
+                    candidate.camera = slot.camera.load(
+                        std::memory_order_relaxed);
+                    loadProjectionBuilderFloats(
+                        slot.nativeProjection,
+                        candidate.nativeProjection.data());
+                    loadProjectionBuilderFloats(
+                        slot.builderBasis,
+                        candidate.builderBasis[0].data());
+                    loadProjectionBuilderFloats(
+                        slot.builderPosition,
+                        candidate.builderPosition.data());
+                    const auto after = slot.generation.load(
+                        std::memory_order_acquire);
+                    if (before == after && (after & 1u) == 0) {
+                        output = candidate;
+                        return true;
+                    }
+                }
+                return false;
+            }
+            return false;
+        }
+
+        void hookCascadeProjectionBuilder(
+            const std::uintptr_t object,
+            float* outputEntry,
+            const std::uintptr_t camera,
+            float* projectionInput,
+            const std::uint8_t mode) noexcept
+        {
+            ProjectionBuilderCapture capture{
+                .outputEntry = reinterpret_cast<std::uintptr_t>(outputEntry),
+                .camera = camera
+            };
+            auto inputReadable = plausiblePointer(camera);
+            for (std::size_t basis = 0;
+                 basis < capture.builderBasis.size();
+                 ++basis) {
+                inputReadable = inputReadable && readProcessValue(
+                    camera + cascadeProjectionBasisOffset +
+                        basis * cascadeProjectionBasisStride,
+                    capture.builderBasis[basis]);
+            }
+            inputReadable = inputReadable && readProcessValue(
+                camera + cascadeProjectionPositionOffset,
+                capture.builderPosition);
+
+            if (originalCascadeProjectionBuilder) {
+                originalCascadeProjectionBuilder(
+                    object,
+                    outputEntry,
+                    camera,
+                    projectionInput,
+                    mode);
+            }
+            if (inputReadable && plausiblePointer(capture.outputEntry) &&
+                readProcessValue(
+                    capture.outputEntry,
+                    capture.nativeProjection)) {
+                publishProjectionBuilderCapture(capture);
+            }
         }
 
         template <std::size_t Size>
@@ -1018,6 +1222,19 @@ namespace godrays::render
                     readProcessValue(
                         entry + cascadeQuantizedBoundsOffset,
                         cascade.quantizedBounds);
+                ProjectionBuilderCapture builderCapture;
+                cascade.projectionBuilderCaptured =
+                    acquireProjectionBuilderCapture(
+                        entry,
+                        builderCapture);
+                if (cascade.projectionBuilderCaptured) {
+                    cascade.nativeProjection =
+                        builderCapture.nativeProjection;
+                    cascade.camera = builderCapture.camera;
+                    cascade.builderBasis = builderCapture.builderBasis;
+                    cascade.builderPosition =
+                        builderCapture.builderPosition;
+                }
                 const auto cameraDataReadable =
                     entryDataReadable &&
                     plausiblePointer(cascade.camera) &&
@@ -1031,20 +1248,27 @@ namespace godrays::render
                         cascade.camera + cascadeCameraCropOffset,
                         cascade.cropLimits);
                 auto builderDataReadable = entryDataReadable &&
-                    plausiblePointer(cascade.camera);
-                for (std::size_t basis = 0;
-                     basis < cascade.builderBasis.size();
-                     ++basis) {
+                    cascade.projectionBuilderCaptured;
+                if (!cascade.projectionBuilderCaptured) {
+                    builderDataReadable = entryDataReadable &&
+                        plausiblePointer(cascade.camera);
+                    for (std::size_t basis = 0;
+                         basis < cascade.builderBasis.size();
+                         ++basis) {
+                        builderDataReadable = builderDataReadable &&
+                            readProcessValue(
+                                cascade.camera +
+                                    cascadeProjectionBasisOffset +
+                                    basis *
+                                        cascadeProjectionBasisStride,
+                                cascade.builderBasis[basis]);
+                    }
                     builderDataReadable = builderDataReadable &&
                         readProcessValue(
-                            cascade.camera + cascadeProjectionBasisOffset +
-                                basis * cascadeProjectionBasisStride,
-                            cascade.builderBasis[basis]);
+                            cascade.camera +
+                                cascadeProjectionPositionOffset,
+                            cascade.builderPosition);
                 }
-                builderDataReadable = builderDataReadable &&
-                    readProcessValue(
-                        cascade.camera + cascadeProjectionPositionOffset,
-                        cascade.builderPosition);
 
                 cascade.splitFinite = ownerDataReadable &&
                     std::isfinite(cascade.splitDistance);
@@ -1114,7 +1338,7 @@ namespace godrays::render
             const DirectionalShadowCascadeSnapshot& cascade) noexcept
         {
             logging::info(
-                "Directional-shadow cascade transform [{}:{}]: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjectionFinite={},nativeProjectionPopulated={},builderBasis={},builderPosition={},nodeMatrix={},nodePosition={},crop={},vectors={}], camera=0x{:X}, split={}, lightBounds=[{},{},{},{},{},{}], nodePosition=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
+                "Directional-shadow cascade transform [{}:{}]: active={}, readable={}, validity=[split={},bounds={},ordered={},nativeProjectionFinite={},nativeProjectionPopulated={},builderCaptured={},builderBasis={},builderPosition={},nodeMatrix={},nodePosition={},crop={},vectors={}], camera=0x{:X}, split={}, lightBounds=[{},{},{},{},{},{}], nodePosition=[{},{},{}], crop=[{},{},{},{}], texelScale={}, quantizer={}, quantized=[{},{},{},{}].",
                 context ? context : "unknown",
                 index,
                 cascade.active,
@@ -1124,6 +1348,7 @@ namespace godrays::render
                 cascade.lightSpaceBoundsOrdered,
                 cascade.nativeProjectionFinite,
                 cascade.nativeProjectionPopulated,
+                cascade.projectionBuilderCaptured,
                 cascade.builderBasisFinite,
                 cascade.builderPositionFinite,
                 cascade.transformFinite,
@@ -4424,6 +4649,7 @@ namespace godrays::render
                  --remaining) {
                 restored = callPatches[remaining - 1].rollback() && restored;
             }
+            restored = cascadeProjectionBuilderPatch.rollback() && restored;
             return restored;
         }
 
@@ -4491,11 +4717,25 @@ namespace godrays::render
             const auto moduleBase = REL::Module::get().base();
             directionalShadowRenderTarget =
                 moduleBase + directionalShadowRenderRva;
+            cascadeProjectionBuilderTarget =
+                moduleBase + cascadeProjectionBuilderRva;
+            cascadeProjectionBuilderCallsite =
+                moduleBase + cascadeProjectionBuilderInstructionRva;
             if (!runtime::matchesProcessBytes(
                     directionalShadowRenderTarget,
                     directionalShadowRenderPrologue)) {
                 logging::critical(
                     "FO4VR directional-shadow render identity gate failed; no callsite was patched.");
+                return false;
+            }
+            if (!runtime::matchesProcessBytes(
+                    cascadeProjectionBuilderCallsite,
+                    originalCascadeProjectionBuilderCall) ||
+                !runtime::callTargets(
+                    cascadeProjectionBuilderCallsite,
+                    cascadeProjectionBuilderTarget)) {
+                logging::critical(
+                    "FO4VR directional cascade projection-builder call identity gate failed; no callsite was patched.");
                 return false;
             }
             if (!matchesCascadeTransformContract(moduleBase)) {
@@ -4562,6 +4802,27 @@ namespace godrays::render
             originalDirectionalShadowRender =
                 reinterpret_cast<RenderDirectionalShadows>(
                     directionalShadowRenderTarget);
+            originalCascadeProjectionBuilder =
+                reinterpret_cast<BuildCascadeProjection>(
+                    cascadeProjectionBuilderTarget);
+            cascadeProjectionBuilderPatch.configure(
+                cascadeProjectionBuilderCallsite,
+                originalCascadeProjectionBuilderCall);
+            cascadeProjectionBuilderPatch.markPotentiallyInstalled();
+            const auto originalProjectionBuilder =
+                F4SE::GetTrampoline().write_call<5>(
+                    cascadeProjectionBuilderCallsite,
+                    hookCascadeProjectionBuilder);
+            if (originalProjectionBuilder !=
+                    cascadeProjectionBuilderTarget ||
+                !cascadeProjectionBuilderPatch.captureInstalledBytes()) {
+                const auto restored = rollbackAllCallPatches();
+                if (!restored) {
+                    logging::critical(
+                        "Directional cascade projection-builder hook could not be rolled back; retaining DLL residency.");
+                }
+                return false;
+            }
             for (std::size_t index = 0;
                  index < renderCallsites.size();
                  ++index) {
@@ -4586,11 +4847,13 @@ namespace godrays::render
             captureRequested.store(true, std::memory_order_release);
             installed.store(true, std::memory_order_release);
             logging::info(
-                "Installed guarded FO4VR directional-shadow resource diagnostic: target=0x{:X}, calls=[0x{:X},0x{:X},0x{:X}], globalDepthBindBudget={}.",
+                "Installed guarded FO4VR directional-shadow resource diagnostic: target=0x{:X}, calls=[0x{:X},0x{:X},0x{:X}], projectionBuilder=[target=0x{:X},call=0x{:X}], globalDepthBindBudget={}.",
                 directionalShadowRenderTarget,
                 renderCallsites[0],
                 renderCallsites[1],
                 renderCallsites[2],
+                cascadeProjectionBuilderTarget,
+                cascadeProjectionBuilderCallsite,
                 maximumCaptureAttempts);
             return true;
         } catch (const std::exception& error) {
@@ -4631,9 +4894,10 @@ namespace godrays::render
     {
         std::scoped_lock lock(lifecycleMutex);
         const auto callsitesOwned = std::all_of(
-            callPatches.begin(),
-            callPatches.end(),
-            [](const auto& patch) { return patch.ownsCode(); });
+                callPatches.begin(),
+                callPatches.end(),
+                [](const auto& patch) { return patch.ownsCode(); }) &&
+            cascadeProjectionBuilderPatch.ownsCode();
         const auto outputMergerOwned =
             !outputMergerDetourInstalled.load(
                 std::memory_order_acquire) ||
