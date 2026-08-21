@@ -104,8 +104,8 @@ int main()
             1.0f
         };
         const auto expected = multiply(
-            multiply(translation, camera.recordMatrix50[eye]),
-            camera.recordMatrix90[eye]);
+            translation,
+            camera.recordMatrixD0[eye]);
         for (std::size_t index = 0; index < expected.size(); ++index) {
             if (!nearlyEqual(viewer.viewProjection[index], expected[index])) {
                 return 3;

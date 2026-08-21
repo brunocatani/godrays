@@ -222,11 +222,10 @@ namespace godrays::render
                 absoluteComparison.maximumAbsoluteError;
             result.absoluteCompositionToleranceRatio[eye] =
                 absoluteComparison.maximumToleranceRatio;
-            if (!absoluteComparison.valid ||
-                !absoluteComparison.withinTolerance ||
-                !finiteValues(absoluteViewProjection.data(), 16)) {
-                result.status =
-                    GfsdkViewerDescStatus::absoluteCompositionMismatch;
+            if (!finiteValues(
+                    cameraRelativeAbsoluteProduct.data(),
+                    cameraRelativeAbsoluteProduct.size())) {
+                result.status = GfsdkViewerDescStatus::sourceValuesInvalid;
                 return result;
             }
 
@@ -235,7 +234,12 @@ namespace godrays::render
             // to record +0x90 and then recomputes +0xD0. The Godrays caller
             // writes that adjusted projection family to ViewerDesc +0x00.
             viewer.projection = camera.recordMatrix90[eye];
-            viewer.viewProjection = absoluteViewProjection;
+            // FO4VR upload record +0xD0 is the engine-authored per-eye
+            // view-projection matrix. The relative comparison above proves
+            // its agreement with +0x50 times +0x90 before world translation.
+            // Use the direct upload after translation so large world
+            // coordinates cannot fail because of multiplication order.
+            viewer.viewProjection = cameraRelativeAbsoluteProduct;
             std::copy_n(
                 camera.origin[eye].begin(),
                 viewer.eyePosition.size(),
@@ -265,8 +269,6 @@ namespace godrays::render
             return "source-values-invalid";
         case GfsdkViewerDescStatus::compositionMismatch:
             return "composition-mismatch";
-        case GfsdkViewerDescStatus::absoluteCompositionMismatch:
-            return "absolute-composition-mismatch";
         default:
             return "unknown";
         }

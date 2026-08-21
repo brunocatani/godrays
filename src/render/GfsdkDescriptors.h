@@ -136,8 +136,7 @@ namespace godrays::render
         dimensionsUnavailable,
         stereoTargetMismatch,
         sourceValuesInvalid,
-        compositionMismatch,
-        absoluteCompositionMismatch
+        compositionMismatch
     };
 
     struct GfsdkViewerDescPair
