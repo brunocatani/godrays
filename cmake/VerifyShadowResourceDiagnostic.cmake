@@ -192,9 +192,11 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
       "context,"
       "currentDepthResourceFrameEpoch()"
       "isSunbeamsStereoPixelShader(shader)"
-      "selectSunbeamsNativeHandoffPixelShader(shader)"
+      "selectSunbeamsNativeCompositePixelShader(shader)"
       "nativeHandoff ? nullptr : classInstances"
       "nativeHandoff ? 0u : classInstanceCount"
+      "observeGfsdkVisibleOutputPixelShaderBinding("
+      "ScopedGfsdkVisibleOutputBinding nativeOutputBinding("
       "DrawIndexedDetour"
       "DrawDetour"
       "DrawIndexedInstancedDetour"
@@ -437,27 +439,27 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
   string(FIND "${ps_create_hook_source}"
     "!shadowResourceObservationSuppressed" ps_create_suppression_at)
   string(FIND "${ps_create_hook_source}"
-    "acquireSunbeamsNativePassThroughBytecode()"
-    ps_create_pass_through_acquire_at)
+    "acquireSunbeamsNativeCompositeBytecode()"
+    ps_create_native_composite_acquire_at)
   string(FIND "${ps_create_hook_source}"
-    "recordSunbeamsNativePassThroughCreation("
-    ps_create_pass_through_record_at)
+    "recordSunbeamsNativeCompositeCreation("
+    ps_create_native_composite_record_at)
   if(ps_create_original_at EQUAL -1 OR ps_create_observer_at EQUAL -1 OR
       ps_create_dfcomposite_at EQUAL -1 OR
       ps_create_fallback_guard_at EQUAL -1 OR
       ps_create_fallback_at EQUAL -1 OR
-      ps_create_pass_through_acquire_at EQUAL -1 OR
-      ps_create_pass_through_record_at EQUAL -1 OR
+      ps_create_native_composite_acquire_at EQUAL -1 OR
+      ps_create_native_composite_record_at EQUAL -1 OR
       ps_create_suppression_at EQUAL -1 OR
       ps_create_fallback_guard_at LESS ps_create_original_at OR
       ps_create_fallback_at LESS ps_create_fallback_guard_at OR
-      ps_create_pass_through_acquire_at LESS ps_create_fallback_at OR
-      ps_create_pass_through_record_at LESS
-        ps_create_pass_through_acquire_at OR
-      ps_create_observer_at LESS ps_create_pass_through_record_at OR
-      ps_create_dfcomposite_at LESS ps_create_pass_through_record_at)
+      ps_create_native_composite_acquire_at LESS ps_create_fallback_at OR
+      ps_create_native_composite_record_at LESS
+        ps_create_native_composite_acquire_at OR
+      ps_create_observer_at LESS ps_create_native_composite_record_at OR
+      ps_create_dfcomposite_at LESS ps_create_native_composite_record_at)
     message(FATAL_ERROR
-      "Shadow-resource diagnostic contract regression: exact shader creation must be observed only after the selected D3D11 call, guarded stock fallback, and guarded native pass-through creation return")
+      "Shadow-resource diagnostic contract regression: exact shader creation must be observed only after the selected D3D11 call, guarded stock fallback, and guarded native final-composite creation return")
   endif()
   string(LENGTH "result = original(" ps_create_fallback_length)
   math(EXPR ps_create_original_tail_at
@@ -465,22 +467,22 @@ function(godrays_verify_shadow_resource_diagnostic source_path patch_path)
   string(SUBSTRING "${ps_create_hook_source}"
     "${ps_create_original_tail_at}" -1 ps_create_original_tail)
   string(FIND "${ps_create_original_tail}"
-    "original(" ps_create_pass_through_original_at)
-  if(ps_create_pass_through_original_at EQUAL -1)
+    "original(" ps_create_native_composite_original_at)
+  if(ps_create_native_composite_original_at EQUAL -1)
     message(FATAL_ERROR
-      "Shadow-resource diagnostic contract regression: CreatePixelShader hook is missing the bounded native pass-through creation")
+      "Shadow-resource diagnostic contract regression: CreatePixelShader hook is missing the bounded native final-composite creation")
   endif()
   string(LENGTH "original(" ps_create_original_length)
-  math(EXPR ps_create_pass_through_tail_at
-    "${ps_create_pass_through_original_at} + ${ps_create_original_length}")
+  math(EXPR ps_create_native_composite_tail_at
+    "${ps_create_native_composite_original_at} + ${ps_create_original_length}")
   string(SUBSTRING "${ps_create_original_tail}"
-    "${ps_create_pass_through_tail_at}" -1
-    ps_create_pass_through_original_tail)
-  string(FIND "${ps_create_pass_through_original_tail}"
+    "${ps_create_native_composite_tail_at}" -1
+    ps_create_native_composite_original_tail)
+  string(FIND "${ps_create_native_composite_original_tail}"
     "original(" ps_create_unbounded_original_at)
   if(NOT ps_create_unbounded_original_at EQUAL -1)
     message(FATAL_ERROR
-      "Shadow-resource diagnostic contract regression: CreatePixelShader hook contains an unbounded call beyond its selected creation, guarded stock fallback, and guarded native pass-through creation")
+      "Shadow-resource diagnostic contract regression: CreatePixelShader hook contains an unbounded call beyond its selected creation, guarded stock fallback, and guarded native final-composite creation")
   endif()
 
   string(SUBSTRING "${diagnostic_source}"

@@ -31,16 +31,17 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "D3DCOMPILE_WARNINGS_ARE_ERRORS"
       "D3DCOMPILE_OPTIMIZATION_LEVEL3"
       "sunbeams_stereo_shaders::receiverDiagnosticCompute"
-      "sunbeams_stereo_shaders::nativePassThroughPixel"
-      "FO4VRGodraysNativeSunbeamsPassThroughPS"
+      "sunbeams_stereo_shaders::nativeCompositePixel"
+      "FO4VRGodraysNativeSunbeamsCompositePS"
       "FO4VRGodraysSunbeamsReceiverDiagnosticCS"
       "cs_5_0"
       "publishedDiagnosticBytecode.store("
       "publishedDiagnosticBytecodeLength.store("
       "acquireSunbeamsDiagnosticShaderBytecode()"
-      "acquireSunbeamsNativePassThroughBytecode()"
-      "recordSunbeamsNativePassThroughCreation("
-      "selectSunbeamsNativeHandoffPixelShader("
+      "acquireSunbeamsNativeCompositeBytecode()"
+      "recordSunbeamsNativeCompositeCreation("
+      "selectSunbeamsNativeCompositePixelShader("
+      "isSunbeamsNativeCompositePixelShader("
       "replacementReady.store(true, std::memory_order_release)"
       "replacementEnabled.store(accepted, std::memory_order_release)"
       "setSunbeamsStereoFixEnabled("
@@ -112,16 +113,19 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
     endif()
   endforeach()
 
-  foreach(required_pass_through_shader_text IN ITEMS
-      "inline constexpr char nativePassThroughPixel[]"
-      "Texture2D Image : register(t0)"
+  foreach(required_native_composite_shader_text IN ITEMS
+      "inline constexpr char nativeCompositePixel[]"
+      "Texture2D NativeEye0 : register(t2)"
+      "Texture2D NativeEye1 : register(t3)"
       "SamplerState ImageSampler : register(s0)"
-      "Image.Sample(ImageSampler, input.uv).rgb")
+      "input.uv.x >= 0.5f"
+      "NativeEye1.Sample(ImageSampler, eyeUv).rgb"
+      "NativeEye0.Sample(ImageSampler, eyeUv).rgb")
     string(FIND "${shader_source}"
-      "${required_pass_through_shader_text}" found_at)
+      "${required_native_composite_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
-        "Native GFSDK Sunbeams pass-through regression: '${required_pass_through_shader_text}' is absent")
+        "Native GFSDK Sunbeams final-composite regression: '${required_native_composite_shader_text}' is absent")
     endif()
   endforeach()
 
@@ -152,10 +156,10 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "*shader = nullptr"
       "bytecode,\n                    bytecodeLength"
       "recordSunbeamsStereoPixelShaderCreation("
-      "acquireSunbeamsNativePassThroughBytecode()"
-      "passThroughShader.GetAddressOf()"
-      "recordSunbeamsNativePassThroughCreation("
-      "selectSunbeamsNativeHandoffPixelShader(shader)")
+      "acquireSunbeamsNativeCompositeBytecode()"
+      "nativeCompositeShader.GetAddressOf()"
+      "recordSunbeamsNativeCompositeCreation("
+      "selectSunbeamsNativeCompositePixelShader(shader)")
     string(FIND "${hook_source}" "${required_hook_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -167,7 +171,7 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
     "boundShader = nullptr" null_handoff_at)
   if(NOT null_handoff_at EQUAL -1)
     message(FATAL_ERROR
-      "Native GFSDK Sunbeams handoff must propagate the image-space input instead of binding a null pixel shader")
+      "Native GFSDK Sunbeams handoff must run the guarded final-composite shader instead of binding a null pixel shader")
   endif()
 
   string(FIND "${loader_source}"

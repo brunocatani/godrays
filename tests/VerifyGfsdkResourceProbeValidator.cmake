@@ -437,23 +437,23 @@ expect_resource_probe_rejection(
   "if (captureInputReadback)")
 
 string(REPLACE
-  "static_cast<UINT>(eye) * perEyeWidth"
-  "0u"
-  collapsed_visible_eye_placement_source
+  "Microsoft::WRL::ComPtr<IUnknown> inputIdentity;"
+  "packedInput->CopyResource(); Microsoft::WRL::ComPtr<IUnknown> inputIdentity;"
+  mutated_visible_intermediate_source
   "${valid_source}")
 expect_resource_probe_rejection(
-  "collapsed_visible_eye_placement"
-  "${collapsed_visible_eye_placement_source}"
-  "static_cast<UINT>(eye) * perEyeWidth")
+  "mutated_visible_intermediate"
+  "${mutated_visible_intermediate_source}"
+  "must not mutate a Fallout image-space texture")
 
 string(REPLACE
-  "visibleCopyIssued = copyVisibleOutputs("
-  "visibleCopyIssued = false && copyVisibleOutputs("
-  missing_visible_copy_source
+  "visibleOutputsPublished =\n                                publishVisibleOutputs("
+  "visibleOutputsPublished = false &&\n                                publishVisibleOutputs("
+  missing_visible_publish_source
   "${valid_source}")
 expect_resource_probe_rejection(
-  "missing_visible_copy"
-  "${missing_visible_copy_source}"
+  "missing_visible_publish"
+  "${missing_visible_publish_source}"
   "both eye transactions must complete")
 
 string(REPLACE

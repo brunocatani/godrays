@@ -104,7 +104,7 @@ namespace
             sunbeams.acceptedReloads,
             sunbeams.rejectedReloads);
         godrays::logging::info(
-            "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}; nativePassThrough=[compile=0x{:08X},bytes={},attempts={},creations={},failures={},bindings={},fallbackBindings={}].",
+            "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}; nativeComposite=[compile=0x{:08X},bytes={},attempts={},creations={},failures={},bindings={},fallbackBindings={}].",
             trigger ? trigger : "unknown",
             sunbeamsStereo.preparationAttempted,
             sunbeamsStereo.replacementReady,
@@ -118,13 +118,13 @@ namespace
             sunbeamsStereo.stockFallbacks,
             sunbeamsStereo.stockFallbackFailures,
             static_cast<std::uint32_t>(
-                sunbeamsStereo.nativePassThroughCompileResult),
-            sunbeamsStereo.nativePassThroughBytecodeLength,
-            sunbeamsStereo.nativePassThroughCreationAttempts,
-            sunbeamsStereo.nativePassThroughCreations,
-            sunbeamsStereo.nativePassThroughCreationFailures,
-            sunbeamsStereo.nativePassThroughBindings,
-            sunbeamsStereo.nativePassThroughFallbackBindings);
+                sunbeamsStereo.nativeCompositeCompileResult),
+            sunbeamsStereo.nativeCompositeBytecodeLength,
+            sunbeamsStereo.nativeCompositeCreationAttempts,
+            sunbeamsStereo.nativeCompositeCreations,
+            sunbeamsStereo.nativeCompositeCreationFailures,
+            sunbeamsStereo.nativeCompositeBindings,
+            sunbeamsStereo.nativeCompositeFallbackBindings);
         godrays::logging::info(
             "Retained Sunbeams world snapshot [{}]: installed={}, owned={}, sourceValid={}, projectionValid={}, invocations={}, overrides={}, rejected=[source={},projection={}], rear=[facing={},directional={},frames={},lineValid={},line=[{},{}]], rearReport=[queued={},completed={},failures={}], world=[{},{},{}], center=[{},{},{}], direction=[{},{},{}], projectiveW=[shared={},eyes=[{},{}]], negativeW=[{},{}], frontEyeUv=[[{},{}],[{},{}]], sunParams=[{},{}].",
             trigger ? trigger : "unknown",
@@ -205,7 +205,7 @@ namespace
             gfsdkProbe.firstCloseStatus,
             gfsdkProbe.win32Error);
         godrays::logging::info(
-            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], visible=[ready={},composed={},terminal={},attempts={},frames={},inputRejects={},failures={}], ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], report=[qualification={}/{}/{},visible={}/{}/{}].",
+            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], visible=[ready={},composed={},terminal={},attempts={},frames={},inputRejects={},failures={}], ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], outputBindings=[attempts={},bindings={},failures={}], report=[qualification={}/{}/{},visible={}/{}/{}].",
             trigger ? trigger : "unknown",
             gfsdkResourceProbe.staged,
             gfsdkResourceProbe.volumeStaged,
@@ -262,6 +262,9 @@ namespace
             gfsdkResourceProbe.visibleOwnershipInputMismatches,
             gfsdkResourceProbe.visibleOwnershipExpectedInput,
             gfsdkResourceProbe.visibleOwnershipActualInput,
+            gfsdkResourceProbe.visibleOutputBindingAttempts,
+            gfsdkResourceProbe.visibleOutputBindings,
+            gfsdkResourceProbe.visibleOutputBindingFailures,
             gfsdkResourceProbe.reportQueued,
             gfsdkResourceProbe.reportCompleted,
             gfsdkResourceProbe.reportQueueFailures,

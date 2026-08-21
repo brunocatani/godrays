@@ -320,15 +320,15 @@ int main()
         return 1;
     }
 
-    Microsoft::WRL::ComPtr<ID3DBlob> nativePassThroughBytecode;
+    Microsoft::WRL::ComPtr<ID3DBlob> nativeCompositeBytecode;
     errors.Reset();
-    const auto nativePassThroughCompileResult = D3DCompile(
+    const auto nativeCompositeCompileResult = D3DCompile(
         godrays::render::sunbeams_stereo_shaders::
-            nativePassThroughPixel,
+            nativeCompositePixel,
         std::strlen(
             godrays::render::sunbeams_stereo_shaders::
-                nativePassThroughPixel),
-        "FO4VRGodraysNativeSunbeamsPassThroughPS",
+                nativeCompositePixel),
+        "FO4VRGodraysNativeSunbeamsCompositePS",
         nullptr,
         nullptr,
         "main",
@@ -337,12 +337,12 @@ int main()
             D3DCOMPILE_WARNINGS_ARE_ERRORS |
             D3DCOMPILE_OPTIMIZATION_LEVEL3,
         0,
-        nativePassThroughBytecode.GetAddressOf(),
+        nativeCompositeBytecode.GetAddressOf(),
         errors.GetAddressOf());
-    if (FAILED(nativePassThroughCompileResult) ||
-        !nativePassThroughBytecode) {
+    if (FAILED(nativeCompositeCompileResult) ||
+        !nativeCompositeBytecode) {
         std::cerr <<
-            "Native GFSDK Sunbeams pass-through shader compilation failed";
+            "Native GFSDK Sunbeams final-composite shader compilation failed";
         if (errors) {
             std::cerr << ": "
                       << static_cast<const char*>(
@@ -353,27 +353,32 @@ int main()
     }
 
     Microsoft::WRL::ComPtr<ID3D11ShaderReflection>
-        nativePassThroughReflection;
-    const auto nativePassThroughReflectionResult = D3DReflect(
-        nativePassThroughBytecode->GetBufferPointer(),
-        nativePassThroughBytecode->GetBufferSize(),
+        nativeCompositeReflection;
+    const auto nativeCompositeReflectionResult = D3DReflect(
+        nativeCompositeBytecode->GetBufferPointer(),
+        nativeCompositeBytecode->GetBufferSize(),
         __uuidof(ID3D11ShaderReflection),
         reinterpret_cast<void**>(
-            nativePassThroughReflection.GetAddressOf()));
-    if (FAILED(nativePassThroughReflectionResult) ||
-        !nativePassThroughReflection ||
+            nativeCompositeReflection.GetAddressOf()));
+    if (FAILED(nativeCompositeReflectionResult) ||
+        !nativeCompositeReflection ||
         !bindingMatches(
-            nativePassThroughReflection.Get(),
-            "Image",
+            nativeCompositeReflection.Get(),
+            "NativeEye0",
             D3D_SIT_TEXTURE,
-            0) ||
+            2) ||
         !bindingMatches(
-            nativePassThroughReflection.Get(),
+            nativeCompositeReflection.Get(),
+            "NativeEye1",
+            D3D_SIT_TEXTURE,
+            3) ||
+        !bindingMatches(
+            nativeCompositeReflection.Get(),
             "ImageSampler",
             D3D_SIT_SAMPLER,
             0)) {
         std::cerr <<
-            "Native GFSDK Sunbeams pass-through resource ABI changed\n";
+            "Native GFSDK Sunbeams final-composite resource ABI changed\n";
         return 1;
     }
 

@@ -8,6 +8,7 @@
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
+struct ID3D11PixelShader;
 struct ID3D11ShaderResourceView;
 struct ID3D11Texture2D;
 
@@ -203,6 +204,9 @@ namespace godrays::render
         std::uint64_t visibleOwnershipInputMismatches{};
         std::uintptr_t visibleOwnershipExpectedInput{};
         std::uintptr_t visibleOwnershipActualInput{};
+        std::uint64_t visibleOutputBindingAttempts{};
+        std::uint64_t visibleOutputBindings{};
+        std::uint64_t visibleOutputBindingFailures{};
         std::array<std::int32_t, 2> openStatus{
             gfsdkProbeCallNotIssued,
             gfsdkProbeCallNotIssued
@@ -229,6 +233,26 @@ namespace godrays::render
     [[nodiscard]] bool gfsdkResourceProbeOwnsVisibleFrame(
         ID3D11DeviceContext* context,
         std::uint64_t frameEpoch) noexcept;
+    void observeGfsdkVisibleOutputPixelShaderBinding(
+        ID3D11DeviceContext* context,
+        ID3D11PixelShader* shader) noexcept;
+    class ScopedGfsdkVisibleOutputBinding final
+    {
+    public:
+        explicit ScopedGfsdkVisibleOutputBinding(
+            ID3D11DeviceContext* context) noexcept;
+        ~ScopedGfsdkVisibleOutputBinding() noexcept;
+
+        ScopedGfsdkVisibleOutputBinding(
+            const ScopedGfsdkVisibleOutputBinding&) = delete;
+        ScopedGfsdkVisibleOutputBinding& operator=(
+            const ScopedGfsdkVisibleOutputBinding&) = delete;
+
+    private:
+        ID3D11DeviceContext* context_{};
+        std::array<ID3D11ShaderResourceView*, 2> previousViews_{};
+        bool active_{};
+    };
     void observeGfsdkDFLightDrawCompletion(
         ID3D11DeviceContext* context,
         std::uint32_t drawMethod) noexcept;

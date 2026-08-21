@@ -462,12 +462,13 @@ float4 main(PixelInput input) : SV_Target
 }
 )";
 
-    // Native GFSDK composition writes the complete scene plus volumetric
-    // lighting into ImageSpace[126]'s packed stereo input. Fallout still
-    // requires the image-space pass to propagate that input to its next
-    // ping-pong target. Binding no pixel shader leaves that target empty.
-    inline constexpr char nativePassThroughPixel[] = R"(
-Texture2D Image : register(t0);
+    // Native GFSDK composition remains in plugin-owned per-eye textures.
+    // ImageSpace[126] is the verified final packed-stereo integration stage,
+    // so the matching eye is sampled here without mutating an earlier
+    // Fallout image-space intermediate.
+    inline constexpr char nativeCompositePixel[] = R"(
+Texture2D NativeEye0 : register(t2);
+Texture2D NativeEye1 : register(t3);
 SamplerState ImageSampler : register(s0);
 
 struct PixelInput
@@ -478,7 +479,14 @@ struct PixelInput
 
 float4 main(PixelInput input) : SV_Target
 {
-    return float4(Image.Sample(ImageSampler, input.uv).rgb, 1.0f);
+    const bool rightEye = input.uv.x >= 0.5f;
+    const float2 eyeUv = float2(
+        rightEye ? (input.uv.x - 0.5f) * 2.0f : input.uv.x * 2.0f,
+        input.uv.y);
+    const float3 sceneColor = rightEye ?
+        NativeEye1.Sample(ImageSampler, eyeUv).rgb :
+        NativeEye0.Sample(ImageSampler, eyeUv).rgb;
+    return float4(sceneColor, 1.0f);
 }
 )";
 

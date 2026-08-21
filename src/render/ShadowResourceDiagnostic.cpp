@@ -3853,22 +3853,22 @@ namespace godrays::render
             if (selection.replacementSelected &&
                 SUCCEEDED(replacementResult) &&
                 shader && *shader) {
-                const auto passThroughBytecode =
-                    acquireSunbeamsNativePassThroughBytecode();
-                ComPtr<ID3D11PixelShader> passThroughShader;
-                const auto passThroughResult =
-                    passThroughBytecode.bytecode &&
-                        passThroughBytecode.bytecodeLength != 0 ?
+                const auto nativeCompositeBytecode =
+                    acquireSunbeamsNativeCompositeBytecode();
+                ComPtr<ID3D11PixelShader> nativeCompositeShader;
+                const auto nativeCompositeResult =
+                    nativeCompositeBytecode.bytecode &&
+                        nativeCompositeBytecode.bytecodeLength != 0 ?
                     original(
                         device,
-                        passThroughBytecode.bytecode,
-                        passThroughBytecode.bytecodeLength,
+                        nativeCompositeBytecode.bytecode,
+                        nativeCompositeBytecode.bytecodeLength,
                         nullptr,
-                        passThroughShader.GetAddressOf()) :
+                        nativeCompositeShader.GetAddressOf()) :
                     E_NOINTERFACE;
-                recordSunbeamsNativePassThroughCreation(
-                    passThroughResult,
-                    passThroughShader.Get());
+                recordSunbeamsNativeCompositeCreation(
+                    nativeCompositeResult,
+                    nativeCompositeShader.Get());
             }
             if (!shadowResourceObservationSuppressed &&
                 SUCCEEDED(result) && shader && *shader &&
@@ -3907,7 +3907,7 @@ namespace godrays::render
                         context,
                         currentDepthResourceFrameEpoch())) {
                     boundShader =
-                        selectSunbeamsNativeHandoffPixelShader(shader);
+                        selectSunbeamsNativeCompositePixelShader(shader);
                 }
                 const auto nativeHandoff = boundShader != shader;
                 observeSunbeamsWorldVolumeTransition(context, boundShader);
@@ -3917,6 +3917,9 @@ namespace godrays::render
                     boundShader,
                     nativeHandoff ? nullptr : classInstances,
                     nativeHandoff ? 0u : classInstanceCount);
+                observeGfsdkVisibleOutputPixelShaderBinding(
+                    context,
+                    boundShader);
                 observeSunbeamsPixelShaderBinding(context, boundShader);
                 observeSunbeamsWorldVolumePixelShaderBinding(
                     context,
@@ -3947,6 +3950,8 @@ namespace godrays::render
                     context,
                     SunbeamsDrawMethod::drawIndexed);
                 {
+                    ScopedGfsdkVisibleOutputBinding nativeOutputBinding(
+                        context);
                     ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
                         context);
                     original(
@@ -3985,6 +3990,8 @@ namespace godrays::render
                     context,
                     SunbeamsDrawMethod::draw);
                 {
+                    ScopedGfsdkVisibleOutputBinding nativeOutputBinding(
+                        context);
                     ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
                         context);
                     original(context, vertexCount, startVertexLocation);
@@ -4021,6 +4028,8 @@ namespace godrays::render
                     context,
                     SunbeamsDrawMethod::drawIndexedInstanced);
                 {
+                    ScopedGfsdkVisibleOutputBinding nativeOutputBinding(
+                        context);
                     ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
                         context);
                     original(
@@ -4063,6 +4072,8 @@ namespace godrays::render
                     context,
                     SunbeamsDrawMethod::drawInstanced);
                 {
+                    ScopedGfsdkVisibleOutputBinding nativeOutputBinding(
+                        context);
                     ScopedSunbeamsWorldVolumeBinding worldVolumeBinding(
                         context);
                     original(

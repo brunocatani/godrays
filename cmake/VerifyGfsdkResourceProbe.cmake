@@ -107,8 +107,15 @@ function(godrays_verify_gfsdk_resource_probe
       "state.pass.applyBlendFactor"
       "ApplyLighting=[upsampleQuality={},blend={},blendState=null]"
       "Qualification completed on plugin-owned eye targets"
-      "copyVisibleOutputs("
-      "static_cast<UINT>(eye) * perEyeWidth"
+      "publishVisibleOutputs("
+      "colorSource.GetAddressOf()"
+      "observeGfsdkVisibleOutputPixelShaderBinding("
+      "ScopedGfsdkVisibleOutputBinding::ScopedGfsdkVisibleOutputBinding("
+      "isSunbeamsNativeCompositePixelShader(shader)"
+      "visibleOutputActiveContext"
+      "context_->PSSetShaderResources("
+      "visibleOutputSources"
+      "no Fallout or OpenVR image was modified at the DFComposite stage"
       "state.snapshot.visibleReady"
       "state.snapshot.visibleTerminal"
       "state.snapshot.visibleFrames"
@@ -246,7 +253,8 @@ function(godrays_verify_gfsdk_resource_probe
   string(FIND "${renderer_body}" "runEye(state, context, 0)" first_eye_at)
   string(FIND "${renderer_body}" "runEye(state, context, 1)" second_eye_at)
   string(FIND "${renderer_body}"
-    "visibleCopyIssued = copyVisibleOutputs(" visible_copy_at)
+    "visibleOutputsPublished =\n                                publishVisibleOutputs("
+    visible_publish_at)
   if(scene_copy_at EQUAL -1 OR first_eye_at EQUAL -1 OR
       NOT isolated_state_at LESS scene_copy_at OR
       NOT scene_copy_at LESS first_eye_at)
@@ -254,11 +262,36 @@ function(godrays_verify_gfsdk_resource_probe
       "GFSDK resource probe regression: live scene inputs must be copied inside isolated context state before either GFSDK eye runs")
   endif()
   if(copy_at EQUAL -1 OR second_eye_at EQUAL -1 OR
-      visible_copy_at EQUAL -1 OR NOT first_eye_at LESS second_eye_at OR
-      NOT second_eye_at LESS visible_copy_at)
+      visible_publish_at EQUAL -1 OR NOT first_eye_at LESS second_eye_at OR
+      NOT second_eye_at LESS visible_publish_at)
     message(FATAL_ERROR
-      "GFSDK resource probe regression: both eye transactions must complete before the visible packed-stereo copy")
+      "GFSDK resource probe regression: both eye transactions must complete before the plugin-owned visible outputs are published")
   endif()
+
+  string(FIND "${probe_source}"
+    "[[nodiscard]] bool publishVisibleOutputs(" visible_publish_start)
+  string(FIND "${probe_source}"
+    "void sampleReadback(" visible_publish_end)
+  if(visible_publish_start EQUAL -1 OR visible_publish_end EQUAL -1 OR
+      NOT visible_publish_start LESS visible_publish_end)
+    message(FATAL_ERROR
+      "GFSDK resource probe regression: visible-output publication boundary cannot be isolated")
+  endif()
+  math(EXPR visible_publish_length
+    "${visible_publish_end} - ${visible_publish_start}")
+  string(SUBSTRING "${probe_source}"
+    ${visible_publish_start} ${visible_publish_length}
+    visible_publish_body)
+  foreach(forbidden_visible_publish_text IN ITEMS
+      "CopyResource("
+      "CopySubresourceRegion(")
+    string(FIND "${visible_publish_body}"
+      "${forbidden_visible_publish_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "GFSDK visible-output publication must not mutate a Fallout image-space texture: '${forbidden_visible_publish_text}'")
+    endif()
+  endforeach()
   string(FIND "${renderer_body}" "if (state.readbackPending)" poll_at)
   string(FIND "${renderer_body}" "if (!state.activePrepared" active_gate_at)
   if(poll_at EQUAL -1 OR active_gate_at EQUAL -1 OR

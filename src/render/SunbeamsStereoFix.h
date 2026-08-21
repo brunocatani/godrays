@@ -21,7 +21,7 @@ namespace godrays::render
         std::size_t bytecodeLength{};
     };
 
-    struct SunbeamsNativePassThroughBytecode
+    struct SunbeamsNativeCompositeBytecode
     {
         const void* bytecode{};
         std::size_t bytecodeLength{};
@@ -40,13 +40,13 @@ namespace godrays::render
         std::uint64_t replacementCreationFailures{};
         std::uint64_t stockFallbacks{};
         std::uint64_t stockFallbackFailures{};
-        std::int32_t nativePassThroughCompileResult{};
-        std::size_t nativePassThroughBytecodeLength{};
-        std::uint64_t nativePassThroughCreationAttempts{};
-        std::uint64_t nativePassThroughCreations{};
-        std::uint64_t nativePassThroughCreationFailures{};
-        std::uint64_t nativePassThroughBindings{};
-        std::uint64_t nativePassThroughFallbackBindings{};
+        std::int32_t nativeCompositeCompileResult{};
+        std::size_t nativeCompositeBytecodeLength{};
+        std::uint64_t nativeCompositeCreationAttempts{};
+        std::uint64_t nativeCompositeCreations{};
+        std::uint64_t nativeCompositeCreationFailures{};
+        std::uint64_t nativeCompositeBindings{};
+        std::uint64_t nativeCompositeFallbackBindings{};
     };
 
     [[nodiscard]] bool prepareSunbeamsStereoFix() noexcept;
@@ -65,14 +65,16 @@ namespace godrays::render
         ID3D11PixelShader* shader) noexcept;
     [[nodiscard]] SunbeamsDiagnosticShaderBytecode
         acquireSunbeamsDiagnosticShaderBytecode() noexcept;
-    [[nodiscard]] SunbeamsNativePassThroughBytecode
-        acquireSunbeamsNativePassThroughBytecode() noexcept;
-    void recordSunbeamsNativePassThroughCreation(
+    [[nodiscard]] SunbeamsNativeCompositeBytecode
+        acquireSunbeamsNativeCompositeBytecode() noexcept;
+    void recordSunbeamsNativeCompositeCreation(
         std::int32_t result,
         ID3D11PixelShader* shader) noexcept;
     [[nodiscard]] ID3D11PixelShader*
-        selectSunbeamsNativeHandoffPixelShader(
+        selectSunbeamsNativeCompositePixelShader(
             ID3D11PixelShader* retainedShader) noexcept;
+    [[nodiscard]] bool isSunbeamsNativeCompositePixelShader(
+        ID3D11PixelShader* shader) noexcept;
     [[nodiscard]] SunbeamsStereoFixSnapshot
         sunbeamsStereoFixSnapshot() noexcept;
 }

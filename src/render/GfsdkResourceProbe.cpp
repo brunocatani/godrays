@@ -5,6 +5,7 @@
 #include "render/GfsdkDescriptors.h"
 #include "render/HdrPackedPixelModel.h"
 #include "render/ShadowResourceDiagnostic.h"
+#include "render/SunbeamsStereoFix.h"
 #include "support/Logger.h"
 
 #include <d3d11.h>
@@ -42,11 +43,13 @@ namespace godrays::render
         constexpr std::uint64_t readbackHashOffset =
             14695981039346656037ull;
         constexpr std::uint64_t readbackHashPrime = 1099511628211ull;
+        std::atomic<ID3D11DeviceContext*> visibleOutputActiveContext{};
 
         struct OwnedEyeResources
         {
             Microsoft::WRL::ComPtr<ID3D11Texture2D> colorTexture;
             Microsoft::WRL::ComPtr<ID3D11RenderTargetView> colorTarget;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> colorSource;
             Microsoft::WRL::ComPtr<ID3D11Texture2D> inputReadbackTexture;
             Microsoft::WRL::ComPtr<ID3D11Texture2D> readbackTexture;
             Microsoft::WRL::ComPtr<ID3D11Texture2D> depthTexture;
@@ -60,6 +63,7 @@ namespace godrays::render
                 depthSource.Reset();
                 depthTarget.Reset();
                 depthTexture.Reset();
+                colorSource.Reset();
                 colorTarget.Reset();
                 colorTexture.Reset();
             }
@@ -119,6 +123,11 @@ namespace godrays::render
             std::atomic_uint64_t visibleOwnershipInputMismatches{};
             std::atomic_uintptr_t visibleOwnershipExpectedInput{};
             std::atomic_uintptr_t visibleOwnershipActualInput{};
+            std::array<std::atomic<ID3D11ShaderResourceView*>, 2>
+                visibleOutputSources{};
+            std::atomic_uint64_t visibleOutputBindingAttempts{};
+            std::atomic_uint64_t visibleOutputBindings{};
+            std::atomic_uint64_t visibleOutputBindingFailures{};
             std::atomic_uint64_t rendererLockContentions{};
             std::atomic_bool visibleFollowupReportQueued{};
             std::atomic_bool visibleFollowupReportCompleted{};
@@ -228,6 +237,21 @@ namespace godrays::render
             bool publishCloseStatus) noexcept
         {
             releaseGfsdkExecutionState(state, publishCloseStatus);
+            state.visibleCompositionFrameEpoch.store(
+                0,
+                std::memory_order_release);
+            state.visibleCompositionInput.store(
+                nullptr,
+                std::memory_order_release);
+            for (auto& source : state.visibleOutputSources) {
+                source.store(nullptr, std::memory_order_release);
+            }
+            auto* expectedContext = state.immediateContext.Get();
+            (void)visibleOutputActiveContext.compare_exchange_strong(
+                expectedContext,
+                nullptr,
+                std::memory_order_acq_rel,
+                std::memory_order_relaxed);
             for (auto& resources : state.resources) {
                 resources.reset();
             }
@@ -243,12 +267,6 @@ namespace godrays::render
                 std::memory_order_release);
             state.dflightSceneReadbackPending = false;
             state.readbackPending = false;
-            state.visibleCompositionFrameEpoch.store(
-                0,
-                std::memory_order_release);
-            state.visibleCompositionInput.store(
-                nullptr,
-                std::memory_order_release);
             state.visibleCompositionInputOwner.Reset();
         }
 
@@ -284,6 +302,13 @@ namespace godrays::render
                 output.colorTexture.Get(),
                 nullptr,
                 output.colorTarget.GetAddressOf());
+            if (FAILED(result)) {
+                return result;
+            }
+            result = device->CreateShaderResourceView(
+                output.colorTexture.Get(),
+                nullptr,
+                output.colorSource.GetAddressOf());
             if (FAILED(result)) {
                 return result;
             }
@@ -617,16 +642,15 @@ namespace godrays::render
             return true;
         }
 
-        [[nodiscard]] bool copyVisibleOutputs(
+        [[nodiscard]] bool publishVisibleOutputs(
             ResourceProbeState& state,
-            ID3D11DeviceContext* context,
-            ID3D11Texture2D* packedOutput) noexcept
+            ID3D11Texture2D* packedInput) noexcept
         {
-            if (!context || !packedOutput) {
+            if (!packedInput) {
                 return false;
             }
             D3D11_TEXTURE2D_DESC outputDescription{};
-            packedOutput->GetDesc(&outputDescription);
+            packedInput->GetDesc(&outputDescription);
             const auto perEyeWidth = state.viewers.perEyeWidth;
             const auto perEyeHeight = state.viewers.perEyeHeight;
             if (perEyeWidth == 0 || perEyeHeight == 0 ||
@@ -639,27 +663,8 @@ namespace godrays::render
                 return false;
             }
 
-            const D3D11_BOX sourceRegion{
-                .left = 0,
-                .top = 0,
-                .front = 0,
-                .right = perEyeWidth,
-                .bottom = perEyeHeight,
-                .back = 1
-            };
-            for (std::size_t eye = 0; eye < state.resources.size(); ++eye) {
-                context->CopySubresourceRegion(
-                    packedOutput,
-                    0,
-                    static_cast<UINT>(eye) * perEyeWidth,
-                    0,
-                    0,
-                    state.resources[eye].colorTexture.Get(),
-                    0,
-                    &sourceRegion);
-            }
             Microsoft::WRL::ComPtr<IUnknown> inputIdentity;
-            if (FAILED(packedOutput->QueryInterface(
+            if (FAILED(packedInput->QueryInterface(
                     IID_PPV_ARGS(inputIdentity.GetAddressOf()))) ||
                 !inputIdentity) {
                 return false;
@@ -1239,7 +1244,7 @@ namespace godrays::render
                 snapshot = state.snapshot;
             }
             logging::info(
-                "GFSDK stereo-visible DFComposite integration: ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, failures={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}]. Each eye was written to its matching half of the qualified packed R11G11B10_FLOAT OM-RT0; the OpenVR submission texture was not addressed directly.",
+                "GFSDK stereo-visible DFComposite integration: ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, failures={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}]. Each eye remains in its plugin-owned R11G11B10_FLOAT output for exact-resource composition at ImageSpace[126]; no Fallout or OpenVR image was modified at the DFComposite stage.",
                 snapshot.visibleReady,
                 snapshot.visibleComposed,
                 snapshot.visibleTerminal,
@@ -1295,7 +1300,7 @@ namespace godrays::render
                 true,
                 std::memory_order_release);
             logging::info(
-                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, rejection=[mask=0x{:X},statuses=[viewer={},medium={},light={},pass={}],dimensions={}x{}/expected={}x{}], failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
+                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, rejection=[mask=0x{:X},statuses=[viewer={},medium={},light={},pass={}],dimensions={}x{}/expected={}x{}], failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], outputBindings=[attempts={},bindings={},failures={}], lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
                 gfsdkResourceProbeStatusName(snapshot.status),
                 snapshot.visibleReady,
                 snapshot.visibleComposed,
@@ -1330,6 +1335,12 @@ namespace godrays::render
                 state.visibleOwnershipExpectedInput.load(
                     std::memory_order_relaxed),
                 state.visibleOwnershipActualInput.load(
+                    std::memory_order_relaxed),
+                state.visibleOutputBindingAttempts.load(
+                    std::memory_order_relaxed),
+                state.visibleOutputBindings.load(
+                    std::memory_order_relaxed),
+                state.visibleOutputBindingFailures.load(
                     std::memory_order_relaxed),
                 snapshot.eyes[0].beginStatus,
                 snapshot.eyes[0].getDepthStatus,
@@ -1529,6 +1540,15 @@ namespace godrays::render
         state.visibleOwnershipActualInput.store(
             0,
             std::memory_order_release);
+        state.visibleOutputBindingAttempts.store(
+            0,
+            std::memory_order_release);
+        state.visibleOutputBindings.store(
+            0,
+            std::memory_order_release);
+        state.visibleOutputBindingFailures.store(
+            0,
+            std::memory_order_release);
         state.visibleFollowupReportQueued.store(
             false,
             std::memory_order_release);
@@ -1717,6 +1737,9 @@ namespace godrays::render
                 releasePreparedState(state, true);
                 return false;
             }
+            state.visibleOutputSources[eye].store(
+                state.resources[eye].colorSource.Get(),
+                std::memory_order_release);
         }
         state.snapshot.prepared = true;
         state.snapshot.status =
@@ -1766,10 +1789,14 @@ namespace godrays::render
         auto* const expectedInput =
             state.visibleCompositionInput.load(
                 std::memory_order_acquire);
+        auto* const nativeEye0 = state.visibleOutputSources[0].load(
+            std::memory_order_acquire);
+        auto* const nativeEye1 = state.visibleOutputSources[1].load(
+            std::memory_order_acquire);
         state.visibleOwnershipExpectedInput.store(
             reinterpret_cast<std::uintptr_t>(expectedInput),
             std::memory_order_relaxed);
-        if (!context || !expectedInput) {
+        if (!context || !expectedInput || !nativeEye0 || !nativeEye1) {
             state.visibleOwnershipInputsUnavailable.fetch_add(
                 1,
                 std::memory_order_relaxed);
@@ -1825,6 +1852,94 @@ namespace godrays::render
             std::memory_order_relaxed);
         queueVisibleFollowupReport(state);
         return true;
+    }
+
+    void observeGfsdkVisibleOutputPixelShaderBinding(
+        ID3D11DeviceContext* context,
+        ID3D11PixelShader* shader) noexcept
+    {
+        if (!context || context->GetType() !=
+                D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+            return;
+        }
+        if (isSunbeamsNativeCompositePixelShader(shader)) {
+            visibleOutputActiveContext.store(
+                context,
+                std::memory_order_release);
+            return;
+        }
+        auto* expected = context;
+        (void)visibleOutputActiveContext.compare_exchange_strong(
+            expected,
+            nullptr,
+            std::memory_order_acq_rel,
+            std::memory_order_relaxed);
+    }
+
+    ScopedGfsdkVisibleOutputBinding::ScopedGfsdkVisibleOutputBinding(
+        ID3D11DeviceContext* context) noexcept :
+        context_(context)
+    {
+        if (!context_ || context_->GetType() !=
+                D3D11_DEVICE_CONTEXT_IMMEDIATE ||
+            visibleOutputActiveContext.load(
+                std::memory_order_acquire) != context_) {
+            return;
+        }
+
+        auto& state = resourceProbeState();
+        state.visibleOutputBindingAttempts.fetch_add(
+            1,
+            std::memory_order_relaxed);
+        std::array<ID3D11ShaderResourceView*, 2> outputs{
+            state.visibleOutputSources[0].load(
+                std::memory_order_acquire),
+            state.visibleOutputSources[1].load(
+                std::memory_order_acquire)
+        };
+        if (!outputs[0] || !outputs[1] ||
+            state.visibleCompositionFrameEpoch.load(
+                std::memory_order_acquire) == 0) {
+            state.visibleOutputBindingFailures.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            context_ = nullptr;
+            return;
+        }
+
+        context_->PSGetShaderResources(
+            2,
+            static_cast<UINT>(previousViews_.size()),
+            previousViews_.data());
+        {
+            ScopedShadowResourceObservationSuppression suppression;
+            context_->PSSetShaderResources(
+                2,
+                static_cast<UINT>(outputs.size()),
+                outputs.data());
+        }
+        active_ = true;
+        state.visibleOutputBindings.fetch_add(
+            1,
+            std::memory_order_relaxed);
+    }
+
+    ScopedGfsdkVisibleOutputBinding::~ScopedGfsdkVisibleOutputBinding()
+        noexcept
+    {
+        if (active_ && context_) {
+            ScopedShadowResourceObservationSuppression suppression;
+            context_->PSSetShaderResources(
+                2,
+                static_cast<UINT>(previousViews_.size()),
+                previousViews_.data());
+        }
+        for (auto*& view : previousViews_) {
+            if (view) {
+                view->Release();
+                view = nullptr;
+            }
+        }
     }
 
     void observeGfsdkDFLightDrawCompletion(
@@ -2066,7 +2181,7 @@ namespace godrays::render
         auto sceneInputStatus =
             GfsdkResourceProbeStatus::waitingForSceneInputs;
         bool isolatedRunEntered{};
-        bool visibleCopyIssued{};
+        bool visibleOutputsPublished{};
         {
             ScopedShadowResourceObservationSuppression
                 observationSuppression;
@@ -2097,10 +2212,10 @@ namespace godrays::render
                     if (completedStatus(state.snapshot) ==
                         GfsdkResourceProbeStatus::succeeded) {
                         if (visiblePass) {
-                            visibleCopyIssued = copyVisibleOutputs(
-                                state,
-                                context,
-                                submittedColor);
+                            visibleOutputsPublished =
+                                publishVisibleOutputs(
+                                    state,
+                                    submittedColor);
                         } else {
                             for (auto& resources : state.resources) {
                                 context->CopyResource(
@@ -2151,7 +2266,7 @@ namespace godrays::render
         state.snapshot.status = completedStatus(state.snapshot);
         if (visiblePass) {
             if (state.snapshot.status == GfsdkResourceProbeStatus::succeeded &&
-                visibleCopyIssued) {
+                visibleOutputsPublished) {
                 state.snapshot.visibleComposed = true;
                 ++state.snapshot.visibleFrames;
                 state.visibleCompositionFrameEpoch.store(
@@ -2207,6 +2322,15 @@ namespace godrays::render
                 std::memory_order_relaxed);
         snapshot.visibleOwnershipActualInput =
             state.visibleOwnershipActualInput.load(
+                std::memory_order_relaxed);
+        snapshot.visibleOutputBindingAttempts =
+            state.visibleOutputBindingAttempts.load(
+                std::memory_order_relaxed);
+        snapshot.visibleOutputBindings =
+            state.visibleOutputBindings.load(
+                std::memory_order_relaxed);
+        snapshot.visibleOutputBindingFailures =
+            state.visibleOutputBindingFailures.load(
                 std::memory_order_relaxed);
         return snapshot;
     }
