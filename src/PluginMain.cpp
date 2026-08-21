@@ -87,11 +87,6 @@ namespace
                 submission.submittedTargetHeight);
         const auto mediumDescriptor =
             godrays::render::assembleGfsdkMediumDesc(godraysData);
-        godrays::render::stageGfsdkResourceProbe(
-            viewerDescriptors,
-            mediumDescriptor);
-        (void)godrays::render::prepareGfsdkResourceProbe(
-            godrays::render::capturedD3D11Device());
         if constexpr (gfsdkLateCompositeEnabledForCurrentRuntime) {
             (void)godrays::render::prepareGfsdkLateComposite(
                 godrays::render::capturedD3D11Device());
@@ -169,10 +164,6 @@ namespace
             sunbeamsWorld.frontEyeLocalUv[1][1],
             sunbeamsWorld.publishedSunParams[0],
             sunbeamsWorld.publishedSunParams[1]);
-        godrays::render::stageGfsdkDirectionalPassInputs(
-            viewerDescriptors,
-            godraysData.valid,
-            godraysData.intensity);
         godrays::logging::info(
             "D3D11 snapshot [{}]: importInstalled={}, importOwned={}, protectionRestored={}, createCalls={}, captures={}, additionalDevices={}, failures={}, result=0x{:08X}, importCell=0x{:X}, expectedExport=0x{:X}, device=0x{:X}, context=0x{:X}, swapChain=0x{:X}, featureLevel=0x{:X}, render={}x{}.",
             trigger ? trigger : "unknown",
@@ -838,7 +829,6 @@ namespace
             godrays::render::setStereoDiagnosticOverlayEnabled(
                 sunbeams.stereoDiagnosticOverlayRequested);
             (void)godrays::render::prepareShadowResourceDiagnostic();
-            (void)godrays::render::runGfsdkContextProbe();
         }
 
         switch (message->type) {
@@ -1000,6 +990,8 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             godrays::logging::info(
                 "Late GFSDK renderer-tail hook is not installed; the verified callsite remains engine-owned.");
         }
+        godrays::logging::info(
+            "GFSDK runtime execution is disabled; visible Godrays are owned exclusively by the custom DFLight world-volume path.");
         if (!godrays::render::installDepthResourceDiagnostic()) {
             godrays::logging::critical(
                 "Verified depth-resource diagnostic ownership could not be acquired; retaining process-lifetime hook residency required for safety.");

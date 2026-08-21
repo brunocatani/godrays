@@ -48,7 +48,7 @@ function(godrays_verify_fo4vr_loader source_path)
       "installShadowResourceDiagnostic()"
       "installDFLightShadowDiagnostic()"
       "prepareShadowResourceDiagnostic()"
-      "stageGfsdkDirectionalPassInputs("
+      "GFSDK runtime execution is disabled"
       "RegisterListener(onF4SEMessage)"
       "listenerRegistered ||"
       "ownsD3D11CreationImport()"
@@ -61,6 +61,18 @@ function(godrays_verify_fo4vr_loader source_path)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "FO4VR Load contract regression: '${required_text}' is absent from ${source_path}")
+    endif()
+  endforeach()
+
+  foreach(forbidden_text IN ITEMS
+      "runGfsdkContextProbe()"
+      "stageGfsdkResourceProbe("
+      "prepareGfsdkResourceProbe("
+      "stageGfsdkDirectionalPassInputs(")
+    string(FIND "${loader_source}" "${forbidden_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "FO4VR Load contract regression: disabled GFSDK execution call '${forbidden_text}' is present in ${source_path}")
     endif()
   endforeach()
 

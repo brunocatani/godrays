@@ -433,18 +433,30 @@ function(godrays_verify_gfsdk_resource_probe
   endforeach()
 
   foreach(required_text IN ITEMS
-      "stageGfsdkResourceProbe("
-      "prepareGfsdkResourceProbe("
       "capturedD3D11Device()"
       "submission.submittedTargetWidth"
       "submission.submittedTargetHeight"
       "gfsdkResourceProbeSnapshot()"
       "dfCompositeSceneProbeSnapshot()"
+      "GFSDK runtime execution is disabled"
       "DFComposite scene probe snapshot")
     string(FIND "${loader_source}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "GFSDK resource probe regression: staging boundary '${required_text}' is absent from ${loader_path}")
+    endif()
+  endforeach()
+
+  foreach(forbidden_loader_text IN ITEMS
+      "runGfsdkContextProbe()"
+      "stageGfsdkResourceProbe("
+      "prepareGfsdkResourceProbe("
+      "stageGfsdkDirectionalPassInputs(")
+    string(FIND "${loader_source}"
+      "${forbidden_loader_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "GFSDK resource probe regression: disabled runtime execution call '${forbidden_loader_text}' is present in ${loader_path}")
     endif()
   endforeach()
 
