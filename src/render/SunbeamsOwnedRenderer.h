@@ -11,11 +11,14 @@ namespace godrays::render
         bool preparationAttempted{};
         bool shadersReady{};
         bool resourcesReady{};
+        bool temporalHistoryValid{};
         bool firstDrawReported{};
         std::int32_t lastResult{};
         std::uint64_t attempts{};
         std::uint64_t draws{};
         std::uint64_t failures{};
+        std::uint64_t temporalFrames{};
+        std::uint64_t temporalResets{};
         std::uint32_t fullWidth{};
         std::uint32_t fullHeight{};
         std::uint32_t halfWidth{};

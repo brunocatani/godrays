@@ -38,7 +38,14 @@ function(godrays_verify_sunbeams_owned_renderer
       "state.receiverDepthTarget.Get()"
       "state.blurHorizontalShader.Get()"
       "state.blurVerticalShader.Get()"
+      "state.temporalShader.Get()"
       "state.compositeShader.Get()"
+      "state.historyGlareTargets[writeIndex].Get()"
+      "state.historyDepthTargets[writeIndex].Get()"
+      "captureStereoCameraSnapshot()"
+      "cameraHistoryIsContinuous("
+      "uploadTemporalConstants("
+      "Applied first owned Godrays temporal history frame"
       "fullWidth % 2u != 0"
       "halfWidth % 2u != 0"
       "PSGetShaderResources("
@@ -64,6 +71,11 @@ function(godrays_verify_sunbeams_owned_renderer
       "fullCoordinate.x < int(fullWidth >> 1u)"
       "clamp(coordinate.x, minimumX, maximumX)"
       "depthDifference > 0.002f"
+      "PreviousViewProjection[2]"
+      "previousClip = mul("
+      "previousEyeUv"
+      "expectedPreviousNativeDepth"
+      "depthConfidence"
       "input.position.xy * 0.5f - 0.5f"
       "relativeDifference"
       "return float4(glare.xxx, 0.0f)")
@@ -86,6 +98,9 @@ function(godrays_verify_sunbeams_owned_renderer
 
   foreach(required_header_text IN ITEMS
       "struct SunbeamsOwnedRendererSnapshot"
+      "temporalHistoryValid"
+      "temporalFrames"
+      "temporalResets"
       "prepareSunbeamsOwnedRenderer()"
       "renderSunbeamsOwnedRenderer("
       "sunbeamsOwnedRendererSnapshot()")

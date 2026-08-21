@@ -5,11 +5,14 @@
 #include "render/D3D11Bootstrap.h"
 #include "render/D3D11StateGuard.h"
 #include "render/ShadowResourceDiagnostic.h"
+#include "render/StereoCamera.h"
 #include "render/SunbeamsOwnedShaders.h"
 #include "support/Logger.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 
@@ -26,6 +29,21 @@ namespace godrays::render
         constexpr std::uint32_t sceneDepthSlot = 2;
         constexpr std::uint32_t directionalShadowSlot = 3;
         constexpr std::uint32_t comparisonSamplerSlot = 2;
+        constexpr float temporalHistoryWeight = 0.9F;
+        constexpr float temporalDepthRejectStart = 0.001F;
+        constexpr float temporalDepthRejectEnd = 0.01F;
+        constexpr float temporalTeleportDistance = 256.0F;
+
+        struct alignas(16) TemporalConstants final
+        {
+            float currentEyeOrigin[2][4]{};
+            float previousEyeOrigin[2][4]{};
+            float previousViewProjection[2][16]{};
+            float parameters[4]{};
+        };
+
+        static_assert(sizeof(TemporalConstants) == 208);
+        static_assert(sizeof(TemporalConstants) % 16 == 0);
 
         struct Runtime final
         {
@@ -34,12 +52,14 @@ namespace godrays::render
             ComPtr<ID3DBlob> raymarchBytecode;
             ComPtr<ID3DBlob> blurHorizontalBytecode;
             ComPtr<ID3DBlob> blurVerticalBytecode;
+            ComPtr<ID3DBlob> temporalBytecode;
             ComPtr<ID3DBlob> compositeBytecode;
             ComPtr<ID3D11Device> device;
             ComPtr<ID3D11VertexShader> vertexShader;
             ComPtr<ID3D11PixelShader> raymarchShader;
             ComPtr<ID3D11PixelShader> blurHorizontalShader;
             ComPtr<ID3D11PixelShader> blurVerticalShader;
+            ComPtr<ID3D11PixelShader> temporalShader;
             ComPtr<ID3D11PixelShader> compositeShader;
             ComPtr<ID3D11Texture2D> glareTextureA;
             ComPtr<ID3D11ShaderResourceView> glareSourceA;
@@ -50,12 +70,29 @@ namespace godrays::render
             ComPtr<ID3D11Texture2D> receiverDepthTexture;
             ComPtr<ID3D11ShaderResourceView> receiverDepthSource;
             ComPtr<ID3D11RenderTargetView> receiverDepthTarget;
+            std::array<ComPtr<ID3D11Texture2D>, 2> historyGlareTextures;
+            std::array<ComPtr<ID3D11ShaderResourceView>, 2>
+                historyGlareSources;
+            std::array<ComPtr<ID3D11RenderTargetView>, 2>
+                historyGlareTargets;
+            std::array<ComPtr<ID3D11Texture2D>, 2> historyDepthTextures;
+            std::array<ComPtr<ID3D11ShaderResourceView>, 2>
+                historyDepthSources;
+            std::array<ComPtr<ID3D11RenderTargetView>, 2>
+                historyDepthTargets;
+            ComPtr<ID3D11Buffer> temporalConstants;
+            ComPtr<ID3D11SamplerState> historySampler;
             ComPtr<ID3D11BlendState> additiveBlendState;
             ComPtr<ID3D11DepthStencilState> depthState;
             ComPtr<ID3D11RasterizerState> rasterState;
             bool preparationAttempted{};
             bool shadersReady{};
             bool resourcesReady{};
+            bool temporalHistoryValid{};
+            std::uint32_t historyWriteIndex{};
+            std::uint64_t temporalFrames{};
+            std::uint64_t temporalResets{};
+            StereoCameraSnapshot previousCamera;
             std::int32_t lastResult{ E_PENDING };
             std::uint32_t fullWidth{};
             std::uint32_t fullHeight{};
@@ -73,6 +110,7 @@ namespace godrays::render
         std::atomic_uint64_t draws{};
         std::atomic_uint64_t failures{};
         std::atomic_bool firstDrawReported{};
+        std::atomic_bool firstHistoryBlendReported{};
 
         [[nodiscard]] HRESULT compileShader(
             const char* source,
@@ -111,6 +149,9 @@ namespace godrays::render
 
         void releaseSizeDependentResources(Runtime& state) noexcept
         {
+            if (state.temporalHistoryValid) {
+                ++state.temporalResets;
+            }
             state.glareTextureA.Reset();
             state.glareSourceA.Reset();
             state.glareTargetA.Reset();
@@ -120,6 +161,27 @@ namespace godrays::render
             state.receiverDepthTexture.Reset();
             state.receiverDepthSource.Reset();
             state.receiverDepthTarget.Reset();
+            for (auto& texture : state.historyGlareTextures) {
+                texture.Reset();
+            }
+            for (auto& source : state.historyGlareSources) {
+                source.Reset();
+            }
+            for (auto& target : state.historyGlareTargets) {
+                target.Reset();
+            }
+            for (auto& texture : state.historyDepthTextures) {
+                texture.Reset();
+            }
+            for (auto& source : state.historyDepthSources) {
+                source.Reset();
+            }
+            for (auto& target : state.historyDepthTargets) {
+                target.Reset();
+            }
+            state.temporalHistoryValid = false;
+            state.historyWriteIndex = 0;
+            state.previousCamera = {};
             state.resourcesReady = false;
             state.fullWidth = 0;
             state.fullHeight = 0;
@@ -176,7 +238,9 @@ namespace godrays::render
             }
             if (state.vertexShader && state.raymarchShader &&
                 state.blurHorizontalShader && state.blurVerticalShader &&
-                state.compositeShader && state.additiveBlendState &&
+                state.temporalShader && state.compositeShader &&
+                state.temporalConstants && state.historySampler &&
+                state.additiveBlendState &&
                 state.depthState && state.rasterState) {
                 return true;
             }
@@ -213,10 +277,44 @@ namespace godrays::render
             }
             if (SUCCEEDED(result)) {
                 result = device->CreatePixelShader(
+                    state.temporalBytecode->GetBufferPointer(),
+                    state.temporalBytecode->GetBufferSize(),
+                    nullptr,
+                    state.temporalShader.ReleaseAndGetAddressOf());
+            }
+            if (SUCCEEDED(result)) {
+                result = device->CreatePixelShader(
                     state.compositeBytecode->GetBufferPointer(),
                     state.compositeBytecode->GetBufferSize(),
                     nullptr,
                     state.compositeShader.ReleaseAndGetAddressOf());
+            }
+
+            D3D11_SAMPLER_DESC historySampler{};
+            historySampler.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+            historySampler.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+            historySampler.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+            historySampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            historySampler.ComparisonFunc = D3D11_COMPARISON_NEVER;
+            historySampler.MinLOD = 0.0F;
+            historySampler.MaxLOD = D3D11_FLOAT32_MAX;
+            if (SUCCEEDED(result)) {
+                result = device->CreateSamplerState(
+                    &historySampler,
+                    state.historySampler.ReleaseAndGetAddressOf());
+            }
+
+            D3D11_BUFFER_DESC temporalConstants{};
+            temporalConstants.ByteWidth =
+                static_cast<UINT>(sizeof(TemporalConstants));
+            temporalConstants.Usage = D3D11_USAGE_DYNAMIC;
+            temporalConstants.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            temporalConstants.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+            if (SUCCEEDED(result)) {
+                result = device->CreateBuffer(
+                    &temporalConstants,
+                    nullptr,
+                    state.temporalConstants.ReleaseAndGetAddressOf());
             }
 
             D3D11_BLEND_DESC blend{};
@@ -260,7 +358,9 @@ namespace godrays::render
             state.lastResult = result;
             if (FAILED(result) || !state.vertexShader ||
                 !state.raymarchShader || !state.blurHorizontalShader ||
-                !state.blurVerticalShader || !state.compositeShader ||
+                !state.blurVerticalShader || !state.temporalShader ||
+                !state.compositeShader || !state.temporalConstants ||
+                !state.historySampler ||
                 !state.additiveBlendState || !state.depthState ||
                 !state.rasterState) {
                 return false;
@@ -317,11 +417,42 @@ namespace godrays::render
                     state.receiverDepthSource,
                     state.receiverDepthTarget);
             }
+            for (std::size_t index = 0;
+                 index < state.historyGlareTextures.size() &&
+                 SUCCEEDED(result);
+                 ++index) {
+                result = createScalarTarget(
+                    state.device.Get(),
+                    halfWidth,
+                    halfHeight,
+                    DXGI_FORMAT_R16_FLOAT,
+                    state.historyGlareTextures[index],
+                    state.historyGlareSources[index],
+                    state.historyGlareTargets[index]);
+                if (SUCCEEDED(result)) {
+                    result = createScalarTarget(
+                        state.device.Get(),
+                        halfWidth,
+                        halfHeight,
+                        DXGI_FORMAT_R32_FLOAT,
+                        state.historyDepthTextures[index],
+                        state.historyDepthSources[index],
+                        state.historyDepthTargets[index]);
+                }
+            }
             state.lastResult = result;
             state.resourcesReady = SUCCEEDED(result) &&
                 state.glareSourceA && state.glareTargetA &&
                 state.glareSourceB && state.glareTargetB &&
-                state.receiverDepthSource && state.receiverDepthTarget;
+                state.receiverDepthSource && state.receiverDepthTarget &&
+                state.historyGlareSources[0] &&
+                state.historyGlareTargets[0] &&
+                state.historyGlareSources[1] &&
+                state.historyGlareTargets[1] &&
+                state.historyDepthSources[0] &&
+                state.historyDepthTargets[0] &&
+                state.historyDepthSources[1] &&
+                state.historyDepthTargets[1];
             if (!state.resourcesReady) {
                 releaseSizeDependentResources(state);
                 return false;
@@ -380,6 +511,84 @@ namespace godrays::render
             context->RSSetViewports(1, &viewport);
             context->SetPredication(nullptr, FALSE);
         }
+
+        [[nodiscard]] bool cameraHistoryIsContinuous(
+            const StereoCameraSnapshot& current,
+            const StereoCameraSnapshot& previous) noexcept
+        {
+            if (!current.valid || !previous.valid) {
+                return false;
+            }
+            constexpr auto maximumDistanceSquared =
+                temporalTeleportDistance * temporalTeleportDistance;
+            for (std::size_t eye = 0; eye < 2; ++eye) {
+                float distanceSquared{};
+                for (std::size_t component = 0;
+                     component < 3;
+                     ++component) {
+                    const auto difference =
+                        current.origin[eye][component] -
+                        previous.origin[eye][component];
+                    if (!std::isfinite(difference)) {
+                        return false;
+                    }
+                    distanceSquared += difference * difference;
+                }
+                if (!std::isfinite(distanceSquared) ||
+                    distanceSquared > maximumDistanceSquared) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        [[nodiscard]] bool uploadTemporalConstants(
+            Runtime& state,
+            ID3D11DeviceContext* context,
+            const StereoCameraSnapshot& current,
+            bool historyUsable) noexcept
+        {
+            if (!context || !state.temporalConstants || !current.valid) {
+                state.lastResult = E_POINTER;
+                return false;
+            }
+            const auto& previous = historyUsable ?
+                state.previousCamera : current;
+            TemporalConstants values{};
+            for (std::size_t eye = 0; eye < 2; ++eye) {
+                std::copy(
+                    current.origin[eye].begin(),
+                    current.origin[eye].end(),
+                    values.currentEyeOrigin[eye]);
+                std::copy(
+                    previous.origin[eye].begin(),
+                    previous.origin[eye].end(),
+                    values.previousEyeOrigin[eye]);
+                std::copy(
+                    previous.recordMatrixD0[eye].begin(),
+                    previous.recordMatrixD0[eye].end(),
+                    values.previousViewProjection[eye]);
+            }
+            values.parameters[0] = historyUsable ? 1.0F : 0.0F;
+            values.parameters[1] = temporalHistoryWeight;
+            values.parameters[2] = temporalDepthRejectStart;
+            values.parameters[3] = temporalDepthRejectEnd;
+
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            const auto result = context->Map(
+                state.temporalConstants.Get(),
+                0,
+                D3D11_MAP_WRITE_DISCARD,
+                0,
+                &mapped);
+            state.lastResult = result;
+            if (FAILED(result) || !mapped.pData) {
+                return false;
+            }
+            std::memcpy(mapped.pData, &values, sizeof(values));
+            context->Unmap(state.temporalConstants.Get(), 0);
+            return true;
+        }
     }
 
     bool prepareSunbeamsOwnedRenderer() noexcept
@@ -431,6 +640,14 @@ namespace godrays::render
         }
         if (SUCCEEDED(result)) {
             result = compileShader(
+                sunbeams_owned_shaders::temporal,
+                "FO4VRGodraysOwnedTemporalPS",
+                "ps_5_0",
+                nullptr,
+                state.temporalBytecode);
+        }
+        if (SUCCEEDED(result)) {
+            result = compileShader(
                 sunbeams_owned_shaders::composite,
                 "FO4VRGodraysOwnedCompositePS",
                 "ps_5_0",
@@ -441,10 +658,11 @@ namespace godrays::render
         state.shadersReady = SUCCEEDED(result) &&
             state.vertexBytecode && state.raymarchBytecode &&
             state.blurHorizontalBytecode &&
-            state.blurVerticalBytecode && state.compositeBytecode;
+            state.blurVerticalBytecode && state.temporalBytecode &&
+            state.compositeBytecode;
         if (state.shadersReady) {
             logging::info(
-                "Prepared owned Godrays pipeline: half-resolution 64-sample integration, stereo-seam-safe bilateral filtering, and full-resolution additive composition.");
+                "Prepared owned Godrays pipeline: half-resolution 64-sample integration, stereo-seam-safe bilateral and temporal filtering, and full-resolution additive composition.");
         }
         return state.shadersReady;
     }
@@ -528,6 +746,7 @@ namespace godrays::render
             failures.fetch_add(1, std::memory_order_relaxed);
             return;
         }
+        const auto currentCamera = captureStereoCameraSnapshot();
 
         ScopedShadowResourceObservationSuppression suppression;
         D3D11StateGuard guard(context);
@@ -600,6 +819,83 @@ namespace godrays::render
             blurInputs.data());
         context->Draw(3, 0);
 
+        ID3D11ShaderResourceView* filteredGlareSource =
+            state.glareSourceA.Get();
+        const auto historyWasValid = state.temporalHistoryValid;
+        const auto historyUsable = historyWasValid &&
+            cameraHistoryIsContinuous(
+                currentCamera,
+                state.previousCamera);
+        const auto temporalReady = currentCamera.valid &&
+            uploadTemporalConstants(
+                state,
+                context,
+                currentCamera,
+                historyUsable);
+        if (temporalReady) {
+            const auto writeIndex = state.historyWriteIndex;
+            const auto readIndex = writeIndex ^ 1u;
+            std::array<ID3D11RenderTargetView*, 2> temporalTargets{
+                state.historyGlareTargets[writeIndex].Get(),
+                state.historyDepthTargets[writeIndex].Get()
+            };
+            context->OMSetRenderTargets(
+                static_cast<UINT>(temporalTargets.size()),
+                temporalTargets.data(),
+                nullptr);
+            context->PSSetShader(state.temporalShader.Get(), nullptr, 0);
+            std::array<ID3D11ShaderResourceView*, 4> temporalInputs{
+                state.glareSourceA.Get(),
+                state.receiverDepthSource.Get(),
+                state.historyGlareSources[readIndex].Get(),
+                state.historyDepthSources[readIndex].Get()
+            };
+            context->PSSetShaderResources(
+                0,
+                static_cast<UINT>(temporalInputs.size()),
+                temporalInputs.data());
+            auto* rawHistorySampler = state.historySampler.Get();
+            context->PSSetSamplers(0, 1, &rawHistorySampler);
+            std::array<ID3D11Buffer*, 4> temporalConstantBuffers{
+                state.temporalConstants.Get(),
+                constants[2].Get(),
+                constants[3].Get(),
+                constants[4].Get()
+            };
+            context->PSSetConstantBuffers(
+                0,
+                static_cast<UINT>(temporalConstantBuffers.size()),
+                temporalConstantBuffers.data());
+            context->Draw(3, 0);
+
+            filteredGlareSource =
+                state.historyGlareSources[writeIndex].Get();
+            state.previousCamera = currentCamera;
+            state.temporalHistoryValid = true;
+            state.historyWriteIndex = readIndex;
+            ++state.temporalFrames;
+            if (historyWasValid && !historyUsable) {
+                ++state.temporalResets;
+            }
+            if (historyUsable &&
+                !firstHistoryBlendReported.exchange(
+                    true,
+                    std::memory_order_acq_rel)) {
+                logging::info(
+                    "Applied first owned Godrays temporal history frame: stereoReprojection=true, historyWeight={}, depthReject=[{},{}], teleportResetDistance={}.",
+                    temporalHistoryWeight,
+                    temporalDepthRejectStart,
+                    temporalDepthRejectEnd,
+                    temporalTeleportDistance);
+            }
+        } else {
+            if (historyWasValid) {
+                ++state.temporalResets;
+            }
+            state.temporalHistoryValid = false;
+            state.previousCamera = {};
+        }
+
         bindFullscreenState(
             state,
             context,
@@ -613,7 +909,7 @@ namespace godrays::render
             0xFFFFFFFFu);
         context->PSSetShader(state.compositeShader.Get(), nullptr, 0);
         std::array<ID3D11ShaderResourceView*, 3> compositeInputs{
-            state.glareSourceA.Get(),
+            filteredGlareSource,
             state.receiverDepthSource.Get(),
             inputs[0].Get()
         };
@@ -623,7 +919,7 @@ namespace godrays::render
             compositeInputs.data());
         context->Draw(3, 0);
 
-        constexpr std::array<ID3D11ShaderResourceView*, 3> nullInputs{};
+        constexpr std::array<ID3D11ShaderResourceView*, 4> nullInputs{};
         context->PSSetShaderResources(
             0,
             static_cast<UINT>(nullInputs.size()),
@@ -637,12 +933,14 @@ namespace godrays::render
                 true,
                 std::memory_order_acq_rel)) {
             logging::info(
-                "Issued first owned Godrays frame: full={}x{}, half={}x{}, opticalSamples=64, filters=bilateral-HV, composite=additive, frame={}.",
+                "Issued first owned Godrays frame: full={}x{}, half={}x{}, opticalSamples=64, filters=bilateral-HV+temporal-reprojection, composite=additive, frame={}, temporalFrames={}, historyValid={}.",
                 state.fullWidth,
                 state.fullHeight,
                 state.halfWidth,
                 state.halfHeight,
-                completedDraws);
+                completedDraws,
+                state.temporalFrames,
+                state.temporalHistoryValid);
         }
     }
 
@@ -655,12 +953,15 @@ namespace godrays::render
             .preparationAttempted = state.preparationAttempted,
             .shadersReady = state.shadersReady,
             .resourcesReady = state.resourcesReady,
+            .temporalHistoryValid = state.temporalHistoryValid,
             .firstDrawReported = firstDrawReported.load(
                 std::memory_order_acquire),
             .lastResult = state.lastResult,
             .attempts = attempts.load(std::memory_order_relaxed),
             .draws = draws.load(std::memory_order_relaxed),
             .failures = failures.load(std::memory_order_relaxed),
+            .temporalFrames = state.temporalFrames,
+            .temporalResets = state.temporalResets,
             .fullWidth = state.fullWidth,
             .fullHeight = state.fullHeight,
             .halfWidth = state.halfWidth,
