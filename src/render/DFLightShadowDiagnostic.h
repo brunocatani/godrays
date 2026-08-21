@@ -155,6 +155,14 @@ namespace godrays::render
         std::uintptr_t nativeDFLightConstantBuffer{};
         std::uintptr_t nativeStereoConstantBuffer{};
         std::uintptr_t nativeCameraConstantBuffer{};
+        bool constantSnapshotsReady{};
+        std::uint64_t constantSnapshotBindingId{};
+        std::uint64_t constantSnapshotCopies{};
+        std::uint64_t constantSnapshotFailures{};
+        std::uint64_t constantSnapshotContentions{};
+        std::uintptr_t dFLightConstantSnapshot{};
+        std::uintptr_t stereoConstantSnapshot{};
+        std::uintptr_t cameraConstantSnapshot{};
         std::size_t qualifiedDepthResourceIndex{
             static_cast<std::size_t>(-1)
         };

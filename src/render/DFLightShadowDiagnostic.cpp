@@ -836,6 +836,23 @@ namespace godrays::render
         std::atomic_size_t gpuBoundNativeCameraConstantBufferIndex{
             invalidQualifiedNativeConstantBufferIndex
         };
+        // The native buffers use D3D11_MAP_WRITE_DISCARD and can be renamed
+        // after the verified draw. These process-lifetime default buffers own
+        // command-stream copies of the exact completed draw state.
+        std::atomic_flag gpuConstantSnapshotWriter = ATOMIC_FLAG_INIT;
+        Microsoft::WRL::ComPtr<ID3D11Buffer>
+            gpuDFLightConstantSnapshotOwner;
+        Microsoft::WRL::ComPtr<ID3D11Buffer>
+            gpuStereoConstantSnapshotOwner;
+        Microsoft::WRL::ComPtr<ID3D11Buffer>
+            gpuCameraConstantSnapshotOwner;
+        std::atomic<ID3D11Buffer*> gpuDFLightConstantSnapshot{};
+        std::atomic<ID3D11Buffer*> gpuStereoConstantSnapshot{};
+        std::atomic<ID3D11Buffer*> gpuCameraConstantSnapshot{};
+        std::atomic_uint64_t gpuConstantSnapshotBindingId{};
+        std::atomic_uint64_t gpuConstantSnapshotCopies{};
+        std::atomic_uint64_t gpuConstantSnapshotFailures{};
+        std::atomic_uint64_t gpuConstantSnapshotContentions{};
         std::atomic_bool firstGpuBindingReportQueued{};
         std::atomic_bool firstGpuBindingReportCompleted{};
         std::atomic_uint64_t firstGpuBindingReportQueueFailures{};
@@ -3159,6 +3176,36 @@ namespace godrays::render
             output.verifiedShaderBindings =
                 verifiedVrDFLightPixelShaderBindings.load(
                     std::memory_order_relaxed);
+            output.constantSnapshotBindingId =
+                gpuConstantSnapshotBindingId.load(
+                    std::memory_order_acquire);
+            output.constantSnapshotCopies =
+                gpuConstantSnapshotCopies.load(
+                    std::memory_order_relaxed);
+            output.constantSnapshotFailures =
+                gpuConstantSnapshotFailures.load(
+                    std::memory_order_relaxed);
+            output.constantSnapshotContentions =
+                gpuConstantSnapshotContentions.load(
+                    std::memory_order_relaxed);
+            output.dFLightConstantSnapshot =
+                reinterpret_cast<std::uintptr_t>(
+                    gpuDFLightConstantSnapshot.load(
+                        std::memory_order_acquire));
+            output.stereoConstantSnapshot =
+                reinterpret_cast<std::uintptr_t>(
+                    gpuStereoConstantSnapshot.load(
+                        std::memory_order_acquire));
+            output.cameraConstantSnapshot =
+                reinterpret_cast<std::uintptr_t>(
+                    gpuCameraConstantSnapshot.load(
+                        std::memory_order_acquire));
+            output.constantSnapshotsReady =
+                output.constantSnapshotBindingId != 0 &&
+                output.constantSnapshotCopies != 0 &&
+                output.dFLightConstantSnapshot != 0 &&
+                output.stereoConstantSnapshot != 0 &&
+                output.cameraConstantSnapshot != 0;
             for (std::size_t attempt = 0; attempt < 4; ++attempt) {
                 const auto before =
                     gpuBindingSequence.load(std::memory_order_acquire);
@@ -4405,6 +4452,193 @@ namespace godrays::render
             return true;
         }
 
+        [[nodiscard]] bool createConstantSnapshotBuffer(
+            ID3D11Device* device,
+            const D3D11_BUFFER_DESC& sourceDescription,
+            Microsoft::WRL::ComPtr<ID3D11Buffer>& output) noexcept
+        {
+            if (!device || sourceDescription.ByteWidth == 0) {
+                return false;
+            }
+            auto description = sourceDescription;
+            description.Usage = D3D11_USAGE_DEFAULT;
+            description.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            description.CPUAccessFlags = 0;
+            description.MiscFlags = 0;
+            description.StructureByteStride = 0;
+            ID3D11Buffer* created{};
+            const auto result = device->CreateBuffer(
+                &description,
+                nullptr,
+                &created);
+            output.Attach(created);
+            return SUCCEEDED(result) && output;
+        }
+
+        void captureDFLightConstantSnapshots(
+            ID3D11DeviceContext* context) noexcept
+        {
+            if (!context ||
+                context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) {
+                return;
+            }
+            if (gpuConstantSnapshotWriter.test_and_set(
+                    std::memory_order_acquire)) {
+                gpuConstantSnapshotContentions.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
+            bool captured{};
+            do {
+                DFLightGpuBindingSnapshot binding;
+                if (!readGpuBindingSnapshot(binding) ||
+                    binding.context !=
+                        reinterpret_cast<std::uintptr_t>(context)) {
+                    break;
+                }
+
+                Microsoft::WRL::ComPtr<ID3D11PixelShader> pixelShader;
+                Microsoft::WRL::ComPtr<ID3D11Buffer> dFLightConstants;
+                Microsoft::WRL::ComPtr<ID3D11Buffer> stereoConstants;
+                Microsoft::WRL::ComPtr<ID3D11Buffer> cameraConstants;
+                ID3D11PixelShader* acquiredPixelShader{};
+                context->PSGetShader(
+                    &acquiredPixelShader,
+                    nullptr,
+                    nullptr);
+                pixelShader.Attach(acquiredPixelShader);
+                context->PSGetConstantBuffers(
+                    nativeDFLightConstantBufferSlot,
+                    1,
+                    dFLightConstants.GetAddressOf());
+                context->PSGetConstantBuffers(
+                    nativeDFLightStereoConstantBufferSlot,
+                    1,
+                    stereoConstants.GetAddressOf());
+                context->PSGetConstantBuffers(
+                    nativeDFLightCameraConstantBufferSlot,
+                    1,
+                    cameraConstants.GetAddressOf());
+                if (reinterpret_cast<std::uintptr_t>(pixelShader.Get()) !=
+                        binding.pixelShader ||
+                    reinterpret_cast<std::uintptr_t>(
+                        dFLightConstants.Get()) !=
+                        binding.nativeDFLightConstantBuffer ||
+                    reinterpret_cast<std::uintptr_t>(
+                        stereoConstants.Get()) !=
+                        binding.nativeStereoConstantBuffer ||
+                    reinterpret_cast<std::uintptr_t>(
+                        cameraConstants.Get()) !=
+                        binding.nativeCameraConstantBuffer) {
+                    break;
+                }
+
+                D3D11_BUFFER_DESC dFLightDescription{};
+                D3D11_BUFFER_DESC stereoDescription{};
+                D3D11_BUFFER_DESC cameraDescription{};
+                dFLightConstants->GetDesc(&dFLightDescription);
+                stereoConstants->GetDesc(&stereoDescription);
+                cameraConstants->GetDesc(&cameraDescription);
+                if (!validNativeConstantBufferDescription(
+                        dFLightDescription,
+                        nativeDFLightConstantBufferBytes) ||
+                    !validNativeConstantBufferDescription(
+                        stereoDescription,
+                        nativeDFLightStereoConstantBufferBytes) ||
+                    !validNativeConstantBufferDescription(
+                        cameraDescription,
+                        nativeDFLightCameraConstantBufferBytes)) {
+                    break;
+                }
+
+                if (!gpuDFLightConstantSnapshotOwner ||
+                    !gpuStereoConstantSnapshotOwner ||
+                    !gpuCameraConstantSnapshotOwner) {
+                    if (gpuDFLightConstantSnapshotOwner ||
+                        gpuStereoConstantSnapshotOwner ||
+                        gpuCameraConstantSnapshotOwner) {
+                        break;
+                    }
+                    Microsoft::WRL::ComPtr<ID3D11Device> device;
+                    context->GetDevice(device.GetAddressOf());
+                    Microsoft::WRL::ComPtr<ID3D11Buffer> nextDFLight;
+                    Microsoft::WRL::ComPtr<ID3D11Buffer> nextStereo;
+                    Microsoft::WRL::ComPtr<ID3D11Buffer> nextCamera;
+                    if (!createConstantSnapshotBuffer(
+                            device.Get(),
+                            dFLightDescription,
+                            nextDFLight) ||
+                        !createConstantSnapshotBuffer(
+                            device.Get(),
+                            stereoDescription,
+                            nextStereo) ||
+                        !createConstantSnapshotBuffer(
+                            device.Get(),
+                            cameraDescription,
+                            nextCamera)) {
+                        break;
+                    }
+                    gpuDFLightConstantSnapshotOwner =
+                        std::move(nextDFLight);
+                    gpuStereoConstantSnapshotOwner =
+                        std::move(nextStereo);
+                    gpuCameraConstantSnapshotOwner =
+                        std::move(nextCamera);
+                    gpuDFLightConstantSnapshot.store(
+                        gpuDFLightConstantSnapshotOwner.Get(),
+                        std::memory_order_release);
+                    gpuStereoConstantSnapshot.store(
+                        gpuStereoConstantSnapshotOwner.Get(),
+                        std::memory_order_release);
+                    gpuCameraConstantSnapshot.store(
+                        gpuCameraConstantSnapshotOwner.Get(),
+                        std::memory_order_release);
+                } else {
+                    D3D11_BUFFER_DESC snapshotDFLightDescription{};
+                    D3D11_BUFFER_DESC snapshotStereoDescription{};
+                    D3D11_BUFFER_DESC snapshotCameraDescription{};
+                    gpuDFLightConstantSnapshotOwner->GetDesc(
+                        &snapshotDFLightDescription);
+                    gpuStereoConstantSnapshotOwner->GetDesc(
+                        &snapshotStereoDescription);
+                    gpuCameraConstantSnapshotOwner->GetDesc(
+                        &snapshotCameraDescription);
+                    if (snapshotDFLightDescription.ByteWidth !=
+                            dFLightDescription.ByteWidth ||
+                        snapshotStereoDescription.ByteWidth !=
+                            stereoDescription.ByteWidth ||
+                        snapshotCameraDescription.ByteWidth !=
+                            cameraDescription.ByteWidth) {
+                        break;
+                    }
+                }
+
+                context->CopyResource(
+                    gpuDFLightConstantSnapshotOwner.Get(),
+                    dFLightConstants.Get());
+                context->CopyResource(
+                    gpuStereoConstantSnapshotOwner.Get(),
+                    stereoConstants.Get());
+                context->CopyResource(
+                    gpuCameraConstantSnapshotOwner.Get(),
+                    cameraConstants.Get());
+                gpuConstantSnapshotBindingId.store(
+                    binding.bindingId,
+                    std::memory_order_release);
+                gpuConstantSnapshotCopies.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                captured = true;
+            } while (false);
+            if (!captured) {
+                gpuConstantSnapshotFailures.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+            gpuConstantSnapshotWriter.clear(std::memory_order_release);
+        }
+
         [[nodiscard]] bool publishDFLightPacketShadowBinding(
             ID3D11DeviceContext* context,
             const DFLightContextBindingState& state) noexcept
@@ -4664,6 +4898,7 @@ namespace godrays::render
                             std::memory_order_acquire) != context) {
             return;
         }
+        captureDFLightConstantSnapshots(context);
         observeGfsdkDFLightDrawCompletion(
             context,
             static_cast<std::uint32_t>(method));
@@ -4706,40 +4941,18 @@ namespace godrays::render
             output.Reset();
             return false;
         }
-        const auto dFLightConstantBufferCount =
-            qualifiedNativeDFLightConstantBufferCount.load(
-                std::memory_order_acquire);
-        const auto stereoConstantBufferCount =
-            qualifiedNativeStereoConstantBufferCount.load(
-                std::memory_order_acquire);
-        const auto cameraConstantBufferCount =
-            qualifiedNativeCameraConstantBufferCount.load(
-                std::memory_order_acquire);
-        if (snapshot.qualifiedNativeDFLightConstantBufferIndex >=
-                dFLightConstantBufferCount ||
-            snapshot.qualifiedNativeDFLightConstantBufferIndex >=
-                maximumQualifiedNativeConstantBuffers ||
-            snapshot.qualifiedNativeStereoConstantBufferIndex >=
-                stereoConstantBufferCount ||
-            snapshot.qualifiedNativeStereoConstantBufferIndex >=
-                maximumQualifiedNativeConstantBuffers ||
-            snapshot.qualifiedNativeCameraConstantBufferIndex >=
-                cameraConstantBufferCount ||
-            snapshot.qualifiedNativeCameraConstantBufferIndex >=
-                maximumQualifiedNativeConstantBuffers) {
+        if (!snapshot.constantSnapshotsReady ||
+            snapshot.constantSnapshotBindingId != snapshot.bindingId) {
             output.Reset();
             comparisonSampler.Reset();
             return false;
         }
-        nativeDFLightConstantBuffer =
-            qualifiedNativeDFLightConstantBufferOwners[
-                snapshot.qualifiedNativeDFLightConstantBufferIndex];
-        nativeStereoConstantBuffer =
-            qualifiedNativeStereoConstantBufferOwners[
-                snapshot.qualifiedNativeStereoConstantBufferIndex];
-        nativeCameraConstantBuffer =
-            qualifiedNativeCameraConstantBufferOwners[
-                snapshot.qualifiedNativeCameraConstantBufferIndex];
+        nativeDFLightConstantBuffer = reinterpret_cast<ID3D11Buffer*>(
+            snapshot.dFLightConstantSnapshot);
+        nativeStereoConstantBuffer = reinterpret_cast<ID3D11Buffer*>(
+            snapshot.stereoConstantSnapshot);
+        nativeCameraConstantBuffer = reinterpret_cast<ID3D11Buffer*>(
+            snapshot.cameraConstantSnapshot);
         if (!nativeDFLightConstantBuffer ||
             !nativeStereoConstantBuffer ||
             !nativeCameraConstantBuffer) {
@@ -5088,7 +5301,7 @@ namespace godrays::render
             producer.baseTransform[14],
             producer.baseTransform[15]);
         logging::info(
-            "DFLight GPU binding [{}]: stable={}, bindingId={}, observations={}, qualifiedPairs={}, contended={}, verifiedShader=[created={}/{},bound={}/{},object=0x{:X},index={},bytecodeSize={},checksumWords={:08X}/{:08X}/{:08X}/{:08X},verified={}], firstReport=[queued={},completed={},queueFailures={}], context=0x{:X}, views=[t3=0x{:X},t5=0x{:X}], comparisonSampler=0x{:X}, nativeConstantBuffers=[b2=0x{:X}/{} bytes,b8=0x{:X}/{} bytes,b12=0x{:X}/{} bytes], qualified=[t3={},t5={},sampler={},b2={},b8={},b12={}], samplerDesc=[filter={},address={}/{}/{},comparison={}].",
+            "DFLight GPU binding [{}]: stable={}, bindingId={}, observations={}, qualifiedPairs={}, contended={}, verifiedShader=[created={}/{},bound={}/{},object=0x{:X},index={},bytecodeSize={},checksumWords={:08X}/{:08X}/{:08X}/{:08X},verified={}], firstReport=[queued={},completed={},queueFailures={}], context=0x{:X}, views=[t3=0x{:X},t5=0x{:X}], comparisonSampler=0x{:X}, nativeConstantBuffers=[b2=0x{:X}/{} bytes,b8=0x{:X}/{} bytes,b12=0x{:X}/{} bytes], constantSnapshots=[ready={},binding={},copies={},failures={},contentions={},b2=0x{:X},b8=0x{:X},b12=0x{:X}], qualified=[t3={},t5={},sampler={},b2={},b8={},b12={}], samplerDesc=[filter={},address={}/{}/{},comparison={}].",
             trigger ? trigger : "unknown",
             snapshot.gpuBinding.stable,
             snapshot.gpuBinding.bindingId,
@@ -5121,6 +5334,14 @@ namespace godrays::render
             snapshot.gpuBinding.nativeStereoConstantBufferBytes,
             snapshot.gpuBinding.nativeCameraConstantBuffer,
             snapshot.gpuBinding.nativeCameraConstantBufferBytes,
+            snapshot.gpuBinding.constantSnapshotsReady,
+            snapshot.gpuBinding.constantSnapshotBindingId,
+            snapshot.gpuBinding.constantSnapshotCopies,
+            snapshot.gpuBinding.constantSnapshotFailures,
+            snapshot.gpuBinding.constantSnapshotContentions,
+            snapshot.gpuBinding.dFLightConstantSnapshot,
+            snapshot.gpuBinding.stereoConstantSnapshot,
+            snapshot.gpuBinding.cameraConstantSnapshot,
             snapshot.gpuBinding.qualifiedDepthResourceIndex,
             snapshot.gpuBinding.qualifiedShadowResourceIndex,
             snapshot.gpuBinding.qualifiedComparisonSamplerIndex,
