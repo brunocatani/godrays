@@ -100,10 +100,11 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "visibleSamples * GlareColor.x * SunParams.z"
       "0.0015625f"
       "MaximumHdrChannel = 65000.0f"
-      "all(isfinite(CascadeData))"
-      "all(isfinite(SunDirection))"
-      "all(isfinite(VolumeData))"
-      "const float glare = isfinite(rawGlare) ?"
+      "(asuint(value) & 0x7F800000u) != 0x7F800000u"
+      "finiteValue4(CascadeData)"
+      "finiteValue4(SunDirection)"
+      "finiteValue4(VolumeData)"
+      "const float glare = finiteValue(rawGlare) ?"
       "min(imageColor + glare.xxx, MaximumHdrChannel.xxx)")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
