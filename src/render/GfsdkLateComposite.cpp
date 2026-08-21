@@ -38,6 +38,11 @@ namespace godrays::render
         constexpr std::array<std::uint8_t, 4> waitTargetPrologue{
             0x48, 0x83, 0xC1, 0x50
         };
+        // The retained world-volume pass owns the current visible shafts.
+        // Keep the late GFSDK hook installed for exact call-boundary
+        // telemetry, but do not touch the engine HDR target in this
+        // controlled isolation candidate.
+        constexpr bool lateCompositeVisibleForCurrentRuntime = false;
 
         using WaitForStereoWork = void (*)(void* coordinator);
         using Microsoft::WRL::ComPtr;
@@ -78,6 +83,7 @@ namespace godrays::render
         std::atomic_bool firstTargetUnavailableLogged{};
         std::atomic_bool firstTargetRejectedLogged{};
         std::atomic_bool firstDrawLogged{};
+        std::atomic_bool firstSuppressedDrawLogged{};
         std::uintptr_t callsite{};
         std::uintptr_t originalTarget{};
         WaitForStereoWork originalWaitForStereoWork{};
@@ -219,6 +225,15 @@ namespace godrays::render
 
         void renderLateComposite() noexcept
         {
+            if (!lateCompositeVisibleForCurrentRuntime) {
+                if (!firstSuppressedDrawLogged.exchange(
+                        true,
+                        std::memory_order_acq_rel)) {
+                    logging::info(
+                        "Late GFSDK HDR composition is isolated: the verified renderer-tail hook remains active, but no HDR target access or draw is permitted.");
+                }
+                return;
+            }
             frameAttempts.fetch_add(1, std::memory_order_relaxed);
             const auto epoch = currentDepthResourceFrameEpoch();
             GfsdkVisibleLightingFrame frame;
