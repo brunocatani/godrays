@@ -126,8 +126,12 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "NativeEye0.Sample(ImageSampler, eyeUv).rgb"
       "NativeInput1.Sample(ImageSampler, eyeUv).rgb"
       "NativeInput0.Sample(ImageSampler, eyeUv).rgb"
-      "volumetricScattering = max("
-      "nativeOutput - nativeInput"
+      "nativeValuesFinite ="
+      "all(isfinite(nativeOutput))"
+      "all(isfinite(nativeInput))"
+      "all(isfinite(nativeDelta))"
+      "volumetricScattering = nativeValuesFinite ?"
+      "max(nativeDelta, 0.0f)"
       "sceneColor + volumetricScattering")
     string(FIND "${shader_source}"
       "${required_native_composite_shader_text}" found_at)

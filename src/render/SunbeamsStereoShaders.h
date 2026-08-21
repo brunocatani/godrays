@@ -499,9 +499,14 @@ float4 main(PixelInput input) : SV_Target
     // Input/output were captured before Fallout's final sky composition.
     // Only positive in-scattering transfers safely to this later stage;
     // earlier attenuation must not subtract the completed sky.
-    const float3 volumetricScattering = max(
-        nativeOutput - nativeInput,
-        0.0f);
+    const float3 nativeDelta = nativeOutput - nativeInput;
+    const bool nativeValuesFinite =
+        all(isfinite(nativeOutput)) &&
+        all(isfinite(nativeInput)) &&
+        all(isfinite(nativeDelta));
+    const float3 volumetricScattering = nativeValuesFinite ?
+        max(nativeDelta, 0.0f) :
+        0.0f;
     return float4(sceneColor + volumetricScattering, 1.0f);
 }
 )";
