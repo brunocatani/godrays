@@ -3904,17 +3904,19 @@ namespace godrays::render
                 auto* boundShader = shader;
                 if (isSunbeamsStereoPixelShader(shader) &&
                     gfsdkResourceProbeOwnsVisibleFrame(
+                        context,
                         currentDepthResourceFrameEpoch())) {
                     boundShader =
                         selectSunbeamsNativeHandoffPixelShader(shader);
                 }
+                const auto nativeHandoff = boundShader != shader;
                 observeSunbeamsWorldVolumeTransition(context, boundShader);
                 observeSunbeamsPixelShaderTransition(context, boundShader);
                 original(
                     context,
                     boundShader,
-                    classInstances,
-                    classInstanceCount);
+                    nativeHandoff ? nullptr : classInstances,
+                    nativeHandoff ? 0u : classInstanceCount);
                 observeSunbeamsPixelShaderBinding(context, boundShader);
                 observeSunbeamsWorldVolumePixelShaderBinding(
                     context,

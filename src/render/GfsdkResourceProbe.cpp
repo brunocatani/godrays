@@ -109,6 +109,16 @@ namespace godrays::render
             std::atomic_uint64_t dflightSceneDrawCompletions{};
             std::atomic_bool sceneInputArmed{};
             std::atomic_uint64_t visibleCompositionFrameEpoch{};
+            Microsoft::WRL::ComPtr<IUnknown>
+                visibleCompositionInputOwner;
+            std::atomic<IUnknown*> visibleCompositionInput{};
+            std::atomic_uint64_t visibleOwnershipChecks{};
+            std::atomic_uint64_t visibleOwnershipMatches{};
+            std::atomic_uint64_t visibleOwnershipEpochMismatches{};
+            std::atomic_uint64_t visibleOwnershipInputsUnavailable{};
+            std::atomic_uint64_t visibleOwnershipInputMismatches{};
+            std::atomic_uintptr_t visibleOwnershipExpectedInput{};
+            std::atomic_uintptr_t visibleOwnershipActualInput{};
             std::atomic_uint64_t rendererLockContentions{};
             std::atomic_bool visibleFollowupReportQueued{};
             std::atomic_bool visibleFollowupReportCompleted{};
@@ -236,6 +246,10 @@ namespace godrays::render
             state.visibleCompositionFrameEpoch.store(
                 0,
                 std::memory_order_release);
+            state.visibleCompositionInput.store(
+                nullptr,
+                std::memory_order_release);
+            state.visibleCompositionInputOwner.Reset();
         }
 
         ResourceProbeState::~ResourceProbeState() noexcept
@@ -644,6 +658,18 @@ namespace godrays::render
                     0,
                     &sourceRegion);
             }
+            Microsoft::WRL::ComPtr<IUnknown> inputIdentity;
+            if (FAILED(packedOutput->QueryInterface(
+                    IID_PPV_ARGS(inputIdentity.GetAddressOf()))) ||
+                !inputIdentity) {
+                return false;
+            }
+            Microsoft::WRL::ComPtr<IUnknown> previousOwner =
+                std::move(state.visibleCompositionInputOwner);
+            state.visibleCompositionInputOwner = inputIdentity;
+            state.visibleCompositionInput.store(
+                inputIdentity.Get(),
+                std::memory_order_release);
             return true;
         }
 
@@ -1269,7 +1295,7 @@ namespace godrays::render
                 true,
                 std::memory_order_release);
             logging::info(
-                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, rejection=[mask=0x{:X},statuses=[viewer={},medium={},light={},pass={}],dimensions={}x{}/expected={}x{}], failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
+                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, rejection=[mask=0x{:X},statuses=[viewer={},medium={},light={},pass={}],dimensions={}x{}/expected={}x{}], failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
                 gfsdkResourceProbeStatusName(snapshot.status),
                 snapshot.visibleReady,
                 snapshot.visibleComposed,
@@ -1291,6 +1317,20 @@ namespace godrays::render
                     std::memory_order_relaxed),
                 snapshot.sceneDepthFrameEpoch,
                 ownedFrameEpoch,
+                state.visibleOwnershipChecks.load(
+                    std::memory_order_relaxed),
+                state.visibleOwnershipMatches.load(
+                    std::memory_order_relaxed),
+                state.visibleOwnershipEpochMismatches.load(
+                    std::memory_order_relaxed),
+                state.visibleOwnershipInputsUnavailable.load(
+                    std::memory_order_relaxed),
+                state.visibleOwnershipInputMismatches.load(
+                    std::memory_order_relaxed),
+                state.visibleOwnershipExpectedInput.load(
+                    std::memory_order_relaxed),
+                state.visibleOwnershipActualInput.load(
+                    std::memory_order_relaxed),
                 snapshot.eyes[0].beginStatus,
                 snapshot.eyes[0].getDepthStatus,
                 snapshot.eyes[0].renderVolumeStatus,
@@ -1466,6 +1506,36 @@ namespace godrays::render
         }
         state.snapshot = {};
         state.visibleCompositionFrameEpoch.store(
+            0,
+            std::memory_order_release);
+        state.visibleCompositionInput.store(
+            nullptr,
+            std::memory_order_release);
+        state.visibleCompositionInputOwner.Reset();
+        state.visibleOwnershipChecks.store(0, std::memory_order_release);
+        state.visibleOwnershipMatches.store(0, std::memory_order_release);
+        state.visibleOwnershipEpochMismatches.store(
+            0,
+            std::memory_order_release);
+        state.visibleOwnershipInputsUnavailable.store(
+            0,
+            std::memory_order_release);
+        state.visibleOwnershipInputMismatches.store(
+            0,
+            std::memory_order_release);
+        state.visibleOwnershipExpectedInput.store(
+            0,
+            std::memory_order_release);
+        state.visibleOwnershipActualInput.store(
+            0,
+            std::memory_order_release);
+        state.visibleFollowupReportQueued.store(
+            false,
+            std::memory_order_release);
+        state.visibleFollowupReportCompleted.store(
+            false,
+            std::memory_order_release);
+        state.visibleFollowupReportQueueFailures.store(
             0,
             std::memory_order_release);
         state.dflightSceneDrawCompletions.store(
@@ -1672,11 +1742,89 @@ namespace godrays::render
     }
 
     bool gfsdkResourceProbeOwnsVisibleFrame(
+        ID3D11DeviceContext* context,
         const std::uint64_t frameEpoch) noexcept
     {
-        return frameEpoch != 0 &&
-            resourceProbeState().visibleCompositionFrameEpoch.load(
-                std::memory_order_acquire) == frameEpoch;
+        auto& state = resourceProbeState();
+        const auto ownedFrameEpoch =
+            state.visibleCompositionFrameEpoch.load(
+                std::memory_order_acquire);
+        if (ownedFrameEpoch == 0 || frameEpoch == 0) {
+            return false;
+        }
+
+        state.visibleOwnershipChecks.fetch_add(
+            1,
+            std::memory_order_relaxed);
+        if (ownedFrameEpoch != frameEpoch) {
+            state.visibleOwnershipEpochMismatches.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            return false;
+        }
+
+        auto* const expectedInput =
+            state.visibleCompositionInput.load(
+                std::memory_order_acquire);
+        state.visibleOwnershipExpectedInput.store(
+            reinterpret_cast<std::uintptr_t>(expectedInput),
+            std::memory_order_relaxed);
+        if (!context || !expectedInput) {
+            state.visibleOwnershipInputsUnavailable.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            queueVisibleFollowupReport(state);
+            return false;
+        }
+
+        ID3D11ShaderResourceView* rawInputView{};
+        context->PSGetShaderResources(0, 1, &rawInputView);
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> inputView;
+        inputView.Attach(rawInputView);
+        ID3D11Resource* rawInputResource{};
+        if (inputView) {
+            inputView->GetResource(&rawInputResource);
+        }
+        Microsoft::WRL::ComPtr<ID3D11Resource> inputResource;
+        inputResource.Attach(rawInputResource);
+        Microsoft::WRL::ComPtr<IUnknown> inputIdentity;
+        if (!inputResource || FAILED(inputResource.As(&inputIdentity)) ||
+            !inputIdentity) {
+            state.visibleOwnershipInputsUnavailable.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            state.visibleOwnershipActualInput.store(
+                0,
+                std::memory_order_relaxed);
+            queueVisibleFollowupReport(state);
+            return false;
+        }
+
+        state.visibleOwnershipActualInput.store(
+            reinterpret_cast<std::uintptr_t>(inputIdentity.Get()),
+            std::memory_order_relaxed);
+        if (state.visibleCompositionFrameEpoch.load(
+                std::memory_order_acquire) != frameEpoch ||
+            state.visibleCompositionInput.load(
+                std::memory_order_acquire) != expectedInput) {
+            state.visibleOwnershipEpochMismatches.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            return false;
+        }
+        if (inputIdentity.Get() != expectedInput) {
+            state.visibleOwnershipInputMismatches.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            queueVisibleFollowupReport(state);
+            return false;
+        }
+
+        state.visibleOwnershipMatches.fetch_add(
+            1,
+            std::memory_order_relaxed);
+        queueVisibleFollowupReport(state);
+        return true;
     }
 
     void observeGfsdkDFLightDrawCompletion(
@@ -2038,7 +2186,29 @@ namespace godrays::render
     {
         auto& state = resourceProbeState();
         std::scoped_lock lock(state.mutex);
-        return state.snapshot;
+        auto snapshot = state.snapshot;
+        snapshot.visibleOwnershipChecks =
+            state.visibleOwnershipChecks.load(
+                std::memory_order_relaxed);
+        snapshot.visibleOwnershipMatches =
+            state.visibleOwnershipMatches.load(
+                std::memory_order_relaxed);
+        snapshot.visibleOwnershipEpochMismatches =
+            state.visibleOwnershipEpochMismatches.load(
+                std::memory_order_relaxed);
+        snapshot.visibleOwnershipInputsUnavailable =
+            state.visibleOwnershipInputsUnavailable.load(
+                std::memory_order_relaxed);
+        snapshot.visibleOwnershipInputMismatches =
+            state.visibleOwnershipInputMismatches.load(
+                std::memory_order_relaxed);
+        snapshot.visibleOwnershipExpectedInput =
+            state.visibleOwnershipExpectedInput.load(
+                std::memory_order_relaxed);
+        snapshot.visibleOwnershipActualInput =
+            state.visibleOwnershipActualInput.load(
+                std::memory_order_relaxed);
+        return snapshot;
     }
 
     const char* gfsdkResourceProbeStatusName(

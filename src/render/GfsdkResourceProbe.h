@@ -196,6 +196,13 @@ namespace godrays::render
         std::uint32_t visibleLastPerEyeHeight{};
         std::uint64_t visibleFailures{};
         std::uint64_t visibleReportQueueFailures{};
+        std::uint64_t visibleOwnershipChecks{};
+        std::uint64_t visibleOwnershipMatches{};
+        std::uint64_t visibleOwnershipEpochMismatches{};
+        std::uint64_t visibleOwnershipInputsUnavailable{};
+        std::uint64_t visibleOwnershipInputMismatches{};
+        std::uintptr_t visibleOwnershipExpectedInput{};
+        std::uintptr_t visibleOwnershipActualInput{};
         std::array<std::int32_t, 2> openStatus{
             gfsdkProbeCallNotIssued,
             gfsdkProbeCallNotIssued
@@ -220,6 +227,7 @@ namespace godrays::render
         ID3D11Device* device) noexcept;
     [[nodiscard]] bool gfsdkResourceProbeSceneInputArmed() noexcept;
     [[nodiscard]] bool gfsdkResourceProbeOwnsVisibleFrame(
+        ID3D11DeviceContext* context,
         std::uint64_t frameEpoch) noexcept;
     void observeGfsdkDFLightDrawCompletion(
         ID3D11DeviceContext* context,

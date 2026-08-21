@@ -205,7 +205,7 @@ namespace
             gfsdkProbe.firstCloseStatus,
             gfsdkProbe.win32Error);
         godrays::logging::info(
-            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], visible=[ready={},composed={},terminal={},attempts={},frames={},inputRejects={},failures={}], report=[qualification={}/{}/{},visible={}/{}/{}].",
+            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], visible=[ready={},composed={},terminal={},attempts={},frames={},inputRejects={},failures={}], ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], report=[qualification={}/{}/{},visible={}/{}/{}].",
             trigger ? trigger : "unknown",
             gfsdkResourceProbe.staged,
             gfsdkResourceProbe.volumeStaged,
@@ -255,6 +255,13 @@ namespace
             gfsdkResourceProbe.visibleFrames,
             gfsdkResourceProbe.visibleInputRejects,
             gfsdkResourceProbe.visibleFailures,
+            gfsdkResourceProbe.visibleOwnershipChecks,
+            gfsdkResourceProbe.visibleOwnershipMatches,
+            gfsdkResourceProbe.visibleOwnershipEpochMismatches,
+            gfsdkResourceProbe.visibleOwnershipInputsUnavailable,
+            gfsdkResourceProbe.visibleOwnershipInputMismatches,
+            gfsdkResourceProbe.visibleOwnershipExpectedInput,
+            gfsdkResourceProbe.visibleOwnershipActualInput,
             gfsdkResourceProbe.reportQueued,
             gfsdkResourceProbe.reportCompleted,
             gfsdkResourceProbe.reportQueueFailures,
