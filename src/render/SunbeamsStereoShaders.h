@@ -516,7 +516,7 @@ float4 main(PixelInput input) : SV_Target
         CascadeData.x > 0.0f;
     const float rawGlare = worldContractValid ?
         worldVolumeGlare(input) :
-        legacySunbeamsGlare(packedUv);
+        0.0f;
     const float glare = finiteValue(rawGlare) ?
         clamp(rawGlare, 0.0f, MaximumHdrChannel) : 0.0f;
     return float4(

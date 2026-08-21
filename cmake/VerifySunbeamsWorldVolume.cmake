@@ -33,7 +33,7 @@ function(godrays_verify_sunbeams_world_volume
 
   foreach(required_volume_text IN ITEMS
       "worldVolumeContractMagic = 173.0F"
-      "worldVolumeVisibleForCurrentRuntime = false"
+      "worldVolumeVisibleForCurrentRuntime = true"
       "static_assert(sizeof(SunbeamsWorldVolumeConstants) == 48)"
       "DXGI_FORMAT_R24_UNORM_X8_TYPELESS"
       "DXGI_FORMAT_R24G8_TYPELESS"
@@ -194,7 +194,7 @@ function(godrays_verify_sunbeams_world_volume
       "MaximumHdrChannel"
       "sampleIndex < 32u"
       "DirectionalShadow.SampleCmpLevelZero("
-      "legacySunbeamsGlare(packedUv)"
+      "worldVolumeGlare(input) :\n        0.0f"
       "sampleIndex < 128u")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)

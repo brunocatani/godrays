@@ -25,11 +25,11 @@ namespace godrays::render
         using Microsoft::WRL::ComPtr;
 
         constexpr float worldVolumeContractMagic = 173.0F;
-        // One-runtime A/B requested by the active black-sky and translation-
-        // layering investigation. Keep the resource and shader contracts
-        // intact, but make the visible shader select its legacy branch. Set
-        // this back to true immediately after the next headset result.
-        constexpr bool worldVolumeVisibleForCurrentRuntime = false;
+        // The qualified world-volume path is the only visible retained path.
+        // If its exact resource contract is unavailable, the shader copies
+        // scene color instead of returning to the broken camera-relative
+        // legacy glare.
+        constexpr bool worldVolumeVisibleForCurrentRuntime = true;
         constexpr std::size_t receiverDiagnosticEyeCount = 2;
         constexpr std::size_t receiverDiagnosticLocationsPerEye = 4;
         constexpr std::size_t receiverDiagnosticSampleCount = 32;
