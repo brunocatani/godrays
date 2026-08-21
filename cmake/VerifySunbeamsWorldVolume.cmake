@@ -256,7 +256,7 @@ function(godrays_verify_sunbeams_world_volume
   string(SUBSTRING "${shadow_source}"
     ${shader_hook_start} ${shader_hook_length} shader_hook_source)
   string(FIND "${shader_hook_source}"
-    "observeSunbeamsWorldVolumeTransition(context, shader)" transition_at)
+    "observeSunbeamsWorldVolumeTransition(context, boundShader)" transition_at)
   if(transition_at EQUAL -1)
     message(FATAL_ERROR
       "Sunbeams predecessor-depth transition is absent from the shader hook")
@@ -265,7 +265,8 @@ function(godrays_verify_sunbeams_world_volume
     ${transition_at} -1 post_transition_source)
   string(FIND "${post_transition_source}" "original(" original_at)
   string(FIND "${post_transition_source}"
-    "observeSunbeamsWorldVolumePixelShaderBinding(context, shader)" binding_at)
+    "observeSunbeamsWorldVolumePixelShaderBinding("
+    binding_at)
   if(original_at EQUAL -1 OR binding_at EQUAL -1 OR
       NOT original_at LESS binding_at)
     message(FATAL_ERROR

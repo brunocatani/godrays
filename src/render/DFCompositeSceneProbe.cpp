@@ -30,7 +30,6 @@ namespace godrays::render
         constexpr std::size_t shaderRegistryCapacity = 512;
         constexpr std::size_t contextBindingCapacity = 8;
         constexpr std::uint32_t maximumAcquisitionAttempts = 512;
-        constexpr std::size_t transitionTraceCapacity = 64;
 
         struct RegisteredShader
         {
@@ -77,12 +76,6 @@ namespace godrays::render
             std::atomic_bool terminal{};
             std::atomic_bool registryOverflowLogged{};
             std::atomic_bool invalidSourceLogged{};
-            std::array<std::atomic_uint64_t, transitionTraceCapacity>
-                transitionTrace{};
-            std::atomic_uint32_t transitionTraceCount{};
-            std::atomic_bool transitionTraceReportQueued{};
-            std::atomic_bool transitionTraceReportCompleted{};
-            std::atomic_uint64_t transitionTraceReportQueueFailures{};
             std::mutex snapshotMutex;
             DFCompositeSceneProbeSnapshot acceptedSource{};
         };
@@ -91,92 +84,6 @@ namespace godrays::render
         {
             static SceneProbeState value;
             return value;
-        }
-
-        DWORD WINAPI reportTransitionTrace(void*) noexcept
-        {
-            auto& state = sceneProbeState();
-            state.transitionTraceReportCompleted.store(
-                true,
-                std::memory_order_release);
-            logging::info(
-                "Bounded DFComposite transition trace completed with {} entries. Fields are previous=[inFamily,environment], next=[inFamily,environment], complete, and candidate=[ready,environment].",
-                transitionTraceCapacity);
-            for (std::size_t index = 0;
-                 index < transitionTraceCapacity;
-                 ++index) {
-                const auto encoded = state.transitionTrace[index].load(
-                    std::memory_order_acquire);
-                const auto previousInFamily = (encoded & 0x1u) != 0;
-                const auto nextInFamily = (encoded & 0x2u) != 0;
-                const auto completes = (encoded & 0x4u) != 0;
-                const auto candidateReady = (encoded & 0x8u) != 0;
-                const auto previousEnvironment =
-                    static_cast<std::uint16_t>((encoded >> 4) & 0xFFFFu);
-                const auto nextEnvironment =
-                    static_cast<std::uint16_t>((encoded >> 20) & 0xFFFFu);
-                const auto candidateEnvironment =
-                    static_cast<std::uint16_t>((encoded >> 36) & 0xFFFFu);
-                logging::info(
-                    "DFComposite transition trace {}: previous=[{},{}], next=[{},{}], complete={}, candidate=[{},{}].",
-                    index,
-                    previousInFamily,
-                    previousEnvironment,
-                    nextInFamily,
-                    nextEnvironment,
-                    completes,
-                    candidateReady,
-                    candidateEnvironment);
-            }
-            return 0;
-        }
-
-        void captureTransitionTrace(
-            SceneProbeState& state,
-            const DFCompositePassState& previous,
-            const DFCompositeShaderBinding& next,
-            bool completes,
-            bool candidateReady,
-            std::uint16_t candidateEnvironment) noexcept
-        {
-            if (!gfsdkResourceProbeSceneInputArmed()) {
-                return;
-            }
-            const auto index = state.transitionTraceCount.fetch_add(
-                1,
-                std::memory_order_relaxed);
-            if (index >= transitionTraceCapacity) {
-                return;
-            }
-            const auto encoded =
-                static_cast<std::uint64_t>(previous.inDFComposite) |
-                (static_cast<std::uint64_t>(next.isDFComposite) << 1) |
-                (static_cast<std::uint64_t>(completes) << 2) |
-                (static_cast<std::uint64_t>(candidateReady) << 3) |
-                (static_cast<std::uint64_t>(
-                     previous.lastEnvironmentContractPlusOne)
-                 << 4) |
-                (static_cast<std::uint64_t>(
-                     next.environmentContractPlusOne)
-                 << 20) |
-                (static_cast<std::uint64_t>(candidateEnvironment) << 36);
-            state.transitionTrace[index].store(
-                encoded,
-                std::memory_order_release);
-            if (index + 1 != transitionTraceCapacity ||
-                state.transitionTraceReportQueued.exchange(
-                    true,
-                    std::memory_order_acq_rel)) {
-                return;
-            }
-            if (QueueUserWorkItem(
-                    reportTransitionTrace,
-                    nullptr,
-                    WT_EXECUTEDEFAULT) == 0) {
-                state.transitionTraceReportQueueFailures.fetch_add(
-                    1,
-                    std::memory_order_relaxed);
-            }
         }
 
         [[nodiscard]] std::uint32_t checksumPrefix(
@@ -530,8 +437,6 @@ namespace godrays::render
         EnvironmentDrawCandidate candidate;
         DFCompositePassState previousState;
         bool completes{};
-        bool candidateReady{};
-        std::uint16_t candidateEnvironment{};
         {
             std::unique_lock lock(binding->passMutex, std::try_to_lock);
             if (!lock.owns_lock()) {
@@ -549,20 +454,11 @@ namespace godrays::render
             completes = shouldCompleteDFCompositePass(
                 previousState,
                 nextBinding);
-            candidateReady = binding->candidate.depthView.Get() != nullptr;
-            candidateEnvironment = binding->candidate.contractPlusOne;
             if (completes) {
                 candidate = binding->candidate;
                 binding->candidate = {};
             }
         }
-        captureTransitionTrace(
-            state,
-            previousState,
-            nextBinding,
-            completes,
-            candidateReady,
-            candidateEnvironment);
         if (!completes) {
             return;
         }

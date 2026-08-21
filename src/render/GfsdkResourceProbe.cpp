@@ -101,6 +101,7 @@ namespace godrays::render
             std::atomic_bool dflightSceneCaptureTerminal{};
             std::atomic_uint64_t dflightSceneDrawCompletions{};
             std::atomic_bool sceneInputArmed{};
+            std::atomic_uint64_t visibleCompositionFrameEpoch{};
             bool activePrepared{};
             bool volumeInputsReady{};
             bool readbackPending{};
@@ -221,6 +222,9 @@ namespace godrays::render
                 std::memory_order_release);
             state.dflightSceneReadbackPending = false;
             state.readbackPending = false;
+            state.visibleCompositionFrameEpoch.store(
+                0,
+                std::memory_order_release);
         }
 
         ResourceProbeState::~ResourceProbeState() noexcept
@@ -1353,6 +1357,9 @@ namespace godrays::render
             return;
         }
         state.snapshot = {};
+        state.visibleCompositionFrameEpoch.store(
+            0,
+            std::memory_order_release);
         state.dflightSceneDrawCompletions.store(
             0,
             std::memory_order_release);
@@ -1554,6 +1561,14 @@ namespace godrays::render
     {
         return resourceProbeState().sceneInputArmed.load(
             std::memory_order_acquire);
+    }
+
+    bool gfsdkResourceProbeOwnsVisibleFrame(
+        const std::uint64_t frameEpoch) noexcept
+    {
+        return frameEpoch != 0 &&
+            resourceProbeState().visibleCompositionFrameEpoch.load(
+                std::memory_order_acquire) == frameEpoch;
     }
 
     void observeGfsdkDFLightDrawCompletion(
@@ -1869,6 +1884,9 @@ namespace godrays::render
                 visibleCopyIssued) {
                 state.snapshot.visibleComposed = true;
                 ++state.snapshot.visibleFrames;
+                state.visibleCompositionFrameEpoch.store(
+                    sceneDepthFrameEpoch,
+                    std::memory_order_release);
                 queueVisibleCompositionReport(state);
                 return true;
             }

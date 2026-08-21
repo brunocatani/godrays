@@ -7,6 +7,7 @@
 #include "render/SunbeamsWorldVolume.h"
 
 #include "render/D3D11Bootstrap.h"
+#include "render/DepthResourceDiagnostic.h"
 #include "render/DFCompositeSceneProbe.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GfsdkDescriptors.h"
@@ -3880,18 +3881,28 @@ namespace godrays::render
                 if (observationEnabled) {
                     observeDFCompositePixelShaderTransition(context, shader);
                 }
-                observeSunbeamsWorldVolumeTransition(context, shader);
-                observeSunbeamsPixelShaderTransition(context, shader);
+                auto* boundShader = shader;
+                if (isSunbeamsStereoPixelShader(shader) &&
+                    gfsdkResourceProbeOwnsVisibleFrame(
+                        currentDepthResourceFrameEpoch())) {
+                    boundShader = nullptr;
+                }
+                observeSunbeamsWorldVolumeTransition(context, boundShader);
+                observeSunbeamsPixelShaderTransition(context, boundShader);
                 original(
                     context,
-                    shader,
+                    boundShader,
                     classInstances,
                     classInstanceCount);
-                observeSunbeamsPixelShaderBinding(context, shader);
-                observeSunbeamsWorldVolumePixelShaderBinding(context, shader);
+                observeSunbeamsPixelShaderBinding(context, boundShader);
+                observeSunbeamsWorldVolumePixelShaderBinding(
+                    context,
+                    boundShader);
                 if (observationEnabled) {
-                    observeDFLightPixelShaderBinding(context, shader);
-                    observeDFCompositePixelShaderBinding(context, shader);
+                    observeDFLightPixelShaderBinding(context, boundShader);
+                    observeDFCompositePixelShaderBinding(
+                        context,
+                        boundShader);
                 }
             } else if (!pixelShaderBindDispatchFailureLogged.exchange(
                            true,

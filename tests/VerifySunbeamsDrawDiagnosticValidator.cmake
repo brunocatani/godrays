@@ -93,8 +93,8 @@ expect_rejection(
   "missing_srv_capture")
 
 string(REPLACE
-  "observeSunbeamsPixelShaderBinding(context, shader)"
-  "removedSunbeamsBindingObservation(context, shader)"
+  "observeSunbeamsPixelShaderBinding(context, boundShader)"
+  "removedSunbeamsBindingObservation(context, boundShader)"
   missing_binding_hook
   "${valid_hook}")
 if(missing_binding_hook STREQUAL valid_hook)
@@ -109,8 +109,8 @@ expect_rejection(
   "missing_binding_hook")
 
 string(REPLACE
-  "observeSunbeamsPixelShaderTransition(context, shader)"
-  "removedSunbeamsTransitionObservation(context, shader)"
+  "observeSunbeamsPixelShaderTransition(context, boundShader)"
+  "removedSunbeamsTransitionObservation(context, boundShader)"
   missing_transition_hook
   "${valid_hook}")
 if(missing_transition_hook STREQUAL valid_hook)
@@ -125,18 +125,18 @@ expect_rejection(
   "missing_transition_hook")
 
 string(REPLACE
-  "observeSunbeamsPixelShaderTransition(context, shader)"
-  "SUNBEAMS_TRANSITION_PLACEHOLDER(context, shader)"
+  "observeSunbeamsPixelShaderTransition(context, boundShader)"
+  "SUNBEAMS_TRANSITION_PLACEHOLDER(context, boundShader)"
   reordered_transition_hook
   "${valid_hook}")
 string(REPLACE
-  "observeSunbeamsPixelShaderBinding(context, shader)"
-  "observeSunbeamsPixelShaderTransition(context, shader)"
+  "observeSunbeamsPixelShaderBinding(context, boundShader)"
+  "observeSunbeamsPixelShaderTransition(context, boundShader)"
   reordered_transition_hook
   "${reordered_transition_hook}")
 string(REPLACE
-  "SUNBEAMS_TRANSITION_PLACEHOLDER(context, shader)"
-  "observeSunbeamsPixelShaderBinding(context, shader)"
+  "SUNBEAMS_TRANSITION_PLACEHOLDER(context, boundShader)"
+  "observeSunbeamsPixelShaderBinding(context, boundShader)"
   reordered_transition_hook
   "${reordered_transition_hook}")
 if(reordered_transition_hook STREQUAL valid_hook)
