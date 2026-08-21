@@ -98,6 +98,8 @@ static const float OpticalSampleEdges[33] = {
     1.000000000f
 };
 
+static const float MaximumHdrChannel = 65000.0f;
+
 float opticalSampleEdge(uint edge)
 {
     return OpticalSampleEdges[edge] * VolumeData.x;
@@ -360,13 +362,20 @@ float worldVolumeGlare(PixelInput input)
         uint2(packedUv * float2(depthWidth, depthHeight)),
         uint2(depthWidth - 1u, depthHeight - 1u));
     const float depth = SceneDepth.Load(int3(depthCoordinate, 0));
+    if (!isfinite(depth))
+    {
+        return 0.0f;
+    }
     const float3 relativePosition = reconstructNativeRelativePosition(
         input.position.xy,
         eye,
         depth);
     const float reconstructedDistance = length(relativePosition);
     const float rayLength = min(reconstructedDistance, VolumeData.x);
-    if (rayLength <= 1.0e-4f)
+    if (!all(isfinite(relativePosition)) ||
+        !isfinite(reconstructedDistance) ||
+        !isfinite(rayLength) ||
+        rayLength <= 1.0e-4f)
     {
         return 0.0f;
     }
@@ -389,10 +398,15 @@ float worldVolumeGlare(PixelInput input)
             rayLength);
         const float eyeDistance =
             (intervalStart + intervalEnd) * 0.5f;
-        const float visibility = sampleNativeWorldShadow(
+        const float sampledVisibility = sampleNativeWorldShadow(
             eye,
             viewDirection * eyeDistance);
-        const float transmittance = opticalTransmittance(eyeDistance);
+        const float visibility = isfinite(sampledVisibility) ?
+            saturate(sampledVisibility) : 0.0f;
+        const float sampledTransmittance =
+            opticalTransmittance(eyeDistance);
+        const float transmittance = isfinite(sampledTransmittance) ?
+            saturate(sampledTransmittance) : 0.0f;
         if (!previousSampleValid)
         {
             integratedScattering = visibility *
@@ -429,36 +443,66 @@ float worldVolumeGlare(PixelInput input)
         previousVisibility = visibility;
         previousTransmittance = transmittance;
     }
-    const float receiverTransmittance = opticalTransmittance(rayLength);
+    const float sampledReceiverTransmittance =
+        opticalTransmittance(rayLength);
+    const float receiverTransmittance =
+        isfinite(sampledReceiverTransmittance) ?
+        saturate(sampledReceiverTransmittance) : 0.0f;
     integratedScattering += previousVisibility * max(
         previousTransmittance - receiverTransmittance,
         0.0f);
 
+    const float sunDirectionLengthSquared = dot(
+        SunDirection.xyz,
+        SunDirection.xyz);
+    const float3 normalizedSunDirection =
+        isfinite(sunDirectionLengthSquared) &&
+            sunDirectionLengthSquared > 1.0e-8f ?
+        SunDirection.xyz * rsqrt(sunDirectionLengthSquared) :
+        float3(0.0f, 0.0f, 0.0f);
     const float sourceAlignment = saturate(dot(
         viewDirection,
-        normalize(SunDirection.xyz)));
-    const float phase = lerp(
+        normalizedSunDirection));
+    const float rawPhase = lerp(
         SunDirection.w,
         1.0f,
         sourceAlignment * sourceAlignment);
-    return integratedScattering * phase *
+    const float phase = isfinite(rawPhase) ? max(rawPhase, 0.0f) : 0.0f;
+    const float rawGlare = integratedScattering * phase *
         GlareColor.x * SunParams.z * 0.2f;
+    return isfinite(rawGlare) ?
+        clamp(rawGlare, 0.0f, MaximumHdrChannel) : 0.0f;
 }
 
 float4 main(PixelInput input) : SV_Target
 {
     const float2 packedUv = input.uv;
-    const float3 imageColor = Image.Sample(ImageSampler, packedUv).rgb;
+    const float3 sampledImageColor =
+        Image.Sample(ImageSampler, packedUv).rgb;
+    const float3 imageColor = float3(
+        isfinite(sampledImageColor.r) ?
+            clamp(sampledImageColor.r, 0.0f, MaximumHdrChannel) : 0.0f,
+        isfinite(sampledImageColor.g) ?
+            clamp(sampledImageColor.g, 0.0f, MaximumHdrChannel) : 0.0f,
+        isfinite(sampledImageColor.b) ?
+            clamp(sampledImageColor.b, 0.0f, MaximumHdrChannel) : 0.0f);
     const bool worldContractValid =
+        all(isfinite(CascadeData)) &&
+        all(isfinite(SunDirection)) &&
+        all(isfinite(VolumeData)) &&
         abs(CascadeData.w - 173.0f) < 0.01f &&
         VolumeData.y == 32.0f &&
         VolumeData.z > 0.0f &&
         VolumeData.x > CascadeData.x &&
         CascadeData.x > 0.0f;
-    const float glare = worldContractValid ?
+    const float rawGlare = worldContractValid ?
         worldVolumeGlare(input) :
         legacySunbeamsGlare(packedUv);
-    return float4(imageColor + glare.xxx, 1.0f);
+    const float glare = isfinite(rawGlare) ?
+        clamp(rawGlare, 0.0f, MaximumHdrChannel) : 0.0f;
+    return float4(
+        min(imageColor + glare.xxx, MaximumHdrChannel.xxx),
+        1.0f);
 }
 )";
 
