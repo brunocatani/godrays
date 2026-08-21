@@ -11,9 +11,9 @@ namespace godrays::render::sunbeams_stereo_shaders
     // projected-depth cascade blending, comparison bias, sampler, and paired
     // directional atlas. The 24-sample path integral gives 16 samples to the
     // detailed near segment and weights both segments by physical ray length.
-    // Each stratum uses a phase derived from the receiver's world-anchored
-    // shadow-map texel. This breaks coherent visibility terraces without a
-    // camera-dependent temporal phase or additional shadow-map samples.
+    // Detected lit/occluded transitions receive three bounded refinement
+    // samples. This resolves fractional illuminated path length without a
+    // spatial or temporal phase pattern across the framebuffer.
     inline constexpr char pixel[] = R"(
 cbuffer ImageSpaceConstants : register(b2)
 {
@@ -291,40 +291,39 @@ float nativeSplitRayDistance(
     return distance > 0.0f ? distance : VolumeData.x;
 }
 
-float worldAnchoredIntegrationPhase(
+float refineNativeShadowTransition(
     uint eye,
-    float3 relativePosition)
+    float3 viewDirection,
+    float firstDistance,
+    float firstVisibility,
+    float secondDistance,
+    float secondVisibility)
 {
-    const float nativeDepth = projectNativeDepth(
-        eye,
-        relativePosition);
-    const uint cascade = nativeDepth <=
-        (NativeLight[11].x + NativeLight[12].x) * 0.5f ? 0u : 1u;
-    const float2 shadowUv = saturate(projectNativeShadowPosition(
-        eye,
-        cascade,
-        relativePosition).xy);
-    uint shadowWidth;
-    uint shadowHeight;
-    uint shadowLayers;
-    DirectionalShadow.GetDimensions(
-        shadowWidth,
-        shadowHeight,
-        shadowLayers);
-    const float2 shadowTexel = floor(
-        shadowUv * float2(shadowWidth, shadowHeight));
-    return frac(52.9829189f * frac(dot(
-        shadowTexel,
-        float2(0.06711056f, 0.00583715f))));
-}
-
-float stratifiedIntegrationOffset(
-    float worldPhase,
-    uint sampleIndex)
-{
-    const float lowDiscrepancyPhase = frac(
-        worldPhase + (float)sampleIndex * 0.61803398875f);
-    return 0.1f + lowDiscrepancyPhase * 0.8f;
+    float lowerDistance = firstDistance;
+    float upperDistance = secondDistance;
+    const bool lowerLit = firstVisibility >= 0.5f;
+    if (lowerLit == (secondVisibility >= 0.5f))
+    {
+        return (firstDistance + secondDistance) * 0.5f;
+    }
+    [unroll]
+    for (uint iteration = 0u; iteration < 3u; ++iteration)
+    {
+        const float middleDistance =
+            (lowerDistance + upperDistance) * 0.5f;
+        const float middleVisibility = sampleNativeWorldShadow(
+            eye,
+            viewDirection * middleDistance);
+        if ((middleVisibility >= 0.5f) == lowerLit)
+        {
+            lowerDistance = middleDistance;
+        }
+        else
+        {
+            upperDistance = middleDistance;
+        }
+    }
+    return (lowerDistance + upperDistance) * 0.5f;
 }
 
 float worldVolumeGlare(PixelInput input)
@@ -364,28 +363,54 @@ float worldVolumeGlare(PixelInput input)
         nearExtent / (float)nearSampleCount;
     const float farSampleStep = farSampleCount != 0u ?
         (rayLength - nearExtent) / (float)farSampleCount : 0.0f;
-    const float integrationPhase = worldAnchoredIntegrationPhase(
-        eye,
-        relativePosition);
     float integratedVisibility = 0.0f;
+    float previousDistance = 0.0f;
+    float previousVisibility = 0.0f;
+    bool previousSampleValid = false;
     [loop]
     for (uint sampleIndex = 0u; sampleIndex < 24u; ++sampleIndex)
     {
         const bool nearSample = sampleIndex < nearSampleCount;
-        const float sampleStep = nearSample ?
-            nearSampleStep : farSampleStep;
-        const float sampleOffset = stratifiedIntegrationOffset(
-            integrationPhase,
-            sampleIndex);
         const float eyeDistance = nearSample ?
-            ((float)sampleIndex + sampleOffset) * nearSampleStep :
+            ((float)sampleIndex + 0.5f) * nearSampleStep :
             nearExtent +
-                ((float)(sampleIndex - nearSampleCount) + sampleOffset) *
+                ((float)(sampleIndex - nearSampleCount) + 0.5f) *
                     farSampleStep;
-        integratedVisibility += sampleNativeWorldShadow(
+        const float visibility = sampleNativeWorldShadow(
             eye,
-            viewDirection * eyeDistance) * sampleStep;
+            viewDirection * eyeDistance);
+        if (!previousSampleValid)
+        {
+            integratedVisibility = visibility * eyeDistance;
+            previousSampleValid = true;
+        }
+        else if ((previousVisibility >= 0.5f) !=
+            (visibility >= 0.5f))
+        {
+            const float transitionDistance =
+                refineNativeShadowTransition(
+                    eye,
+                    viewDirection,
+                    previousDistance,
+                    previousVisibility,
+                    eyeDistance,
+                    visibility);
+            integratedVisibility +=
+                previousVisibility *
+                    (transitionDistance - previousDistance) +
+                visibility * (eyeDistance - transitionDistance);
+        }
+        else
+        {
+            integratedVisibility +=
+                (previousVisibility + visibility) * 0.5f *
+                (eyeDistance - previousDistance);
+        }
+        previousDistance = eyeDistance;
+        previousVisibility = visibility;
     }
+    integratedVisibility += previousVisibility *
+        max(rayLength - previousDistance, 0.0f);
 
     const float averageVisibility =
         integratedVisibility / rayLength;
@@ -643,40 +668,43 @@ float nativeSplitRayDistance(
     return distance > 0.0f ? distance : VolumeData.x;
 }
 
-float worldAnchoredIntegrationPhase(
+float refineNativeShadowTransition(
     uint eye,
-    float3 relativePosition)
+    float3 viewDirection,
+    float firstDistance,
+    float firstVisibility,
+    float secondDistance,
+    float secondVisibility)
 {
-    const float nativeDepth = projectNativeDepth(
-        eye,
-        relativePosition);
-    const uint cascade = nativeDepth <=
-        (NativeLight[11].x + NativeLight[12].x) * 0.5f ? 0u : 1u;
-    const float2 shadowUv = saturate(projectNativeShadowPosition(
-        eye,
-        cascade,
-        relativePosition).xy);
-    uint shadowWidth;
-    uint shadowHeight;
-    uint shadowLayers;
-    DirectionalShadow.GetDimensions(
-        shadowWidth,
-        shadowHeight,
-        shadowLayers);
-    const float2 shadowTexel = floor(
-        shadowUv * float2(shadowWidth, shadowHeight));
-    return frac(52.9829189f * frac(dot(
-        shadowTexel,
-        float2(0.06711056f, 0.00583715f))));
-}
-
-float stratifiedIntegrationOffset(
-    float worldPhase,
-    uint sampleIndex)
-{
-    const float lowDiscrepancyPhase = frac(
-        worldPhase + (float)sampleIndex * 0.61803398875f);
-    return 0.1f + lowDiscrepancyPhase * 0.8f;
+    float lowerDistance = firstDistance;
+    float upperDistance = secondDistance;
+    const bool lowerLit = firstVisibility >= 0.5f;
+    if (lowerLit == (secondVisibility >= 0.5f))
+    {
+        return (firstDistance + secondDistance) * 0.5f;
+    }
+    [unroll]
+    for (uint iteration = 0u; iteration < 3u; ++iteration)
+    {
+        const float middleDistance =
+            (lowerDistance + upperDistance) * 0.5f;
+        float3 middleCoordinate;
+        bool middleInBounds;
+        const float middleVisibility = sampleNativeWorldShadow(
+            eye,
+            viewDirection * middleDistance,
+            middleCoordinate,
+            middleInBounds);
+        if ((middleVisibility >= 0.5f) == lowerLit)
+        {
+            lowerDistance = middleDistance;
+        }
+        else
+        {
+            upperDistance = middleDistance;
+        }
+    }
+    return (lowerDistance + upperDistance) * 0.5f;
 }
 
 [numthreads(8, 1, 1)]
@@ -726,24 +754,19 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         nearExtent / (float)nearSampleCount;
     const float farSampleStep = farSampleCount != 0u ?
         (rayLength - nearExtent) / (float)farSampleCount : 0.0f;
-    const float integrationPhase = worldAnchoredIntegrationPhase(
-        eye,
-        relativePosition);
     float integratedVisibility = 0.0f;
+    float previousDistance = 0.0f;
+    float previousVisibility = 0.0f;
+    bool previousSampleValid = false;
     float inBoundsCount = 0.0f;
     [loop]
     for (uint sampleIndex = 0u; sampleIndex < 24u; ++sampleIndex)
     {
         const bool nearSample = sampleIndex < nearSampleCount;
-        const float sampleStep = nearSample ?
-            nearSampleStep : farSampleStep;
-        const float sampleOffset = stratifiedIntegrationOffset(
-            integrationPhase,
-            sampleIndex);
         const float eyeDistance = nearSample ?
-            ((float)sampleIndex + sampleOffset) * nearSampleStep :
+            ((float)sampleIndex + 0.5f) * nearSampleStep :
             nearExtent +
-                ((float)(sampleIndex - nearSampleCount) + sampleOffset) *
+                ((float)(sampleIndex - nearSampleCount) + 0.5f) *
                     farSampleStep;
         float3 shadowCoordinate;
         bool inBounds;
@@ -752,7 +775,35 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
             viewDirection * eyeDistance,
             shadowCoordinate,
             inBounds);
-        integratedVisibility += visibility * sampleStep;
+        if (!previousSampleValid)
+        {
+            integratedVisibility = visibility * eyeDistance;
+            previousSampleValid = true;
+        }
+        else if ((previousVisibility >= 0.5f) !=
+            (visibility >= 0.5f))
+        {
+            const float transitionDistance =
+                refineNativeShadowTransition(
+                    eye,
+                    viewDirection,
+                    previousDistance,
+                    previousVisibility,
+                    eyeDistance,
+                    visibility);
+            integratedVisibility +=
+                previousVisibility *
+                    (transitionDistance - previousDistance) +
+                visibility * (eyeDistance - transitionDistance);
+        }
+        else
+        {
+            integratedVisibility +=
+                (previousVisibility + visibility) * 0.5f *
+                (eyeDistance - previousDistance);
+        }
+        previousDistance = eyeDistance;
+        previousVisibility = visibility;
         if (inBounds)
         {
             inBoundsCount += 1.0f;
@@ -760,6 +811,8 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         Results[outputBase + 1u + sampleIndex] =
             float4(shadowCoordinate, inBounds ? visibility : -1.0f);
     }
+    integratedVisibility += previousVisibility *
+        max(rayLength - previousDistance, 0.0f);
 
     const float sourceAlignment = reconstructedDistance > 1.0e-4f ?
         saturate(dot(viewDirection, normalize(SunDirection.xyz))) : 0.0f;

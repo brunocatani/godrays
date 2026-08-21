@@ -544,14 +544,14 @@ namespace godrays::render
                     visibilityMaximum = -1.0F;
                 }
                 const auto averageVisibility = header.z > 1.0e-4F ?
-                    integratedVisibility / header.z :
+                    aggregate.x / header.z :
                     0.0F;
                 const auto eye = probe /
                     receiverDiagnosticLocationsPerEye;
                 const auto receiver = probe %
                     receiverDiagnosticLocationsPerEye;
                 logging::info(
-                    "Sunbeams receiver probe capture={} eye={} receiver={}({}): depth={}, reconstructedDistance={}, rayLength={}, nearExtent={}, steps=[near={},far={}], nearSamples={}, inBounds={}/24, visibility=[cpuPath={},gpuPath={},avg={},min={},max={},nonzero={},full={}], shadowRange=[x:{}..{},y:{}..{},z:{}..{}], first=[{},{},{},{}], middle=[{},{},{},{}], last=[{},{},{},{}], alignment={}, phase={}, view=[{},{},{}].",
+                    "Sunbeams receiver probe capture={} eye={} receiver={}({}): depth={}, reconstructedDistance={}, rayLength={}, nearExtent={}, steps=[near={},far={}], nearSamples={}, inBounds={}/24, visibility=[coarsePath={},refinedPath={},avg={},min={},max={},nonzero={},full={}], shadowRange=[x:{}..{},y:{}..{},z:{}..{}], first=[{},{},{},{}], middle=[{},{},{},{}], last=[{},{},{},{}], alignment={}, phase={}, view=[{},{},{}].",
                     capture.sequence,
                     eye,
                     receiver,
