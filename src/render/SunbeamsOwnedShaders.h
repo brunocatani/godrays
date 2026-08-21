@@ -193,25 +193,45 @@ float projectNativeDepth(uint eye, float3 relativePosition)
 float sampleNativeCascade(
     uint eye,
     uint cascade,
-    float3 relativePosition)
+    float3 relativePosition,
+    out bool inBounds)
 {
     const float3 shadowCoordinate = projectNativeShadowPosition(
         eye,
         cascade,
         relativePosition);
-    if (any(shadowCoordinate.xy < 0.0f) ||
-        any(shadowCoordinate.xy > 1.0f))
+    inBounds = finiteValue3(shadowCoordinate) &&
+        all(shadowCoordinate.xy >= 0.0f) &&
+        all(shadowCoordinate.xy <= 1.0f);
+    if (!inBounds)
     {
-        return 0.0f;
+        return 1.0f;
     }
     const float2 depthRange = cascade == 0u ?
         NativeLight[38].zw : NativeLight[39].zw;
     const float receiverDepth = shadowCoordinate.z -
         0.275f / max(depthRange.y - depthRange.x, 1.0e-7f);
-    return DirectionalShadow.SampleCmpLevelZero(
+    const float visibility = DirectionalShadow.SampleCmpLevelZero(
         ShadowComparison,
         float3(shadowCoordinate.xy, (float)cascade),
         receiverDepth);
+    const float2 edgeDistance = min(
+        shadowCoordinate.xy,
+        1.0f - shadowCoordinate.xy);
+    const float nearestEdgeDistance = min(
+        edgeDistance.x,
+        edgeDistance.y);
+    const float shadowTexelSize = max(
+        abs(NativeLight[37].z),
+        abs(NativeLight[37].w));
+    const float edgeFadeWidth = max(
+        shadowTexelSize * 16.0f,
+        1.0e-4f);
+    const float edgeCoverage = smoothstep(
+        0.0f,
+        edgeFadeWidth,
+        nearestEdgeDistance);
+    return lerp(1.0f, visibility, edgeCoverage);
 }
 
 float sampleNativeWorldShadow(uint eye, float3 relativePosition)
@@ -221,32 +241,70 @@ float sampleNativeWorldShadow(uint eye, float3 relativePosition)
         relativePosition);
     const float splitNear = NativeLight[11].x;
     const float splitFar = NativeLight[12].x;
+    const bool firstRequested = nativeDepth < splitFar;
+    const bool secondRequested = nativeDepth > splitNear;
     float firstVisibility = 1.0f;
-    if (nativeDepth < splitFar)
+    bool firstInBounds = false;
+    if (firstRequested)
     {
         firstVisibility = sampleNativeCascade(
             eye,
             0u,
-            relativePosition);
+            relativePosition,
+            firstInBounds);
     }
     float secondVisibility = 1.0f;
-    if (nativeDepth > splitNear)
+    bool secondInBounds = false;
+    if (secondRequested)
     {
         secondVisibility = sampleNativeCascade(
             eye,
             1u,
-            relativePosition);
+            relativePosition,
+            secondInBounds);
+    }
+    if (!firstInBounds && !secondRequested)
+    {
+        secondVisibility = sampleNativeCascade(
+            eye,
+            1u,
+            relativePosition,
+            secondInBounds);
+    }
+    if (!secondInBounds && !firstRequested)
+    {
+        firstVisibility = sampleNativeCascade(
+            eye,
+            0u,
+            relativePosition,
+            firstInBounds);
+    }
+    if (!firstInBounds && !secondInBounds)
+    {
+        return 1.0f;
     }
     const float blendLinear = saturate(
         (nativeDepth - splitNear) /
         max(splitFar - splitNear, 1.0e-7f));
     const float blend = blendLinear * blendLinear *
         (3.0f - 2.0f * blendLinear);
-    return nativeDepth < splitNear ?
-        firstVisibility :
-        (nativeDepth > splitFar ?
-            secondVisibility :
-            lerp(firstVisibility, secondVisibility, blend));
+    if (nativeDepth < splitNear)
+    {
+        return firstInBounds ? firstVisibility : secondVisibility;
+    }
+    if (nativeDepth > splitFar)
+    {
+        return secondInBounds ? secondVisibility : firstVisibility;
+    }
+    if (!firstInBounds)
+    {
+        return secondVisibility;
+    }
+    if (!secondInBounds)
+    {
+        return firstVisibility;
+    }
+    return lerp(firstVisibility, secondVisibility, blend);
 }
 
 float integrateGlare(PixelInput input, float depth)
