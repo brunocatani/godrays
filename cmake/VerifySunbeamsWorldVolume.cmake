@@ -82,7 +82,8 @@ function(godrays_verify_sunbeams_world_volume
       "nativeBinding.bindingId"
       "acquireSunbeamsWorldSource(sun)"
       "depthResourceDiagnosticSnapshot()"
-      "constants->volumeData[1] = 24.0F"
+      "constants->volumeData[1] = 32.0F"
+      "constants->volumeData[2] = 600.0F"
       "PSGetShaderResources(2, 2"
       "PSGetConstantBuffers(3, 4"
       "PSSetShaderResources("
@@ -176,10 +177,12 @@ function(godrays_verify_sunbeams_world_volume
       "NativeLight[12].x"
       "NativeLight[38].zw"
       "0.275f / max(depthRange.y - depthRange.x, 1.0e-7f)"
-      "nativeSplitRayDistance("
-      "nearSampleCount = hasFarSegment ? 16u"
-      "integratedVisibility / rayLength"
-      "sampleIndex < 24u"
+      "OpticalSampleEdges[33]"
+      "opticalSampleEdge(sampleIndex)"
+      "intervalStart >= rayLength"
+      "opticalTransmittance(eyeDistance)"
+      "integratedScattering"
+      "sampleIndex < 32u"
       "DirectionalShadow.SampleCmpLevelZero("
       "legacySunbeamsGlare(packedUv)"
       "sampleIndex < 128u")
@@ -229,7 +232,9 @@ function(godrays_verify_sunbeams_world_volume
   foreach(forbidden_world_text IN ITEMS
       "Normal.Sample"
       "NormalSampler"
-      "SunParams.x - eyeLocalX")
+      "SunParams.x - eyeLocalX"
+      "integratedVisibility / rayLength"
+      "nearSampleStep =")
     string(FIND "${world_shader_source}" "${forbidden_world_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

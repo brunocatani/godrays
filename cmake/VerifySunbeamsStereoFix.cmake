@@ -115,8 +115,8 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "SamplerComparisonState ShadowComparison : register(s0)"
       "RWStructuredBuffer<float4> Results : register(u0)"
       "[numthreads(8, 1, 1)]"
-      "probe * 27u"
-      "sampleIndex < 24u"
+      "probe * 35u"
+      "sampleIndex < 32u"
       "Results[outputBase + 1u + sampleIndex]")
     string(FIND "${shader_source}"
       "${required_diagnostic_shader_text}" found_at)

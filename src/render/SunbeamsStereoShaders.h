@@ -9,8 +9,10 @@ namespace godrays::render::sunbeams_stereo_shaders
     // runtime evidence proved that mask is camera-relative. It uses the exact
     // native DFLight stereo-camera reconstruction, per-eye cascade matrices,
     // projected-depth cascade blending, comparison bias, sampler, and paired
-    // directional atlas. The 24-sample path integral gives 16 samples to the
-    // detailed near segment and weights both segments by physical ray length.
+    // directional atlas. The 32-sample path integral uses a receiver-
+    // independent optical-distance lattice across the complete volume range.
+    // Opaque depth clips only the final interval and never rescales the
+    // preceding sample positions.
     // Detected lit/occluded transitions receive three bounded refinement
     // samples. This resolves fractional illuminated path length without a
     // spatial or temporal phase pattern across the framebuffer.
@@ -59,6 +61,52 @@ struct PixelInput
     float4 position : SV_POSITION;
     float2 uv : TEXCOORD0;
 };
+
+static const float OpticalSampleEdges[33] = {
+    0.000000000f,
+    0.006306274f,
+    0.012817885f,
+    0.019548657f,
+    0.026513858f,
+    0.033730409f,
+    0.041217132f,
+    0.048995046f,
+    0.057087722f,
+    0.065521714f,
+    0.074327085f,
+    0.083538056f,
+    0.093193802f,
+    0.103339469f,
+    0.114027441f,
+    0.125318983f,
+    0.137286366f,
+    0.150015674f,
+    0.163610562f,
+    0.178197390f,
+    0.193932386f,
+    0.211011861f,
+    0.229687224f,
+    0.250287740f,
+    0.273256422f,
+    0.299209327f,
+    0.329039360f,
+    0.364111875f,
+    0.406670886f,
+    0.460804696f,
+    0.535261402f,
+    0.655208921f,
+    1.000000000f
+};
+
+float opticalSampleEdge(uint edge)
+{
+    return OpticalSampleEdges[edge] * VolumeData.x;
+}
+
+float opticalTransmittance(float eyeDistance)
+{
+    return exp(-eyeDistance / VolumeData.z);
+}
 
 float legacySunbeamsGlare(float2 packedUv)
 {
@@ -265,32 +313,6 @@ float sampleNativeWorldShadow(uint eye, float3 relativePosition)
             lerp(firstVisibility, secondVisibility, blend));
 }
 
-float nativeSplitRayDistance(
-    uint eye,
-    float3 viewDirection,
-    float splitDepth)
-{
-    const uint projectionRow = 4u + eye * 4u;
-    const float depthRate = dot(
-        NativeCameraData[projectionRow + 2u].xyz,
-        viewDirection);
-    const float depthOffset =
-        NativeCameraData[projectionRow + 2u].w;
-    const float wRate = dot(
-        NativeCameraData[projectionRow + 3u].xyz,
-        viewDirection);
-    const float wOffset =
-        NativeCameraData[projectionRow + 3u].w;
-    const float denominator = depthRate - splitDepth * wRate;
-    if (abs(denominator) <= 1.0e-7f)
-    {
-        return VolumeData.x;
-    }
-    const float distance =
-        (splitDepth * wOffset - depthOffset) / denominator;
-    return distance > 0.0f ? distance : VolumeData.x;
-}
-
 float refineNativeShadowTransition(
     uint eye,
     float3 viewDirection,
@@ -349,39 +371,32 @@ float worldVolumeGlare(PixelInput input)
         return 0.0f;
     }
     const float3 viewDirection = relativePosition / reconstructedDistance;
-    const uint sampleCount = (uint)VolumeData.y;
-    const float nearExtent = min(
-        rayLength,
-        nativeSplitRayDistance(
-            eye,
-            viewDirection,
-            NativeLight[12].x));
-    const bool hasFarSegment = rayLength > nearExtent + 1.0e-4f;
-    const uint nearSampleCount = hasFarSegment ? 16u : sampleCount;
-    const uint farSampleCount = sampleCount - nearSampleCount;
-    const float nearSampleStep =
-        nearExtent / (float)nearSampleCount;
-    const float farSampleStep = farSampleCount != 0u ?
-        (rayLength - nearExtent) / (float)farSampleCount : 0.0f;
-    float integratedVisibility = 0.0f;
+    float integratedScattering = 0.0f;
     float previousDistance = 0.0f;
     float previousVisibility = 0.0f;
+    float previousTransmittance = 1.0f;
     bool previousSampleValid = false;
     [loop]
-    for (uint sampleIndex = 0u; sampleIndex < 24u; ++sampleIndex)
+    for (uint sampleIndex = 0u; sampleIndex < 32u; ++sampleIndex)
     {
-        const bool nearSample = sampleIndex < nearSampleCount;
-        const float eyeDistance = nearSample ?
-            ((float)sampleIndex + 0.5f) * nearSampleStep :
-            nearExtent +
-                ((float)(sampleIndex - nearSampleCount) + 0.5f) *
-                    farSampleStep;
+        const float intervalStart = opticalSampleEdge(sampleIndex);
+        if (intervalStart >= rayLength)
+        {
+            break;
+        }
+        const float intervalEnd = min(
+            opticalSampleEdge(sampleIndex + 1u),
+            rayLength);
+        const float eyeDistance =
+            (intervalStart + intervalEnd) * 0.5f;
         const float visibility = sampleNativeWorldShadow(
             eye,
             viewDirection * eyeDistance);
+        const float transmittance = opticalTransmittance(eyeDistance);
         if (!previousSampleValid)
         {
-            integratedVisibility = visibility * eyeDistance;
+            integratedScattering = visibility *
+                (1.0f - transmittance);
             previousSampleValid = true;
         }
         else if ((previousVisibility >= 0.5f) !=
@@ -395,25 +410,30 @@ float worldVolumeGlare(PixelInput input)
                     previousVisibility,
                     eyeDistance,
                     visibility);
-            integratedVisibility +=
+            const float transitionTransmittance =
+                opticalTransmittance(transitionDistance);
+            integratedScattering +=
                 previousVisibility *
-                    (transitionDistance - previousDistance) +
-                visibility * (eyeDistance - transitionDistance);
+                    (previousTransmittance -
+                        transitionTransmittance) +
+                visibility *
+                    (transitionTransmittance - transmittance);
         }
         else
         {
-            integratedVisibility +=
+            integratedScattering +=
                 (previousVisibility + visibility) * 0.5f *
-                (eyeDistance - previousDistance);
+                (previousTransmittance - transmittance);
         }
         previousDistance = eyeDistance;
         previousVisibility = visibility;
+        previousTransmittance = transmittance;
     }
-    integratedVisibility += previousVisibility *
-        max(rayLength - previousDistance, 0.0f);
+    const float receiverTransmittance = opticalTransmittance(rayLength);
+    integratedScattering += previousVisibility * max(
+        previousTransmittance - receiverTransmittance,
+        0.0f);
 
-    const float averageVisibility =
-        integratedVisibility / rayLength;
     const float sourceAlignment = saturate(dot(
         viewDirection,
         normalize(SunDirection.xyz)));
@@ -421,8 +441,7 @@ float worldVolumeGlare(PixelInput input)
         SunDirection.w,
         1.0f,
         sourceAlignment * sourceAlignment);
-    const float pathAttenuation = 1.0f - exp(-rayLength / 600.0f);
-    return averageVisibility * phase * pathAttenuation *
+    return integratedScattering * phase *
         GlareColor.x * SunParams.z * 0.2f;
 }
 
@@ -432,7 +451,8 @@ float4 main(PixelInput input) : SV_Target
     const float3 imageColor = Image.Sample(ImageSampler, packedUv).rgb;
     const bool worldContractValid =
         abs(CascadeData.w - 173.0f) < 0.01f &&
-        VolumeData.y == 24.0f &&
+        VolumeData.y == 32.0f &&
+        VolumeData.z > 0.0f &&
         VolumeData.x > CascadeData.x &&
         CascadeData.x > 0.0f;
     const float glare = worldContractValid ?
@@ -472,6 +492,52 @@ Texture2D<float> SceneDepth : register(t0);
 Texture2DArray<float> DirectionalShadow : register(t1);
 SamplerComparisonState ShadowComparison : register(s0);
 RWStructuredBuffer<float4> Results : register(u0);
+
+static const float OpticalSampleEdges[33] = {
+    0.000000000f,
+    0.006306274f,
+    0.012817885f,
+    0.019548657f,
+    0.026513858f,
+    0.033730409f,
+    0.041217132f,
+    0.048995046f,
+    0.057087722f,
+    0.065521714f,
+    0.074327085f,
+    0.083538056f,
+    0.093193802f,
+    0.103339469f,
+    0.114027441f,
+    0.125318983f,
+    0.137286366f,
+    0.150015674f,
+    0.163610562f,
+    0.178197390f,
+    0.193932386f,
+    0.211011861f,
+    0.229687224f,
+    0.250287740f,
+    0.273256422f,
+    0.299209327f,
+    0.329039360f,
+    0.364111875f,
+    0.406670886f,
+    0.460804696f,
+    0.535261402f,
+    0.655208921f,
+    1.000000000f
+};
+
+float opticalSampleEdge(uint edge)
+{
+    return OpticalSampleEdges[edge] * VolumeData.x;
+}
+
+float opticalTransmittance(float eyeDistance)
+{
+    return exp(-eyeDistance / VolumeData.z);
+}
 
 float2 receiverUv(uint receiver)
 {
@@ -642,32 +708,6 @@ float sampleNativeWorldShadow(
             lerp(firstVisibility, secondVisibility, blend));
 }
 
-float nativeSplitRayDistance(
-    uint eye,
-    float3 viewDirection,
-    float splitDepth)
-{
-    const uint projectionRow = 4u + eye * 4u;
-    const float depthRate = dot(
-        NativeCameraData[projectionRow + 2u].xyz,
-        viewDirection);
-    const float depthOffset =
-        NativeCameraData[projectionRow + 2u].w;
-    const float wRate = dot(
-        NativeCameraData[projectionRow + 3u].xyz,
-        viewDirection);
-    const float wOffset =
-        NativeCameraData[projectionRow + 3u].w;
-    const float denominator = depthRate - splitDepth * wRate;
-    if (abs(denominator) <= 1.0e-7f)
-    {
-        return VolumeData.x;
-    }
-    const float distance =
-        (splitDepth * wOffset - depthOffset) / denominator;
-    return distance > 0.0f ? distance : VolumeData.x;
-}
-
 float refineNativeShadowTransition(
     uint eye,
     float3 viewDirection,
@@ -713,7 +753,7 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     const uint probe = dispatchThreadId.x;
     const uint eye = probe / 4u;
     const uint receiver = probe % 4u;
-    const uint outputBase = probe * 27u;
+    const uint outputBase = probe * 35u;
     const float2 eyeUv = receiverUv(receiver);
     const float2 packedUv = float2(
         ((float)eye + eyeUv.x) * 0.5f,
@@ -736,38 +776,32 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float rayLength = min(reconstructedDistance, VolumeData.x);
     const float3 viewDirection = reconstructedDistance > 1.0e-4f ?
         relativePosition / reconstructedDistance : float3(0.0f, 0.0f, 0.0f);
-    const float nearExtent = min(
-        rayLength,
-        nativeSplitRayDistance(
-            eye,
-            viewDirection,
-            NativeLight[12].x));
     Results[outputBase] = float4(
         depth,
         reconstructedDistance,
         rayLength,
-        nearExtent);
-    const bool hasFarSegment = rayLength > nearExtent + 1.0e-4f;
-    const uint nearSampleCount = hasFarSegment ? 16u : 24u;
-    const uint farSampleCount = 24u - nearSampleCount;
-    const float nearSampleStep =
-        nearExtent / (float)nearSampleCount;
-    const float farSampleStep = farSampleCount != 0u ?
-        (rayLength - nearExtent) / (float)farSampleCount : 0.0f;
-    float integratedVisibility = 0.0f;
+        VolumeData.x);
+    float integratedScattering = 0.0f;
     float previousDistance = 0.0f;
     float previousVisibility = 0.0f;
+    float previousTransmittance = 1.0f;
     bool previousSampleValid = false;
     float inBoundsCount = 0.0f;
     [loop]
-    for (uint sampleIndex = 0u; sampleIndex < 24u; ++sampleIndex)
+    for (uint sampleIndex = 0u; sampleIndex < 32u; ++sampleIndex)
     {
-        const bool nearSample = sampleIndex < nearSampleCount;
-        const float eyeDistance = nearSample ?
-            ((float)sampleIndex + 0.5f) * nearSampleStep :
-            nearExtent +
-                ((float)(sampleIndex - nearSampleCount) + 0.5f) *
-                    farSampleStep;
+        const float intervalStart = opticalSampleEdge(sampleIndex);
+        if (intervalStart >= rayLength)
+        {
+            Results[outputBase + 1u + sampleIndex] =
+                float4(0.0f, 0.0f, 0.0f, -1.0f);
+            continue;
+        }
+        const float intervalEnd = min(
+            opticalSampleEdge(sampleIndex + 1u),
+            rayLength);
+        const float eyeDistance =
+            (intervalStart + intervalEnd) * 0.5f;
         float3 shadowCoordinate;
         bool inBounds;
         const float visibility = sampleNativeWorldShadow(
@@ -775,9 +809,11 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
             viewDirection * eyeDistance,
             shadowCoordinate,
             inBounds);
+        const float transmittance = opticalTransmittance(eyeDistance);
         if (!previousSampleValid)
         {
-            integratedVisibility = visibility * eyeDistance;
+            integratedScattering = visibility *
+                (1.0f - transmittance);
             previousSampleValid = true;
         }
         else if ((previousVisibility >= 0.5f) !=
@@ -791,19 +827,24 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
                     previousVisibility,
                     eyeDistance,
                     visibility);
-            integratedVisibility +=
+            const float transitionTransmittance =
+                opticalTransmittance(transitionDistance);
+            integratedScattering +=
                 previousVisibility *
-                    (transitionDistance - previousDistance) +
-                visibility * (eyeDistance - transitionDistance);
+                    (previousTransmittance -
+                        transitionTransmittance) +
+                visibility *
+                    (transitionTransmittance - transmittance);
         }
         else
         {
-            integratedVisibility +=
+            integratedScattering +=
                 (previousVisibility + visibility) * 0.5f *
-                (eyeDistance - previousDistance);
+                (previousTransmittance - transmittance);
         }
         previousDistance = eyeDistance;
         previousVisibility = visibility;
+        previousTransmittance = transmittance;
         if (inBounds)
         {
             inBoundsCount += 1.0f;
@@ -811,8 +852,10 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         Results[outputBase + 1u + sampleIndex] =
             float4(shadowCoordinate, inBounds ? visibility : -1.0f);
     }
-    integratedVisibility += previousVisibility *
-        max(rayLength - previousDistance, 0.0f);
+    const float receiverTransmittance = opticalTransmittance(rayLength);
+    integratedScattering += previousVisibility * max(
+        previousTransmittance - receiverTransmittance,
+        0.0f);
 
     const float sourceAlignment = reconstructedDistance > 1.0e-4f ?
         saturate(dot(viewDirection, normalize(SunDirection.xyz))) : 0.0f;
@@ -820,14 +863,14 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         SunDirection.w,
         1.0f,
         sourceAlignment * sourceAlignment);
-    Results[outputBase + 25u] = float4(
-        integratedVisibility,
+    Results[outputBase + 33u] = float4(
+        integratedScattering,
         inBoundsCount,
         sourceAlignment,
         phase);
-    Results[outputBase + 26u] = float4(
+    Results[outputBase + 34u] = float4(
         viewDirection,
-        nearSampleStep);
+        VolumeData.z);
 }
 )";
 }

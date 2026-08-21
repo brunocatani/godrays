@@ -27,8 +27,8 @@ namespace godrays::render
         constexpr float worldVolumeContractMagic = 173.0F;
         constexpr std::size_t receiverDiagnosticEyeCount = 2;
         constexpr std::size_t receiverDiagnosticLocationsPerEye = 4;
-        constexpr std::size_t receiverDiagnosticSampleCount = 24;
-        constexpr std::size_t receiverDiagnosticRecordsPerProbe = 27;
+        constexpr std::size_t receiverDiagnosticSampleCount = 32;
+        constexpr std::size_t receiverDiagnosticRecordsPerProbe = 35;
         constexpr std::size_t receiverDiagnosticProbeCount =
             receiverDiagnosticEyeCount *
             receiverDiagnosticLocationsPerEye;
@@ -432,7 +432,7 @@ namespace godrays::render
             }
 
             logging::info(
-                "Sunbeams receiver diagnostic capture {} completed from qualified draw {} (8 probes x 24 path-weighted samples): frame=[producerSequence={},sourceIndex={},group=0x{:X},entries=0x{:X},resourceIndex={},resourceIdentity=0x{:X},completionOrder={}], cascade0=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], cascade1=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]].",
+                "Sunbeams receiver diagnostic capture {} completed from qualified draw {} (8 probes x 32 optical-distance samples): frame=[producerSequence={},sourceIndex={},group=0x{:X},entries=0x{:X},resourceIndex={},resourceIdentity=0x{:X},completionOrder={}], cascade0=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], cascade1=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]].",
                 capture.sequence,
                 capture.qualifiedDraw,
                 capture.frame.producerSequence,
@@ -468,11 +468,11 @@ namespace godrays::render
                 const auto outputBase =
                     probe * receiverDiagnosticRecordsPerProbe;
                 const auto& header = capture.records[outputBase];
-                const auto& aggregate = capture.records[outputBase + 25];
-                const auto& direction = capture.records[outputBase + 26];
-                const auto& first = capture.records[outputBase + 1];
-                const auto& middle = capture.records[outputBase + 13];
-                const auto& last = capture.records[outputBase + 24];
+                const auto& aggregate = capture.records[outputBase + 33];
+                const auto& direction = capture.records[outputBase + 34];
+                DiagnosticFloat4 first{};
+                DiagnosticFloat4 middle{};
+                DiagnosticFloat4 last{};
 
                 auto coordinateMinimum = std::array<float, 3>{
                     std::numeric_limits<float>::max(),
@@ -488,22 +488,17 @@ namespace godrays::render
                     std::numeric_limits<float>::max();
                 auto visibilityMaximum =
                     std::numeric_limits<float>::lowest();
-                float integratedVisibility{};
                 std::uint32_t inBoundsSamples{};
                 std::uint32_t nonzeroSamples{};
                 std::uint32_t fullSamples{};
-                const auto hasFarSegment =
-                    header.z > header.w + 1.0e-4F;
-                const std::uint32_t nearSamples =
-                    hasFarSegment ? 16u : 24u;
-                const auto nearStep = direction.w;
-                const auto farStep = hasFarSegment ?
-                    (header.z - header.w) / 8.0F : 0.0F;
                 for (std::size_t sampleIndex = 0;
                      sampleIndex < receiverDiagnosticSampleCount;
                      ++sampleIndex) {
                     const auto& sample =
                         capture.records[outputBase + 1 + sampleIndex];
+                    if (sample.w < 0.0F) {
+                        continue;
+                    }
                     const std::array<float, 3> coordinate{
                         sample.x,
                         sample.y,
@@ -519,13 +514,11 @@ namespace godrays::render
                             coordinateMaximum[component],
                             coordinate[component]);
                     }
-                    if (sample.w < 0.0F) {
-                        continue;
+                    if (inBoundsSamples == 0) {
+                        first = sample;
                     }
+                    last = sample;
                     ++inBoundsSamples;
-                    const auto sampleStep = sampleIndex < nearSamples ?
-                        nearStep : farStep;
-                    integratedVisibility += sample.w * sampleStep;
                     visibilityMinimum = (std::min)(
                         visibilityMinimum,
                         sample.w);
@@ -542,16 +535,30 @@ namespace godrays::render
                 if (inBoundsSamples == 0) {
                     visibilityMinimum = -1.0F;
                     visibilityMaximum = -1.0F;
+                } else {
+                    const auto middleTarget = inBoundsSamples / 2;
+                    std::uint32_t observed{};
+                    for (std::size_t sampleIndex = 0;
+                         sampleIndex < receiverDiagnosticSampleCount;
+                         ++sampleIndex) {
+                        const auto& sample = capture.records[
+                            outputBase + 1 + sampleIndex];
+                        if (sample.w < 0.0F) {
+                            continue;
+                        }
+                        if (observed == middleTarget) {
+                            middle = sample;
+                            break;
+                        }
+                        ++observed;
+                    }
                 }
-                const auto averageVisibility = header.z > 1.0e-4F ?
-                    aggregate.x / header.z :
-                    0.0F;
                 const auto eye = probe /
                     receiverDiagnosticLocationsPerEye;
                 const auto receiver = probe %
                     receiverDiagnosticLocationsPerEye;
                 logging::info(
-                    "Sunbeams receiver probe capture={} eye={} receiver={}({}): depth={}, reconstructedDistance={}, rayLength={}, nearExtent={}, steps=[near={},far={}], nearSamples={}, inBounds={}/24, visibility=[coarsePath={},refinedPath={},avg={},min={},max={},nonzero={},full={}], shadowRange=[x:{}..{},y:{}..{},z:{}..{}], first=[{},{},{},{}], middle=[{},{},{},{}], last=[{},{},{},{}], alignment={}, phase={}, view=[{},{},{}].",
+                    "Sunbeams receiver probe capture={} eye={} receiver={}({}): depth={}, reconstructedDistance={}, rayLength={}, maxRayDistance={}, sampling=[samples=32,extinctionDistance={}], inBounds={}/32, scattering={}, visibility=[min={},max={},nonzero={},full={}], shadowRange=[x:{}..{},y:{}..{},z:{}..{}], first=[{},{},{},{}], middle=[{},{},{},{}], last=[{},{},{},{}], alignment={}, phase={}, view=[{},{},{}].",
                     capture.sequence,
                     eye,
                     receiver,
@@ -561,12 +568,8 @@ namespace godrays::render
                     header.z,
                     header.w,
                     direction.w,
-                    farStep,
-                    nearSamples,
                     inBoundsSamples,
-                    integratedVisibility,
                     aggregate.x,
-                    averageVisibility,
                     visibilityMinimum,
                     visibilityMaximum,
                     nonzeroSamples,
@@ -934,7 +937,8 @@ namespace godrays::render
             constants->sunDirection[3] = 0.55F;
             constants->volumeData[0] =
                 shadow.cascades[1].splitDistance;
-            constants->volumeData[1] = 24.0F;
+            constants->volumeData[1] = 32.0F;
+            constants->volumeData[2] = 600.0F;
             context->Unmap(state.constants.Get(), 0);
             return true;
         }
