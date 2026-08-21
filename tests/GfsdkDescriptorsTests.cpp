@@ -379,11 +379,11 @@ int main()
     shadowSource.resourceContractValid = true;
     shadowSource.textureWidth = 8192;
     shadowSource.textureHeight = 8192;
-    shadowSource.textureArraySize = 4;
+    shadowSource.textureArraySize = 2;
     shadowSource.firstArraySlice = 0;
-    shadowSource.viewArraySize = 4;
+    shadowSource.viewArraySize = 2;
     shadowSource.cascadeMask = 0x3;
-    shadowSource.availableCascadeCount = 4;
+    shadowSource.availableCascadeCount = 2;
     constexpr std::array<float, 16> textureBias{
         0.5f, 0.0f, 0.0f, 0.0f,
         0.0f, 0.5f, 0.0f, 0.0f,

@@ -4362,10 +4362,14 @@ namespace godrays::render
                     SUCCEEDED(shadowResource.As(&shadowTexture)) &&
                     shadowTexture) {
                     shadowTexture->GetDesc(&textureDescription);
+                    const auto activeCascadeCount =
+                        static_cast<std::uint32_t>(
+                            std::popcount(gfsdkSource.cascadeMask));
                     gfsdkSource.resourceContractValid =
                         textureDescription.Width == 8192 &&
                         textureDescription.Height == 8192 &&
-                        textureDescription.ArraySize == 4 &&
+                        textureDescription.ArraySize >= activeCascadeCount &&
+                        textureDescription.ArraySize <= dFLightCascadeCount &&
                         textureDescription.MipLevels == 1 &&
                         textureDescription.Format == DXGI_FORMAT_R16_TYPELESS &&
                         textureDescription.SampleDesc.Count == 1 &&
