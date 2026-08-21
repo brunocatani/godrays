@@ -64,7 +64,8 @@ function(godrays_verify_sunbeams_owned_renderer
   foreach(required_shader_text IN ITEMS
       "OpticalSampleCount = 64u"
       "terminalTransmittance"
-      "interleavedGradientNoise("
+      "worldDirectionNoise("
+      "float intervalJitter(float3 worldDirection"
       "SamplingParameters.x"
       "startTransmittance - endTransmittance"
       "SamplerComparisonState ShadowComparison"
@@ -94,6 +95,7 @@ function(godrays_verify_sunbeams_owned_renderer
   foreach(forbidden_shader_text IN ITEMS
       "dimensions.x / 2"
       "fullWidth / 2u"
+      "float intervalJitter(float2 pixelPosition"
       "normalized * normalized * VolumeData.x")
     string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
     if(NOT found_at EQUAL -1)

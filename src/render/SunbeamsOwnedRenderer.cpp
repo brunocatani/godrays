@@ -721,7 +721,7 @@ namespace godrays::render
             state.compositeBytecode;
         if (state.shadersReady) {
             logging::info(
-                "Prepared owned Godrays pipeline: half-resolution 64-sample equal-extinction stratified integration, stereo-seam-safe bilateral and temporal filtering, and full-resolution additive composition.");
+                "Prepared owned Godrays pipeline: half-resolution 64-sample world-direction-stratified equal-extinction integration, stereo-seam-safe bilateral and temporal filtering, and full-resolution additive composition.");
         }
         return state.shadersReady;
     }
@@ -997,7 +997,7 @@ namespace godrays::render
                 true,
                 std::memory_order_acq_rel)) {
             logging::info(
-                "Issued first owned Godrays frame: full={}x{}, half={}x{}, opticalSamples=64, sampling=equal-extinction-8-phase, filters=bilateral-HV+temporal-reprojection, composite=additive, frame={}, temporalFrames={}, historyValid={}.",
+                "Issued first owned Godrays frame: full={}x{}, half={}x{}, opticalSamples=64, sampling=equal-extinction-8-phase-world-direction, filters=bilateral-HV+temporal-reprojection, composite=additive, frame={}, temporalFrames={}, historyValid={}.",
                 state.fullWidth,
                 state.fullHeight,
                 state.halfWidth,

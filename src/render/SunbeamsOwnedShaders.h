@@ -112,18 +112,19 @@ float opticalTransmittance(float eyeDistance)
     return exp(-eyeDistance / max(VolumeData.z, 1.0e-4f));
 }
 
-float interleavedGradientNoise(float2 pixelPosition)
+float worldDirectionNoise(float3 worldDirection)
 {
+    const float3 angularCoordinate = worldDirection * 4096.0f;
     return frac(
         52.9829189f * frac(dot(
-            pixelPosition,
-            float2(0.06711056f, 0.00583715f))));
+            angularCoordinate,
+            float3(0.06711056f, 0.00583715f, 0.07121243f))));
 }
 
-float intervalJitter(float2 pixelPosition, uint sampleIndex)
+float intervalJitter(float3 worldDirection, uint sampleIndex)
 {
     return frac(
-        interleavedGradientNoise(pixelPosition) +
+        worldDirectionNoise(worldDirection) +
         SamplingParameters.x +
         (float)sampleIndex * 0.61803398875f);
 }
@@ -286,7 +287,7 @@ float integrateGlare(PixelInput input, float depth)
         const float endTransmittance = opticalTransmittance(
             intervalEnd);
         const float jitter = intervalJitter(
-            input.position.xy,
+            viewDirection,
             sampleIndex);
         const float sampledTransmittance = lerp(
             startTransmittance,
