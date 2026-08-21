@@ -33,7 +33,7 @@ function(godrays_verify_sunbeams_world_volume
 
   foreach(required_volume_text IN ITEMS
       "worldVolumeContractMagic = 173.0F"
-      "static_assert(sizeof(SunbeamsWorldVolumeConstants) == 304)"
+      "static_assert(sizeof(SunbeamsWorldVolumeConstants) == 48)"
       "DXGI_FORMAT_R24_UNORM_X8_TYPELESS"
       "DXGI_FORMAT_R24G8_TYPELESS"
       "D3D11_SRV_DIMENSION_TEXTURE2D"
@@ -46,7 +46,7 @@ function(godrays_verify_sunbeams_world_volume
       "CSGetShader("
       "CSGetShaderResources(0, 2"
       "CSGetSamplers(0, 1"
-      "CSGetConstantBuffers(0, 1"
+      "CSGetConstantBuffers(0, 4"
       "CSGetUnorderedAccessViews(0, 1"
       "CSSetShaderResources("
       "CSSetUnorderedAccessViews("
@@ -71,26 +71,23 @@ function(godrays_verify_sunbeams_world_volume
       "shadowFrame.producerEntries"
       "projectionBuilderCaptured"
       "issueReceiverDiagnosticLocked("
-      "captureStereoCameraSnapshot()"
       "acquireDirectionalShadowFrame(shadow)"
-      "acquireDFLightPacketShadowBinding("
+      "acquireDFLightGpuBoundShadowResource("
       "validDirectionalShadowView("
-      "shadow.shadowView.Get()"
-      "shadow.resourceIdentity"
-      "expectedResourceIdentity"
-      "packetReferenceMatchesPopulated"
-      "packetComparisonSampler.Get()"
-      "packetShadowBinding.bindingId"
+      "nativeShadow.Get()"
+      "nativeDFLightConstants.Get()"
+      "nativeStereoConstants.Get()"
+      "nativeCameraConstants.Get()"
+      "nativeComparisonSampler.Get()"
+      "nativeBinding.bindingId"
       "acquireSunbeamsWorldSource(sun)"
-      "directional_shadow_projection_model::buildAbsoluteWorldRows("
-      "constants->volumeData[2] = projection.receiverBias[0]"
-      "constants->volumeData[3] = projection.receiverBias[1]"
       "depthResourceDiagnosticSnapshot()"
       "constants->volumeData[1] = 24.0F"
       "PSGetShaderResources(2, 2"
+      "PSGetConstantBuffers(3, 4"
       "PSSetShaderResources("
       "PSSetSamplers(2, 1"
-      "PSSetConstantBuffers(3, 1"
+      "PSSetConstantBuffers("
       "ScopedShadowResourceObservationSuppression"
       "observeSunbeamsWorldVolumeTransition("
       "observeSunbeamsWorldVolumePixelShaderBinding("
@@ -114,33 +111,15 @@ function(godrays_verify_sunbeams_world_volume
   endforeach()
 
   if(NOT volume_source MATCHES
-      "resources\\{[ \t\r\n]*depth\\.Get\\(\\),[ \t\r\n]*shadow\\.shadowView\\.Get\\(\\)")
+      "resources\\{[ \t\r\n]*depth\\.Get\\(\\),[ \t\r\n]*nativeShadow\\.Get\\(\\)")
     message(FATAL_ERROR
-      "Sunbeams world-volume path no longer binds the populated projection-paired atlas")
+      "Sunbeams world-volume path no longer binds the exact native DFLight atlas")
   endif()
   if(volume_source MATCHES
       "resources\\{[ \t\r\n]*depth\\.Get\\(\\),[ \t\r\n]*packetShadow\\.Get\\(\\)")
     message(FATAL_ERROR
       "Sunbeams world-volume path regressed to the unproven packet-staged atlas")
   endif()
-
-  foreach(required_model_text IN ITEMS
-      "cascadeCount = 2"
-      "projectionRowCount = 3"
-      "projectionScale *"
-      "nativeReceiverBiasScale{ 0.275F, 1.0F }"
-      "std::abs(source.nativeTextureProjection[10])"
-      "projectionRowCount - row - 1"
-      "source.builderBasis[projectionBasisIndex][column]"
-      "source.nativeTextureProjection[12 + row] -"
-      "translatedPosition"
-      "source.splitDistance <= input[cascade - 1].splitDistance")
-    string(FIND "${model_source}" "${required_model_text}" found_at)
-    if(found_at EQUAL -1)
-      message(FATAL_ERROR
-        "Sunbeams absolute-world shadow projection regression: '${required_model_text}' is absent")
-    endif()
-  endforeach()
 
   foreach(required_shadow_text IN ITEMS
       "pendingCompletedGroupSequence"
@@ -181,16 +160,21 @@ function(godrays_verify_sunbeams_world_volume
 
   foreach(required_shader_text IN ITEMS
       "cbuffer WorldVolume : register(b3)"
+      "cbuffer NativeDFLight : register(b4)"
+      "cbuffer NativeStereo : register(b5)"
+      "cbuffer NativeCamera : register(b6)"
       "Texture2D<float> SceneDepth : register(t2)"
       "Texture2DArray<float> DirectionalShadow : register(t3)"
       "SamplerComparisonState ShadowComparison : register(s2)"
       "abs(CascadeData.w - 173.0f) < 0.01f"
       "SceneDepth.Load("
-      "InverseComposite[eye]"
-      "EyeOrigin[eye].xyz + viewDirection * eyeDistance"
+      "reconstructNativeRelativePosition("
+      "projectNativeShadowPosition("
+      "NativeCameraData[cameraRow + 0u]"
+      "NativeLight[38].zw"
+      "receiverBiasScale / (depthRange.y - depthRange.x)"
       "sampleIndex < 24u"
       "DirectionalShadow.SampleCmpLevelZero("
-      "projected depth is a comparison"
       "legacySunbeamsGlare(packedUv)"
       "sampleIndex < 128u")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
@@ -201,7 +185,7 @@ function(godrays_verify_sunbeams_world_volume
   endforeach()
 
   string(FIND "${shader_source}"
-    "float sampleWorldShadow(" shadow_sample_start)
+    "float sampleNativeWorldShadow(" shadow_sample_start)
   string(FIND "${shader_source}"
     "float worldVolumeGlare(" shadow_sample_end)
   if(shadow_sample_start EQUAL -1 OR shadow_sample_end EQUAL -1 OR

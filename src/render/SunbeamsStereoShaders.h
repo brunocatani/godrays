@@ -6,9 +6,9 @@ namespace godrays::render::sunbeams_stereo_shaders
     // branch preserves the proven eye-local 128-sample correction and is the
     // fail-closed path whenever the world-volume contract is unavailable.
     // The world branch deliberately does not consume the pass-owned t1 mask:
-    // runtime evidence proved that mask is camera-relative. It reconstructs
-    // absolute position from the paired packed scene depth and integrates
-    // visibility through the exact native two-cascade directional atlas.
+    // runtime evidence proved that mask is camera-relative. It uses the exact
+    // native DFLight stereo-camera reconstruction, per-eye cascade matrices,
+    // comparison bias, sampler, and paired directional atlas.
     inline constexpr char pixel[] = R"(
 cbuffer ImageSpaceConstants : register(b2)
 {
@@ -21,12 +21,24 @@ cbuffer ImageSpaceConstants : register(b2)
 
 cbuffer WorldVolume : register(b3)
 {
-    column_major float4x4 InverseComposite[2];
-    float4 EyeOrigin[2];
-    float4 ShadowRows[2][3];
     float4 CascadeData;
     float4 SunDirection;
     float4 VolumeData;
+};
+
+cbuffer NativeDFLight : register(b4)
+{
+    float4 NativeLight[46];
+};
+
+cbuffer NativeStereo : register(b5)
+{
+    float4 NativeStereoData[1];
+};
+
+cbuffer NativeCamera : register(b6)
+{
+    float4 NativeCameraData[51];
 };
 
 Texture2D Image : register(t0);
@@ -128,37 +140,82 @@ float legacySunbeamsGlare(float2 packedUv)
     return visibleSamples * GlareColor.x * SunParams.z * 0.0015625f;
 }
 
-float sampleWorldShadow(float3 absolutePosition, float eyeDistance)
+float3 reconstructNativeRelativePosition(
+    float2 pixelPosition,
+    uint eye,
+    float depth)
+{
+    const bool compressedNearDepth = depth <= 0.01f;
+    const float nativeDepth = compressedNearDepth ?
+        depth * 100.0f : depth * 1.01f - 0.01f;
+    const float baseClipX =
+        pixelPosition.x * NativeLight[0].x * 2.0f - 1.0f;
+    const float eyeClipOffset = eye == 0u ? 0.5f : -0.5f;
+    const float nativeClipX =
+        (baseClipX + eyeClipOffset * NativeStereoData[0].x) *
+        (NativeStereoData[0].x + 1.0f);
+    const float4 nativeClip = float4(
+        nativeClipX,
+        1.0f - pixelPosition.y * NativeLight[0].y * 2.0f,
+        nativeDepth,
+        1.0f);
+    const uint cameraRow = eye * 4u +
+        (compressedNearDepth ? 40u : 32u);
+    const float4 homogeneous = float4(
+        dot(NativeCameraData[cameraRow + 0u], nativeClip),
+        dot(NativeCameraData[cameraRow + 1u], nativeClip),
+        dot(NativeCameraData[cameraRow + 2u], nativeClip),
+        dot(NativeCameraData[cameraRow + 3u], nativeClip));
+    const float homogeneousW = abs(homogeneous.w) > 1.0e-7f ?
+        homogeneous.w : 1.0f;
+    return homogeneous.xyz / homogeneousW;
+}
+
+float3 projectNativeShadowPosition(
+    uint eye,
+    uint cascade,
+    float3 relativePosition)
+{
+    const float4 position = float4(relativePosition, 1.0f);
+    const uint matrixRow = eye == 0u ?
+        (cascade == 0u ? 13u : 16u) :
+        (cascade == 0u ? 25u : 28u);
+    return float3(
+        dot(NativeLight[matrixRow + 0u], position),
+        dot(NativeLight[matrixRow + 1u], position),
+        dot(NativeLight[matrixRow + 2u], position));
+}
+
+float sampleNativeWorldShadow(
+    uint eye,
+    float3 relativePosition,
+    float eyeDistance)
 {
     const uint cascade = eyeDistance <= CascadeData.x ? 0u : 1u;
-    const float4 position = float4(absolutePosition, 1.0f);
-    const float3 shadowCoordinate = float3(
-        dot(ShadowRows[cascade][0], position),
-        dot(ShadowRows[cascade][1], position),
-        dot(ShadowRows[cascade][2], position));
+    const float3 shadowCoordinate = projectNativeShadowPosition(
+        eye,
+        cascade,
+        relativePosition);
     if (any(shadowCoordinate.xy < 0.0f) ||
         any(shadowCoordinate.xy > 1.0f))
     {
         return 0.0f;
     }
-    // Match the native DFLight path: projected depth is a comparison
-    // reference, not texture addressing, and is intentionally not clipped.
-    // Values just outside [0,1] still have defined shadow-test semantics.
-    const float receiverBias = cascade == 0u ?
-        VolumeData.z : VolumeData.w;
+    const float2 depthRange = cascade == 0u ?
+        NativeLight[38].zw : NativeLight[39].zw;
+    const float receiverBiasScale = cascade == 0u ? 0.275f : 1.0f;
+    const float receiverDepth = shadowCoordinate.z -
+        receiverBiasScale / (depthRange.y - depthRange.x);
     return DirectionalShadow.SampleCmpLevelZero(
         ShadowComparison,
         float3(shadowCoordinate.xy, (float)cascade),
-        shadowCoordinate.z - receiverBias);
+        receiverDepth);
 }
 
-float worldVolumeGlare(float2 packedUv)
+float worldVolumeGlare(PixelInput input)
 {
+    const float2 packedUv = input.uv;
     const uint eye = packedUv.x < 0.5f ? 0u : 1u;
-    const float eyeBase = eye == 0u ? 0.0f : 0.5f;
-    const float2 eyeUv = float2(
-        saturate((packedUv.x - eyeBase) * 2.0f),
-        saturate(packedUv.y));
 
     uint depthWidth;
     uint depthHeight;
@@ -167,18 +224,10 @@ float worldVolumeGlare(float2 packedUv)
         uint2(packedUv * float2(depthWidth, depthHeight)),
         uint2(depthWidth - 1u, depthHeight - 1u));
     const float depth = SceneDepth.Load(int3(depthCoordinate, 0));
-    const float4 clip = float4(
-        eyeUv.x * 2.0f - 1.0f,
-        1.0f - eyeUv.y * 2.0f,
-        depth,
-        1.0f);
-    const float4 relativeHomogeneous = mul(
-        InverseComposite[eye],
-        clip);
-    const float homogeneousW = abs(relativeHomogeneous.w) > 1.0e-7f ?
-        relativeHomogeneous.w : 1.0f;
-    const float3 relativePosition =
-        relativeHomogeneous.xyz / homogeneousW;
+    const float3 relativePosition = reconstructNativeRelativePosition(
+        input.position.xy,
+        eye,
+        depth);
     const float reconstructedDistance = length(relativePosition);
     const float rayLength = min(reconstructedDistance, VolumeData.x);
     if (rayLength <= 1.0e-4f)
@@ -194,10 +243,9 @@ float worldVolumeGlare(float2 packedUv)
     {
         const float eyeDistance =
             ((float)sampleIndex + 0.5f) * sampleStep;
-        const float3 absolutePosition =
-            EyeOrigin[eye].xyz + viewDirection * eyeDistance;
-        visibleSamples += sampleWorldShadow(
-            absolutePosition,
+        visibleSamples += sampleNativeWorldShadow(
+            eye,
+            viewDirection * eyeDistance,
             eyeDistance);
     }
 
@@ -224,7 +272,7 @@ float4 main(PixelInput input) : SV_Target
         VolumeData.x > CascadeData.x &&
         CascadeData.x > 0.0f;
     const float glare = worldContractValid ?
-        worldVolumeGlare(packedUv) :
+        worldVolumeGlare(input) :
         legacySunbeamsGlare(packedUv);
     return float4(imageColor + glare.xxx, 1.0f);
 }
@@ -236,12 +284,24 @@ float4 main(PixelInput input) : SV_Target
     inline constexpr char receiverDiagnosticCompute[] = R"(
 cbuffer WorldVolume : register(b0)
 {
-    column_major float4x4 InverseComposite[2];
-    float4 EyeOrigin[2];
-    float4 ShadowRows[2][3];
     float4 CascadeData;
     float4 SunDirection;
     float4 VolumeData;
+};
+
+cbuffer NativeDFLight : register(b1)
+{
+    float4 NativeLight[46];
+};
+
+cbuffer NativeStereo : register(b2)
+{
+    float4 NativeStereoData[1];
+};
+
+cbuffer NativeCamera : register(b3)
+{
+    float4 NativeCameraData[51];
 };
 
 Texture2D<float> SceneDepth : register(t0);
@@ -266,6 +326,52 @@ float2 receiverUv(uint receiver)
     return float2(0.75f, 0.5f);
 }
 
+float3 reconstructNativeRelativePosition(
+    float2 pixelPosition,
+    uint eye,
+    float depth)
+{
+    const bool compressedNearDepth = depth <= 0.01f;
+    const float nativeDepth = compressedNearDepth ?
+        depth * 100.0f : depth * 1.01f - 0.01f;
+    const float baseClipX =
+        pixelPosition.x * NativeLight[0].x * 2.0f - 1.0f;
+    const float eyeClipOffset = eye == 0u ? 0.5f : -0.5f;
+    const float nativeClipX =
+        (baseClipX + eyeClipOffset * NativeStereoData[0].x) *
+        (NativeStereoData[0].x + 1.0f);
+    const float4 nativeClip = float4(
+        nativeClipX,
+        1.0f - pixelPosition.y * NativeLight[0].y * 2.0f,
+        nativeDepth,
+        1.0f);
+    const uint cameraRow = eye * 4u +
+        (compressedNearDepth ? 40u : 32u);
+    const float4 homogeneous = float4(
+        dot(NativeCameraData[cameraRow + 0u], nativeClip),
+        dot(NativeCameraData[cameraRow + 1u], nativeClip),
+        dot(NativeCameraData[cameraRow + 2u], nativeClip),
+        dot(NativeCameraData[cameraRow + 3u], nativeClip));
+    const float homogeneousW = abs(homogeneous.w) > 1.0e-7f ?
+        homogeneous.w : 1.0f;
+    return homogeneous.xyz / homogeneousW;
+}
+
+float3 projectNativeShadowPosition(
+    uint eye,
+    uint cascade,
+    float3 relativePosition)
+{
+    const float4 position = float4(relativePosition, 1.0f);
+    const uint matrixRow = eye == 0u ?
+        (cascade == 0u ? 13u : 16u) :
+        (cascade == 0u ? 25u : 28u);
+    return float3(
+        dot(NativeLight[matrixRow + 0u], position),
+        dot(NativeLight[matrixRow + 1u], position),
+        dot(NativeLight[matrixRow + 2u], position));
+}
+
 [numthreads(8, 1, 1)]
 void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
@@ -285,18 +391,12 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         uint2(packedUv * float2(depthWidth, depthHeight)),
         uint2(depthWidth - 1u, depthHeight - 1u));
     const float depth = SceneDepth.Load(int3(depthCoordinate, 0));
-    const float4 clip = float4(
-        eyeUv.x * 2.0f - 1.0f,
-        1.0f - eyeUv.y * 2.0f,
-        depth,
-        1.0f);
-    const float4 relativeHomogeneous = mul(
-        InverseComposite[eye],
-        clip);
-    const float homogeneousW = abs(relativeHomogeneous.w) > 1.0e-7f ?
-        relativeHomogeneous.w : 1.0f;
-    const float3 relativePosition =
-        relativeHomogeneous.xyz / homogeneousW;
+    const float2 pixelPosition =
+        float2(depthCoordinate) + float2(0.5f, 0.5f);
+    const float3 relativePosition = reconstructNativeRelativePosition(
+        pixelPosition,
+        eye,
+        depth);
     const float reconstructedDistance = length(relativePosition);
     const float rayLength = min(reconstructedDistance, VolumeData.x);
     Results[outputBase] = float4(
@@ -316,25 +416,26 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         const float eyeDistance =
             ((float)sampleIndex + 0.5f) * sampleStep;
         const uint cascade = eyeDistance <= CascadeData.x ? 0u : 1u;
-        const float3 absolutePosition =
-            EyeOrigin[eye].xyz + viewDirection * eyeDistance;
-        const float4 position = float4(absolutePosition, 1.0f);
-        const float3 shadowCoordinate = float3(
-            dot(ShadowRows[cascade][0], position),
-            dot(ShadowRows[cascade][1], position),
-            dot(ShadowRows[cascade][2], position));
+        const float3 shadowCoordinate = projectNativeShadowPosition(
+            eye,
+            cascade,
+            viewDirection * eyeDistance);
         const bool inBounds =
             all(shadowCoordinate.xy >= 0.0f) &&
             all(shadowCoordinate.xy <= 1.0f);
         float visibility = -1.0f;
         if (inBounds)
         {
-            const float receiverBias = cascade == 0u ?
-                VolumeData.z : VolumeData.w;
+            const float2 depthRange = cascade == 0u ?
+                NativeLight[38].zw : NativeLight[39].zw;
+            const float receiverBiasScale = cascade == 0u ?
+                0.275f : 1.0f;
+            const float receiverDepth = shadowCoordinate.z -
+                receiverBiasScale / (depthRange.y - depthRange.x);
             visibility = DirectionalShadow.SampleCmpLevelZero(
                 ShadowComparison,
                 float3(shadowCoordinate.xy, (float)cascade),
-                shadowCoordinate.z - receiverBias);
+                receiverDepth);
             visibilitySum += visibility;
             inBoundsCount += 1.0f;
         }

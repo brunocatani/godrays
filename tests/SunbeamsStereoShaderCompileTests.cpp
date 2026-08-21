@@ -252,7 +252,7 @@ int main()
     D3D11_SHADER_BUFFER_DESC worldVolumeDescription{};
     if (!worldVolume ||
         FAILED(worldVolume->GetDesc(&worldVolumeDescription)) ||
-        worldVolumeDescription.Size != 304) {
+        worldVolumeDescription.Size != 48) {
         std::cerr << "Sunbeams b3 world-volume ABI changed\n";
         return 1;
     }
@@ -286,6 +286,21 @@ int main()
             "WorldVolume",
             D3D_SIT_CBUFFER,
             3) ||
+        !bindingMatches(
+            reflection.Get(),
+            "NativeDFLight",
+            D3D_SIT_CBUFFER,
+            4) ||
+        !bindingMatches(
+            reflection.Get(),
+            "NativeStereo",
+            D3D_SIT_CBUFFER,
+            5) ||
+        !bindingMatches(
+            reflection.Get(),
+            "NativeCamera",
+            D3D_SIT_CBUFFER,
+            6) ||
         !bindingMatches(
             reflection.Get(),
             "SceneDepth",
@@ -353,7 +368,7 @@ int main()
     if (!diagnosticConstants ||
         FAILED(diagnosticConstants->GetDesc(
             &diagnosticConstantDescription)) ||
-        diagnosticConstantDescription.Size != 304) {
+        diagnosticConstantDescription.Size != 48) {
         std::cerr << "Sunbeams diagnostic constant ABI changed\n";
         return 1;
     }
@@ -362,6 +377,21 @@ int main()
             "WorldVolume",
             D3D_SIT_CBUFFER,
             0) ||
+        !bindingMatches(
+            diagnosticReflection.Get(),
+            "NativeDFLight",
+            D3D_SIT_CBUFFER,
+            1) ||
+        !bindingMatches(
+            diagnosticReflection.Get(),
+            "NativeStereo",
+            D3D_SIT_CBUFFER,
+            2) ||
+        !bindingMatches(
+            diagnosticReflection.Get(),
+            "NativeCamera",
+            D3D_SIT_CBUFFER,
+            3) ||
         !bindingMatches(
             diagnosticReflection.Get(),
             "SceneDepth",
