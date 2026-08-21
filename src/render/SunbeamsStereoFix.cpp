@@ -182,7 +182,7 @@ namespace godrays::render
                 detail);
         }
         logging::info(
-            "Prepared exact-identity retained Sunbeams correction: stockBytes={}, replacementBytes={}, diagnosticBytes={}, fallbackSamples=128, worldShadowSamples=24.",
+            "Prepared exact-identity retained Sunbeams correction: stockBytes={}, replacementBytes={}, diagnosticBytes={}, fallbackSamples=128, worldShadowSamples=24, integrationPhase=world-shadow-texel.",
             stockSunbeamsPixelShaderSize,
             fix.replacementBytecode->GetBufferSize(),
             fix.publishedDiagnosticBytecodeLength.load(
