@@ -102,6 +102,10 @@ namespace godrays::render
             std::atomic_uint64_t dflightSceneDrawCompletions{};
             std::atomic_bool sceneInputArmed{};
             std::atomic_uint64_t visibleCompositionFrameEpoch{};
+            std::atomic_uint64_t rendererLockContentions{};
+            std::atomic_bool visibleFollowupReportQueued{};
+            std::atomic_bool visibleFollowupReportCompleted{};
+            std::atomic_uint64_t visibleFollowupReportQueueFailures{};
             bool activePrepared{};
             bool volumeInputsReady{};
             bool readbackPending{};
@@ -1216,6 +1220,68 @@ namespace godrays::render
             }
         }
 
+        DWORD WINAPI reportVisibleFollowup(void*) noexcept
+        {
+            auto& state = resourceProbeState();
+            GfsdkResourceProbeSnapshot snapshot;
+            std::uint64_t ownedFrameEpoch{};
+            {
+                std::scoped_lock lock(state.mutex);
+                snapshot = state.snapshot;
+                ownedFrameEpoch =
+                    state.visibleCompositionFrameEpoch.load(
+                        std::memory_order_acquire);
+            }
+            state.visibleFollowupReportCompleted.store(
+                true,
+                std::memory_order_release);
+            logging::info(
+                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
+                gfsdkResourceProbeStatusName(snapshot.status),
+                snapshot.visibleReady,
+                snapshot.visibleComposed,
+                snapshot.visibleTerminal,
+                snapshot.visibleAttempts,
+                snapshot.visibleFrames,
+                snapshot.visibleInputRejects,
+                snapshot.visibleFailures,
+                state.rendererLockContentions.load(
+                    std::memory_order_relaxed),
+                snapshot.sceneDepthFrameEpoch,
+                ownedFrameEpoch,
+                snapshot.eyes[0].beginStatus,
+                snapshot.eyes[0].getDepthStatus,
+                snapshot.eyes[0].renderVolumeStatus,
+                snapshot.eyes[0].endStatus,
+                snapshot.eyes[0].applyLightingStatus,
+                snapshot.eyes[1].beginStatus,
+                snapshot.eyes[1].getDepthStatus,
+                snapshot.eyes[1].renderVolumeStatus,
+                snapshot.eyes[1].endStatus,
+                snapshot.eyes[1].applyLightingStatus);
+            return 0;
+        }
+
+        void queueVisibleFollowupReport(ResourceProbeState& state) noexcept
+        {
+            if (state.visibleFollowupReportQueued.exchange(
+                    true,
+                    std::memory_order_acq_rel)) {
+                return;
+            }
+            if (!QueueUserWorkItem(
+                    reportVisibleFollowup,
+                    nullptr,
+                    WT_EXECUTEDEFAULT)) {
+                state.visibleFollowupReportQueued.store(
+                    false,
+                    std::memory_order_release);
+                state.visibleFollowupReportQueueFailures.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+            }
+        }
+
         [[nodiscard]] bool finishReadback(
             ResourceProbeState& state,
             ID3D11DeviceContext* context) noexcept
@@ -1718,6 +1784,13 @@ namespace godrays::render
         auto& state = resourceProbeState();
         std::unique_lock lock(state.mutex, std::try_to_lock);
         if (!lock.owns_lock()) {
+            state.rendererLockContentions.fetch_add(
+                1,
+                std::memory_order_relaxed);
+            if (state.visibleCompositionFrameEpoch.load(
+                    std::memory_order_acquire) != 0) {
+                queueVisibleFollowupReport(state);
+            }
             return false;
         }
         if (state.dflightSceneReadbackPending && context &&
@@ -1759,7 +1832,7 @@ namespace godrays::render
             state.snapshot.completed = true;
             releasePreparedState(state, true);
             if (visiblePass) {
-                queueVisibleCompositionReport(state);
+                queueVisibleFollowupReport(state);
             } else {
                 queueResourceProbeReport(state);
             }
@@ -1779,11 +1852,14 @@ namespace godrays::render
             state.snapshot.completed = true;
             releasePreparedState(state, true);
             if (visiblePass) {
-                queueVisibleCompositionReport(state);
+                queueVisibleFollowupReport(state);
             } else {
                 queueResourceProbeReport(state);
             }
             return false;
+        }
+        if (visiblePass) {
+            ++state.snapshot.visibleAttempts;
         }
         if (!acceptVisibleFrameInputs(
                 state,
@@ -1791,10 +1867,10 @@ namespace godrays::render
                 medium,
                 light,
                 pass)) {
+            if (visiblePass) {
+                queueVisibleFollowupReport(state);
+            }
             return false;
-        }
-        if (visiblePass) {
-            ++state.snapshot.visibleAttempts;
         }
 
         auto sceneInputStatus =
@@ -1856,7 +1932,7 @@ namespace godrays::render
                 ++state.snapshot.visibleFailures;
                 state.snapshot.visibleTerminal = true;
                 state.snapshot.visibleReady = false;
-                queueVisibleCompositionReport(state);
+                queueVisibleFollowupReport(state);
             } else {
                 queueResourceProbeReport(state);
             }
@@ -1864,11 +1940,15 @@ namespace godrays::render
         }
         if (sceneInputStatus ==
             GfsdkResourceProbeStatus::waitingForSceneInputs) {
+            if (visiblePass) {
+                queueVisibleFollowupReport(state);
+            }
             return false;
         }
         if (sceneInputStatus != GfsdkResourceProbeStatus::prepared) {
             if (visiblePass) {
                 ++state.snapshot.visibleInputRejects;
+                queueVisibleFollowupReport(state);
                 return false;
             }
             state.snapshot.attempted = true;
@@ -1894,7 +1974,7 @@ namespace godrays::render
             state.snapshot.visibleTerminal = true;
             state.snapshot.visibleReady = false;
             releasePreparedState(state, true);
-            queueVisibleCompositionReport(state);
+            queueVisibleFollowupReport(state);
             return false;
         }
         if (state.snapshot.status == GfsdkResourceProbeStatus::succeeded &&
