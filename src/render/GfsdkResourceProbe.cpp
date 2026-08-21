@@ -32,6 +32,13 @@ namespace godrays::render
         constexpr std::uint32_t readbackSampleCount =
             readbackGridWidth * readbackGridHeight;
         constexpr std::uint32_t readbackAttemptLimit = 120u;
+        constexpr std::uint32_t visibleViewerInvalid = 1u << 0;
+        constexpr std::uint32_t visibleMediumInvalid = 1u << 1;
+        constexpr std::uint32_t visibleLightInvalid = 1u << 2;
+        constexpr std::uint32_t visiblePassInvalid = 1u << 3;
+        constexpr std::uint32_t visibleDimensionsUnavailable = 1u << 4;
+        constexpr std::uint32_t visibleWidthMismatch = 1u << 5;
+        constexpr std::uint32_t visibleHeightMismatch = 1u << 6;
         constexpr std::uint64_t readbackHashOffset =
             14695981039346656037ull;
         constexpr std::uint64_t readbackHashPrime = 1099511628211ull;
@@ -559,12 +566,34 @@ namespace godrays::render
             const GfsdkLightDescAssembly& light,
             const GfsdkDirectionalPassAssembly& pass) noexcept
         {
-            if (!viewers.valid || !medium.valid || !light.valid ||
-                !pass.valid || viewers.perEyeWidth == 0 ||
-                viewers.perEyeHeight == 0 ||
-                viewers.perEyeWidth != state.viewers.perEyeWidth ||
-                viewers.perEyeHeight != state.viewers.perEyeHeight) {
+            std::uint32_t rejectionMask{};
+            rejectionMask |= viewers.valid ? 0u : visibleViewerInvalid;
+            rejectionMask |= medium.valid ? 0u : visibleMediumInvalid;
+            rejectionMask |= light.valid ? 0u : visibleLightInvalid;
+            rejectionMask |= pass.valid ? 0u : visiblePassInvalid;
+            rejectionMask |= viewers.perEyeWidth != 0 &&
+                    viewers.perEyeHeight != 0 ?
+                0u : visibleDimensionsUnavailable;
+            rejectionMask |=
+                viewers.perEyeWidth == state.viewers.perEyeWidth ?
+                0u : visibleWidthMismatch;
+            rejectionMask |=
+                viewers.perEyeHeight == state.viewers.perEyeHeight ?
+                0u : visibleHeightMismatch;
+            if (rejectionMask != 0) {
                 ++state.snapshot.visibleInputRejects;
+                state.snapshot.visibleLastInputRejectMask = rejectionMask;
+                state.snapshot.visibleLastViewerStatus =
+                    static_cast<std::uint32_t>(viewers.status);
+                state.snapshot.visibleLastMediumStatus =
+                    static_cast<std::uint32_t>(medium.status);
+                state.snapshot.visibleLastLightStatus =
+                    static_cast<std::uint32_t>(light.status);
+                state.snapshot.visibleLastPassStatus =
+                    static_cast<std::uint32_t>(pass.status);
+                state.snapshot.visibleLastPerEyeWidth = viewers.perEyeWidth;
+                state.snapshot.visibleLastPerEyeHeight =
+                    viewers.perEyeHeight;
                 return false;
             }
             state.viewers = viewers;
@@ -1225,18 +1254,22 @@ namespace godrays::render
             auto& state = resourceProbeState();
             GfsdkResourceProbeSnapshot snapshot;
             std::uint64_t ownedFrameEpoch{};
+            std::uint32_t expectedPerEyeWidth{};
+            std::uint32_t expectedPerEyeHeight{};
             {
                 std::scoped_lock lock(state.mutex);
                 snapshot = state.snapshot;
                 ownedFrameEpoch =
                     state.visibleCompositionFrameEpoch.load(
                         std::memory_order_acquire);
+                expectedPerEyeWidth = state.viewers.perEyeWidth;
+                expectedPerEyeHeight = state.viewers.perEyeHeight;
             }
             state.visibleFollowupReportCompleted.store(
                 true,
                 std::memory_order_release);
             logging::info(
-                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
+                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, rejection=[mask=0x{:X},statuses=[viewer={},medium={},light={},pass={}],dimensions={}x{}/expected={}x{}], failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
                 gfsdkResourceProbeStatusName(snapshot.status),
                 snapshot.visibleReady,
                 snapshot.visibleComposed,
@@ -1244,6 +1277,15 @@ namespace godrays::render
                 snapshot.visibleAttempts,
                 snapshot.visibleFrames,
                 snapshot.visibleInputRejects,
+                snapshot.visibleLastInputRejectMask,
+                snapshot.visibleLastViewerStatus,
+                snapshot.visibleLastMediumStatus,
+                snapshot.visibleLastLightStatus,
+                snapshot.visibleLastPassStatus,
+                snapshot.visibleLastPerEyeWidth,
+                snapshot.visibleLastPerEyeHeight,
+                expectedPerEyeWidth,
+                expectedPerEyeHeight,
                 snapshot.visibleFailures,
                 state.rendererLockContentions.load(
                     std::memory_order_relaxed),

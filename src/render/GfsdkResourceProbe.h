@@ -187,6 +187,13 @@ namespace godrays::render
         std::uint64_t visibleAttempts{};
         std::uint64_t visibleFrames{};
         std::uint64_t visibleInputRejects{};
+        std::uint32_t visibleLastInputRejectMask{};
+        std::uint32_t visibleLastViewerStatus{};
+        std::uint32_t visibleLastMediumStatus{};
+        std::uint32_t visibleLastLightStatus{};
+        std::uint32_t visibleLastPassStatus{};
+        std::uint32_t visibleLastPerEyeWidth{};
+        std::uint32_t visibleLastPerEyeHeight{};
         std::uint64_t visibleFailures{};
         std::uint64_t visibleReportQueueFailures{};
         std::array<std::int32_t, 2> openStatus{
