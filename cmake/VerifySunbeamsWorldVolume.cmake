@@ -33,6 +33,7 @@ function(godrays_verify_sunbeams_world_volume
 
   foreach(required_volume_text IN ITEMS
       "worldVolumeContractMagic = 173.0F"
+      "worldVolumeVisibleForCurrentRuntime = false"
       "static_assert(sizeof(SunbeamsWorldVolumeConstants) == 48)"
       "DXGI_FORMAT_R24_UNORM_X8_TYPELESS"
       "DXGI_FORMAT_R24G8_TYPELESS"
@@ -168,6 +169,7 @@ function(godrays_verify_sunbeams_world_volume
       "Texture2DArray<float> DirectionalShadow : register(t3)"
       "SamplerComparisonState ShadowComparison : register(s2)"
       "abs(CascadeData.w - 173.0f) < 0.01f"
+      "VolumeData.w > 0.5f"
       "SceneDepth.Load("
       "reconstructNativeRelativePosition("
       "projectNativeShadowPosition("

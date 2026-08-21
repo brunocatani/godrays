@@ -25,6 +25,11 @@ namespace godrays::render
         using Microsoft::WRL::ComPtr;
 
         constexpr float worldVolumeContractMagic = 173.0F;
+        // One-runtime A/B requested by the active black-sky and translation-
+        // layering investigation. Keep the resource and shader contracts
+        // intact, but make the visible shader select its legacy branch. Set
+        // this back to true immediately after the next headset result.
+        constexpr bool worldVolumeVisibleForCurrentRuntime = false;
         constexpr std::size_t receiverDiagnosticEyeCount = 2;
         constexpr std::size_t receiverDiagnosticLocationsPerEye = 4;
         constexpr std::size_t receiverDiagnosticSampleCount = 32;
@@ -939,6 +944,8 @@ namespace godrays::render
                 shadow.cascades[1].splitDistance;
             constants->volumeData[1] = 32.0F;
             constants->volumeData[2] = 600.0F;
+            constants->volumeData[3] =
+                worldVolumeVisibleForCurrentRuntime ? 1.0F : 0.0F;
             context->Unmap(state.constants.Get(), 0);
             return true;
         }
@@ -948,7 +955,8 @@ namespace godrays::render
             firstReportCompleted.store(true, std::memory_order_release);
             const auto snapshot = sunbeamsWorldVolumeSnapshot();
             logging::info(
-                "Retained Sunbeams native DFLight world-volume binding active: depth=0x{:X}/{}x{}, shadow=0x{:X}/array{}, projectionSequence={}, nativeBindingId={}, sampler=0x{:X}/filter{}/comparison{}, successfulBindings={}, fallbackDraws={}, lastResult=0x{:08X}, receiverDiagnostic=[ready={},result=0x{:08X},dispatches={},completed={},readbackFailures={},queueFailures={}].",
+                "Retained Sunbeams native DFLight world-volume binding active: visible={}, depth=0x{:X}/{}x{}, shadow=0x{:X}/array{}, projectionSequence={}, nativeBindingId={}, sampler=0x{:X}/filter{}/comparison{}, successfulBindings={}, fallbackDraws={}, lastResult=0x{:08X}, receiverDiagnostic=[ready={},result=0x{:08X},dispatches={},completed={},readbackFailures={},queueFailures={}].",
+                worldVolumeVisibleForCurrentRuntime,
                 snapshot.depthIdentity,
                 snapshot.depthWidth,
                 snapshot.depthHeight,

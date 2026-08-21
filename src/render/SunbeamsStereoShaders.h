@@ -511,6 +511,7 @@ float4 main(PixelInput input) : SV_Target
         abs(CascadeData.w - 173.0f) < 0.01f &&
         VolumeData.y == 32.0f &&
         VolumeData.z > 0.0f &&
+        VolumeData.w > 0.5f &&
         VolumeData.x > CascadeData.x &&
         CascadeData.x > 0.0f;
     const float rawGlare = worldContractValid ?
