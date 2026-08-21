@@ -496,7 +496,13 @@ float4 main(PixelInput input) : SV_Target
     const float3 sceneColor = Image.Sample(
         ImageSampler,
         input.uv).rgb;
-    return float4(sceneColor + (nativeOutput - nativeInput), 1.0f);
+    // Input/output were captured before Fallout's final sky composition.
+    // Only positive in-scattering transfers safely to this later stage;
+    // earlier attenuation must not subtract the completed sky.
+    const float3 volumetricScattering = max(
+        nativeOutput - nativeInput,
+        0.0f);
+    return float4(sceneColor + volumetricScattering, 1.0f);
 }
 )";
 
