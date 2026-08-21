@@ -97,6 +97,8 @@ namespace godrays::render
         constexpr float nativeProjectionDeterminantTolerance = 1.0e-18F;
         constexpr float projectionReconstructionAbsoluteTolerance = 1.0e-5F;
         constexpr float projectionReconstructionRelativeTolerance = 1.0e-6F;
+        constexpr float normalizedProjectionMinimum = 0.0F;
+        constexpr float normalizedProjectionMaximum = 1.0F;
 
         constexpr std::array<std::uint8_t, 18>
             directionalShadowRenderPrologue{
@@ -497,21 +499,15 @@ namespace godrays::render
         struct ProjectionBuilderCapture final
         {
             std::uintptr_t outputEntry{};
-            std::uintptr_t camera{};
             std::array<float, 16> nativeProjection{};
-            std::array<std::array<float, 3>, 3> builderBasis{};
-            std::array<float, 3> builderPosition{};
         };
 
         struct AtomicProjectionBuilderCapture final
         {
             std::atomic_flag writer = ATOMIC_FLAG_INIT;
             std::atomic<std::uintptr_t> outputEntry{};
-            std::atomic<std::uintptr_t> camera{};
             std::atomic<std::uint64_t> generation{};
             std::array<std::atomic<std::uint32_t>, 16> nativeProjection{};
-            std::array<std::atomic<std::uint32_t>, 9> builderBasis{};
-            std::array<std::atomic<std::uint32_t>, 3> builderPosition{};
         };
 
         std::mutex lifecycleMutex;
@@ -575,6 +571,7 @@ namespace godrays::render
             projectionBuilderCaptures{};
         std::atomic<std::uint64_t> projectionBuilderCaptureCount{};
         std::atomic<std::uint64_t> projectionBuilderCaptureDrops{};
+        std::atomic<std::uint64_t> projectionBuilderCaptureRejects{};
         std::array<RetainedResource, maximumDirectionalShadowResources>
             retainedResources{};
         std::size_t retainedResourceCount{};
@@ -655,6 +652,23 @@ namespace godrays::render
                 value <= 0x00007FFFFFFFFFFFULL;
         }
 
+        [[nodiscard]] bool isPopulatedNativeProjection(
+            const std::array<float, 16>& values) noexcept;
+
+        [[nodiscard]] bool normalizedProjectionBuilderCapture(
+            const ProjectionBuilderCapture& capture) noexcept
+        {
+            return isPopulatedNativeProjection(capture.nativeProjection) &&
+                capture.nativeProjection[12] >=
+                    normalizedProjectionMinimum &&
+                capture.nativeProjection[12] <=
+                    normalizedProjectionMaximum &&
+                capture.nativeProjection[13] >=
+                    normalizedProjectionMinimum &&
+                capture.nativeProjection[13] <=
+                    normalizedProjectionMaximum;
+        }
+
         template <std::size_t Size>
         void storeProjectionBuilderFloats(
             const float* source,
@@ -682,6 +696,12 @@ namespace godrays::render
         void publishProjectionBuilderCapture(
             const ProjectionBuilderCapture& capture) noexcept
         {
+            if (!normalizedProjectionBuilderCapture(capture)) {
+                projectionBuilderCaptureRejects.fetch_add(
+                    1,
+                    std::memory_order_relaxed);
+                return;
+            }
             AtomicProjectionBuilderCapture* selected{};
             for (auto& slot : projectionBuilderCaptures) {
                 const auto observed = slot.outputEntry.load(
@@ -716,16 +736,9 @@ namespace godrays::render
             }
 
             selected->generation.fetch_add(1, std::memory_order_acq_rel);
-            selected->camera.store(capture.camera, std::memory_order_relaxed);
             storeProjectionBuilderFloats(
                 capture.nativeProjection.data(),
                 selected->nativeProjection);
-            storeProjectionBuilderFloats(
-                capture.builderBasis[0].data(),
-                selected->builderBasis);
-            storeProjectionBuilderFloats(
-                capture.builderPosition.data(),
-                selected->builderPosition);
             selected->generation.fetch_add(1, std::memory_order_release);
             selected->writer.clear(std::memory_order_release);
             projectionBuilderCaptureCount.fetch_add(
@@ -751,17 +764,9 @@ namespace godrays::render
                     }
                     ProjectionBuilderCapture candidate;
                     candidate.outputEntry = outputEntry;
-                    candidate.camera = slot.camera.load(
-                        std::memory_order_relaxed);
                     loadProjectionBuilderFloats(
                         slot.nativeProjection,
                         candidate.nativeProjection.data());
-                    loadProjectionBuilderFloats(
-                        slot.builderBasis,
-                        candidate.builderBasis[0].data());
-                    loadProjectionBuilderFloats(
-                        slot.builderPosition,
-                        candidate.builderPosition.data());
                     const auto after = slot.generation.load(
                         std::memory_order_acquire);
                     if (before == after && (after & 1u) == 0) {
@@ -782,22 +787,8 @@ namespace godrays::render
             const std::uint8_t mode) noexcept
         {
             ProjectionBuilderCapture capture{
-                .outputEntry = reinterpret_cast<std::uintptr_t>(outputEntry),
-                .camera = camera
+                .outputEntry = reinterpret_cast<std::uintptr_t>(outputEntry)
             };
-            auto inputReadable = plausiblePointer(camera);
-            for (std::size_t basis = 0;
-                 basis < capture.builderBasis.size();
-                 ++basis) {
-                inputReadable = inputReadable && readProcessValue(
-                    camera + cascadeProjectionBasisOffset +
-                        basis * cascadeProjectionBasisStride,
-                    capture.builderBasis[basis]);
-            }
-            inputReadable = inputReadable && readProcessValue(
-                camera + cascadeProjectionPositionOffset,
-                capture.builderPosition);
-
             if (originalCascadeProjectionBuilder) {
                 originalCascadeProjectionBuilder(
                     object,
@@ -806,7 +797,7 @@ namespace godrays::render
                     projectionInput,
                     mode);
             }
-            if (inputReadable && plausiblePointer(capture.outputEntry) &&
+            if (plausiblePointer(capture.outputEntry) &&
                 readProcessValue(
                     capture.outputEntry,
                     capture.nativeProjection)) {
@@ -1230,10 +1221,6 @@ namespace godrays::render
                 if (cascade.projectionBuilderCaptured) {
                     cascade.nativeProjection =
                         builderCapture.nativeProjection;
-                    cascade.camera = builderCapture.camera;
-                    cascade.builderBasis = builderCapture.builderBasis;
-                    cascade.builderPosition =
-                        builderCapture.builderPosition;
                 }
                 const auto cameraDataReadable =
                     entryDataReadable &&
@@ -1248,27 +1235,21 @@ namespace godrays::render
                         cascade.camera + cascadeCameraCropOffset,
                         cascade.cropLimits);
                 auto builderDataReadable = entryDataReadable &&
-                    cascade.projectionBuilderCaptured;
-                if (!cascade.projectionBuilderCaptured) {
-                    builderDataReadable = entryDataReadable &&
-                        plausiblePointer(cascade.camera);
-                    for (std::size_t basis = 0;
-                         basis < cascade.builderBasis.size();
-                         ++basis) {
-                        builderDataReadable = builderDataReadable &&
-                            readProcessValue(
-                                cascade.camera +
-                                    cascadeProjectionBasisOffset +
-                                    basis *
-                                        cascadeProjectionBasisStride,
-                                cascade.builderBasis[basis]);
-                    }
+                    plausiblePointer(cascade.camera);
+                for (std::size_t basis = 0;
+                     basis < cascade.builderBasis.size();
+                     ++basis) {
                     builderDataReadable = builderDataReadable &&
                         readProcessValue(
                             cascade.camera +
-                                cascadeProjectionPositionOffset,
-                            cascade.builderPosition);
+                                cascadeProjectionBasisOffset +
+                                basis * cascadeProjectionBasisStride,
+                            cascade.builderBasis[basis]);
                 }
+                builderDataReadable = builderDataReadable &&
+                    readProcessValue(
+                        cascade.camera + cascadeProjectionPositionOffset,
+                        cascade.builderPosition);
 
                 cascade.splitFinite = ownerDataReadable &&
                     std::isfinite(cascade.splitDistance);
