@@ -400,7 +400,7 @@ struct PixelInput
 int2 clampCoordinate(int2 coordinate, int2 dimensions, uint eye)
 {
     coordinate.y = clamp(coordinate.y, 0, dimensions.y - 1);
-    const int halfWidth = dimensions.x / 2;
+    const int halfWidth = dimensions.x >> 1;
     const int minimumX = eye == 0u ? 0 : halfWidth;
     const int maximumX = eye == 0u ?
         halfWidth - 1 : dimensions.x - 1;
@@ -417,7 +417,7 @@ float main(PixelInput input) : SV_Target0
     const int2 center = min(
         int2(input.position.xy),
         dimensions - 1);
-    const uint eye = center.x < dimensions.x / 2 ? 0u : 1u;
+    const uint eye = center.x < (dimensions.x >> 1) ? 0u : 1u;
 
 #if defined(BLUR_HORIZONTAL)
     const int2 offset6 = int2(6, 0);
@@ -482,7 +482,7 @@ int2 clampHalfCoordinate(
     uint eye)
 {
     coordinate.y = clamp(coordinate.y, 0, dimensions.y - 1);
-    const int halfWidth = dimensions.x / 2;
+    const int halfWidth = dimensions.x >> 1;
     const int minimumX = eye == 0u ? 0 : halfWidth;
     const int maximumX = eye == 0u ?
         halfWidth - 1 : dimensions.x - 1;
@@ -502,7 +502,7 @@ float4 main(PixelInput input) : SV_Target0
     const int2 fullCoordinate = min(
         int2(input.position.xy),
         int2(fullWidth - 1u, fullHeight - 1u));
-    const uint eye = fullCoordinate.x < int(fullWidth / 2u) ? 0u : 1u;
+    const uint eye = fullCoordinate.x < int(fullWidth >> 1u) ? 0u : 1u;
     const float2 halfPixel = input.position.xy * 0.5f - 0.5f;
     const int2 baseCoordinate = int2(floor(halfPixel));
     const float2 fraction = halfPixel - floor(halfPixel);

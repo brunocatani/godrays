@@ -60,7 +60,8 @@ function(godrays_verify_sunbeams_owned_renderer
       "float glare : SV_Target0"
       "float receiverDepth : SV_Target1"
       "BLUR_HORIZONTAL"
-      "center.x < dimensions.x / 2"
+      "center.x < (dimensions.x >> 1)"
+      "fullCoordinate.x < int(fullWidth >> 1u)"
       "clamp(coordinate.x, minimumX, maximumX)"
       "depthDifference > 0.002f"
       "input.position.xy * 0.5f - 0.5f"
@@ -70,6 +71,16 @@ function(godrays_verify_sunbeams_owned_renderer
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Owned Godrays shader regression: '${required_shader_text}' is absent")
+    endif()
+  endforeach()
+
+  foreach(forbidden_shader_text IN ITEMS
+      "dimensions.x / 2"
+      "fullWidth / 2u")
+    string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Owned Godrays shader regression: integer division '${forbidden_shader_text}' emits strict-compile warning X3556")
     endif()
   endforeach()
 
