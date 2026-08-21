@@ -432,7 +432,7 @@ namespace godrays::render
             }
 
             logging::info(
-                "Sunbeams receiver diagnostic capture {} completed from qualified draw {} (8 probes x 24 samples): frame=[producerSequence={},sourceIndex={},group=0x{:X},entries=0x{:X},resourceIndex={},resourceIdentity=0x{:X},completionOrder={}], cascade0=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], cascade1=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]].",
+                "Sunbeams receiver diagnostic capture {} completed from qualified draw {} (8 probes x 24 path-weighted samples): frame=[producerSequence={},sourceIndex={},group=0x{:X},entries=0x{:X},resourceIndex={},resourceIdentity=0x{:X},completionOrder={}], cascade0=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]], cascade1=[builderCaptured={},builderPosition=[{},{},{}],nativeTranslation=[{},{},{}]].",
                 capture.sequence,
                 capture.qualifiedDraw,
                 capture.frame.producerSequence,
@@ -488,11 +488,17 @@ namespace godrays::render
                     std::numeric_limits<float>::max();
                 auto visibilityMaximum =
                     std::numeric_limits<float>::lowest();
-                float visibilitySum{};
+                float integratedVisibility{};
                 std::uint32_t inBoundsSamples{};
                 std::uint32_t nonzeroSamples{};
                 std::uint32_t fullSamples{};
-                std::uint32_t cascadeZeroSamples{};
+                const auto hasFarSegment =
+                    header.z > header.w + 1.0e-4F;
+                const std::uint32_t nearSamples =
+                    hasFarSegment ? 16u : 24u;
+                const auto nearStep = direction.w;
+                const auto farStep = hasFarSegment ?
+                    (header.z - header.w) / 8.0F : 0.0F;
                 for (std::size_t sampleIndex = 0;
                      sampleIndex < receiverDiagnosticSampleCount;
                      ++sampleIndex) {
@@ -513,17 +519,13 @@ namespace godrays::render
                             coordinateMaximum[component],
                             coordinate[component]);
                     }
-                    const auto eyeDistance =
-                        (static_cast<float>(sampleIndex) + 0.5F) *
-                        direction.w;
-                    if (eyeDistance <= header.w) {
-                        ++cascadeZeroSamples;
-                    }
                     if (sample.w < 0.0F) {
                         continue;
                     }
                     ++inBoundsSamples;
-                    visibilitySum += sample.w;
+                    const auto sampleStep = sampleIndex < nearSamples ?
+                        nearStep : farStep;
+                    integratedVisibility += sample.w * sampleStep;
                     visibilityMinimum = (std::min)(
                         visibilityMinimum,
                         sample.w);
@@ -541,16 +543,15 @@ namespace godrays::render
                     visibilityMinimum = -1.0F;
                     visibilityMaximum = -1.0F;
                 }
-                const auto averageVisibility = inBoundsSamples != 0 ?
-                    visibilitySum /
-                        static_cast<float>(inBoundsSamples) :
+                const auto averageVisibility = header.z > 1.0e-4F ?
+                    integratedVisibility / header.z :
                     0.0F;
                 const auto eye = probe /
                     receiverDiagnosticLocationsPerEye;
                 const auto receiver = probe %
                     receiverDiagnosticLocationsPerEye;
                 logging::info(
-                    "Sunbeams receiver probe capture={} eye={} receiver={}({}): depth={}, reconstructedDistance={}, rayLength={}, split={}, step={}, cascade0Samples={}, inBounds={}/24, visibility=[cpuSum={},gpuSum={},avg={},min={},max={},nonzero={},full={}], shadowRange=[x:{}..{},y:{}..{},z:{}..{}], first=[{},{},{},{}], middle=[{},{},{},{}], last=[{},{},{},{}], alignment={}, phase={}, view=[{},{},{}].",
+                    "Sunbeams receiver probe capture={} eye={} receiver={}({}): depth={}, reconstructedDistance={}, rayLength={}, nearExtent={}, steps=[near={},far={}], nearSamples={}, inBounds={}/24, visibility=[cpuPath={},gpuPath={},avg={},min={},max={},nonzero={},full={}], shadowRange=[x:{}..{},y:{}..{},z:{}..{}], first=[{},{},{},{}], middle=[{},{},{},{}], last=[{},{},{},{}], alignment={}, phase={}, view=[{},{},{}].",
                     capture.sequence,
                     eye,
                     receiver,
@@ -560,9 +561,10 @@ namespace godrays::render
                     header.z,
                     header.w,
                     direction.w,
-                    cascadeZeroSamples,
+                    farStep,
+                    nearSamples,
                     inBoundsSamples,
-                    visibilitySum,
+                    integratedVisibility,
                     aggregate.x,
                     averageVisibility,
                     visibilityMinimum,

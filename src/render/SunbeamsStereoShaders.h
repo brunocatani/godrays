@@ -8,7 +8,9 @@ namespace godrays::render::sunbeams_stereo_shaders
     // The world branch deliberately does not consume the pass-owned t1 mask:
     // runtime evidence proved that mask is camera-relative. It uses the exact
     // native DFLight stereo-camera reconstruction, per-eye cascade matrices,
-    // comparison bias, sampler, and paired directional atlas.
+    // projected-depth cascade blending, comparison bias, sampler, and paired
+    // directional atlas. The 24-sample path integral gives 16 samples to the
+    // detailed near segment and weights both segments by physical ray length.
     inline constexpr char pixel[] = R"(
 cbuffer ImageSpaceConstants : register(b2)
 {
@@ -186,12 +188,26 @@ float3 projectNativeShadowPosition(
         dot(NativeLight[matrixRow + 2u], position));
 }
 
-float sampleNativeWorldShadow(
-    uint eye,
-    float3 relativePosition,
-    float eyeDistance)
+float projectNativeDepth(uint eye, float3 relativePosition)
 {
-    const uint cascade = eyeDistance <= CascadeData.x ? 0u : 1u;
+    const float4 position = float4(relativePosition, 1.0f);
+    const uint projectionRow = 4u + eye * 4u;
+    const float projectedDepth = dot(
+        NativeCameraData[projectionRow + 2u],
+        position);
+    const float projectedW = dot(
+        NativeCameraData[projectionRow + 3u],
+        position);
+    const float validW = abs(projectedW) > 1.0e-7f ?
+        projectedW : 1.0f;
+    return projectedDepth / validW;
+}
+
+float sampleNativeCascade(
+    uint eye,
+    uint cascade,
+    float3 relativePosition)
+{
     const float3 shadowCoordinate = projectNativeShadowPosition(
         eye,
         cascade,
@@ -203,13 +219,73 @@ float sampleNativeWorldShadow(
     }
     const float2 depthRange = cascade == 0u ?
         NativeLight[38].zw : NativeLight[39].zw;
-    const float receiverBiasScale = cascade == 0u ? 0.275f : 1.0f;
     const float receiverDepth = shadowCoordinate.z -
-        receiverBiasScale / (depthRange.y - depthRange.x);
+        0.275f / max(depthRange.y - depthRange.x, 1.0e-7f);
     return DirectionalShadow.SampleCmpLevelZero(
         ShadowComparison,
         float3(shadowCoordinate.xy, (float)cascade),
         receiverDepth);
+}
+
+float sampleNativeWorldShadow(uint eye, float3 relativePosition)
+{
+    const float nativeDepth = projectNativeDepth(
+        eye,
+        relativePosition);
+    const float splitNear = NativeLight[11].x;
+    const float splitFar = NativeLight[12].x;
+    float firstVisibility = 1.0f;
+    if (nativeDepth < splitFar)
+    {
+        firstVisibility = sampleNativeCascade(
+            eye,
+            0u,
+            relativePosition);
+    }
+    float secondVisibility = 1.0f;
+    if (nativeDepth > splitNear)
+    {
+        secondVisibility = sampleNativeCascade(
+            eye,
+            1u,
+            relativePosition);
+    }
+    const float blendLinear = saturate(
+        (nativeDepth - splitNear) /
+        max(splitFar - splitNear, 1.0e-7f));
+    const float blend = blendLinear * blendLinear *
+        (3.0f - 2.0f * blendLinear);
+    return nativeDepth < splitNear ?
+        firstVisibility :
+        (nativeDepth > splitFar ?
+            secondVisibility :
+            lerp(firstVisibility, secondVisibility, blend));
+}
+
+float nativeSplitRayDistance(
+    uint eye,
+    float3 viewDirection,
+    float splitDepth)
+{
+    const uint projectionRow = 4u + eye * 4u;
+    const float depthRate = dot(
+        NativeCameraData[projectionRow + 2u].xyz,
+        viewDirection);
+    const float depthOffset =
+        NativeCameraData[projectionRow + 2u].w;
+    const float wRate = dot(
+        NativeCameraData[projectionRow + 3u].xyz,
+        viewDirection);
+    const float wOffset =
+        NativeCameraData[projectionRow + 3u].w;
+    const float denominator = depthRate - splitDepth * wRate;
+    if (abs(denominator) <= 1.0e-7f)
+    {
+        return VolumeData.x;
+    }
+    const float distance =
+        (splitDepth * wOffset - depthOffset) / denominator;
+    return distance > 0.0f ? distance : VolumeData.x;
 }
 
 float worldVolumeGlare(PixelInput input)
@@ -236,20 +312,38 @@ float worldVolumeGlare(PixelInput input)
     }
     const float3 viewDirection = relativePosition / reconstructedDistance;
     const uint sampleCount = (uint)VolumeData.y;
-    const float sampleStep = rayLength / (float)sampleCount;
-    float visibleSamples = 0.0f;
+    const float nearExtent = min(
+        rayLength,
+        nativeSplitRayDistance(
+            eye,
+            viewDirection,
+            NativeLight[12].x));
+    const bool hasFarSegment = rayLength > nearExtent + 1.0e-4f;
+    const uint nearSampleCount = hasFarSegment ? 16u : sampleCount;
+    const uint farSampleCount = sampleCount - nearSampleCount;
+    const float nearSampleStep =
+        nearExtent / (float)nearSampleCount;
+    const float farSampleStep = farSampleCount != 0u ?
+        (rayLength - nearExtent) / (float)farSampleCount : 0.0f;
+    float integratedVisibility = 0.0f;
     [loop]
     for (uint sampleIndex = 0u; sampleIndex < 24u; ++sampleIndex)
     {
-        const float eyeDistance =
-            ((float)sampleIndex + 0.5f) * sampleStep;
-        visibleSamples += sampleNativeWorldShadow(
+        const bool nearSample = sampleIndex < nearSampleCount;
+        const float sampleStep = nearSample ?
+            nearSampleStep : farSampleStep;
+        const float eyeDistance = nearSample ?
+            ((float)sampleIndex + 0.5f) * nearSampleStep :
+            nearExtent +
+                ((float)(sampleIndex - nearSampleCount) + 0.5f) *
+                    farSampleStep;
+        integratedVisibility += sampleNativeWorldShadow(
             eye,
-            viewDirection * eyeDistance,
-            eyeDistance);
+            viewDirection * eyeDistance) * sampleStep;
     }
 
-    const float averageVisibility = visibleSamples / (float)sampleCount;
+    const float averageVisibility =
+        integratedVisibility / rayLength;
     const float sourceAlignment = saturate(dot(
         viewDirection,
         normalize(SunDirection.xyz)));
@@ -372,6 +466,138 @@ float3 projectNativeShadowPosition(
         dot(NativeLight[matrixRow + 2u], position));
 }
 
+float projectNativeDepth(uint eye, float3 relativePosition)
+{
+    const float4 position = float4(relativePosition, 1.0f);
+    const uint projectionRow = 4u + eye * 4u;
+    const float projectedDepth = dot(
+        NativeCameraData[projectionRow + 2u],
+        position);
+    const float projectedW = dot(
+        NativeCameraData[projectionRow + 3u],
+        position);
+    const float validW = abs(projectedW) > 1.0e-7f ?
+        projectedW : 1.0f;
+    return projectedDepth / validW;
+}
+
+float sampleNativeCascade(
+    uint eye,
+    uint cascade,
+    float3 relativePosition,
+    out float3 shadowCoordinate,
+    out bool inBounds)
+{
+    shadowCoordinate = projectNativeShadowPosition(
+        eye,
+        cascade,
+        relativePosition);
+    inBounds =
+        all(shadowCoordinate.xy >= 0.0f) &&
+        all(shadowCoordinate.xy <= 1.0f);
+    if (!inBounds)
+    {
+        return 0.0f;
+    }
+    const float2 depthRange = cascade == 0u ?
+        NativeLight[38].zw : NativeLight[39].zw;
+    const float receiverDepth = shadowCoordinate.z -
+        0.275f / max(depthRange.y - depthRange.x, 1.0e-7f);
+    return DirectionalShadow.SampleCmpLevelZero(
+        ShadowComparison,
+        float3(shadowCoordinate.xy, (float)cascade),
+        receiverDepth);
+}
+
+float sampleNativeWorldShadow(
+    uint eye,
+    float3 relativePosition,
+    out float3 representativeCoordinate,
+    out bool representativeInBounds)
+{
+    const float nativeDepth = projectNativeDepth(
+        eye,
+        relativePosition);
+    const float splitNear = NativeLight[11].x;
+    const float splitFar = NativeLight[12].x;
+    float3 firstCoordinate = projectNativeShadowPosition(
+        eye,
+        0u,
+        relativePosition);
+    bool firstInBounds =
+        all(firstCoordinate.xy >= 0.0f) &&
+        all(firstCoordinate.xy <= 1.0f);
+    float firstVisibility = 1.0f;
+    if (nativeDepth < splitFar)
+    {
+        firstVisibility = sampleNativeCascade(
+            eye,
+            0u,
+            relativePosition,
+            firstCoordinate,
+            firstInBounds);
+    }
+    float3 secondCoordinate = projectNativeShadowPosition(
+        eye,
+        1u,
+        relativePosition);
+    bool secondInBounds =
+        all(secondCoordinate.xy >= 0.0f) &&
+        all(secondCoordinate.xy <= 1.0f);
+    float secondVisibility = 1.0f;
+    if (nativeDepth > splitNear)
+    {
+        secondVisibility = sampleNativeCascade(
+            eye,
+            1u,
+            relativePosition,
+            secondCoordinate,
+            secondInBounds);
+    }
+    const bool representativeFirst =
+        nativeDepth <= (splitNear + splitFar) * 0.5f;
+    representativeCoordinate = representativeFirst ?
+        firstCoordinate : secondCoordinate;
+    representativeInBounds = representativeFirst ?
+        firstInBounds : secondInBounds;
+    const float blendLinear = saturate(
+        (nativeDepth - splitNear) /
+        max(splitFar - splitNear, 1.0e-7f));
+    const float blend = blendLinear * blendLinear *
+        (3.0f - 2.0f * blendLinear);
+    return nativeDepth < splitNear ?
+        firstVisibility :
+        (nativeDepth > splitFar ?
+            secondVisibility :
+            lerp(firstVisibility, secondVisibility, blend));
+}
+
+float nativeSplitRayDistance(
+    uint eye,
+    float3 viewDirection,
+    float splitDepth)
+{
+    const uint projectionRow = 4u + eye * 4u;
+    const float depthRate = dot(
+        NativeCameraData[projectionRow + 2u].xyz,
+        viewDirection);
+    const float depthOffset =
+        NativeCameraData[projectionRow + 2u].w;
+    const float wRate = dot(
+        NativeCameraData[projectionRow + 3u].xyz,
+        viewDirection);
+    const float wOffset =
+        NativeCameraData[projectionRow + 3u].w;
+    const float denominator = depthRate - splitDepth * wRate;
+    if (abs(denominator) <= 1.0e-7f)
+    {
+        return VolumeData.x;
+    }
+    const float distance =
+        (splitDepth * wOffset - depthOffset) / denominator;
+    return distance > 0.0f ? distance : VolumeData.x;
+}
+
 [numthreads(8, 1, 1)]
 void main(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
@@ -399,48 +625,53 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         depth);
     const float reconstructedDistance = length(relativePosition);
     const float rayLength = min(reconstructedDistance, VolumeData.x);
+    const float3 viewDirection = reconstructedDistance > 1.0e-4f ?
+        relativePosition / reconstructedDistance : float3(0.0f, 0.0f, 0.0f);
+    const float nearExtent = min(
+        rayLength,
+        nativeSplitRayDistance(
+            eye,
+            viewDirection,
+            NativeLight[12].x));
     Results[outputBase] = float4(
         depth,
         reconstructedDistance,
         rayLength,
-        CascadeData.x);
-
-    const float3 viewDirection = reconstructedDistance > 1.0e-4f ?
-        relativePosition / reconstructedDistance : float3(0.0f, 0.0f, 0.0f);
-    const float sampleStep = rayLength / 24.0f;
-    float visibilitySum = 0.0f;
+        nearExtent);
+    const bool hasFarSegment = rayLength > nearExtent + 1.0e-4f;
+    const uint nearSampleCount = hasFarSegment ? 16u : 24u;
+    const uint farSampleCount = 24u - nearSampleCount;
+    const float nearSampleStep =
+        nearExtent / (float)nearSampleCount;
+    const float farSampleStep = farSampleCount != 0u ?
+        (rayLength - nearExtent) / (float)farSampleCount : 0.0f;
+    float integratedVisibility = 0.0f;
     float inBoundsCount = 0.0f;
     [loop]
     for (uint sampleIndex = 0u; sampleIndex < 24u; ++sampleIndex)
     {
-        const float eyeDistance =
-            ((float)sampleIndex + 0.5f) * sampleStep;
-        const uint cascade = eyeDistance <= CascadeData.x ? 0u : 1u;
-        const float3 shadowCoordinate = projectNativeShadowPosition(
+        const bool nearSample = sampleIndex < nearSampleCount;
+        const float sampleStep = nearSample ?
+            nearSampleStep : farSampleStep;
+        const float eyeDistance = nearSample ?
+            ((float)sampleIndex + 0.5f) * nearSampleStep :
+            nearExtent +
+                ((float)(sampleIndex - nearSampleCount) + 0.5f) *
+                    farSampleStep;
+        float3 shadowCoordinate;
+        bool inBounds;
+        const float visibility = sampleNativeWorldShadow(
             eye,
-            cascade,
-            viewDirection * eyeDistance);
-        const bool inBounds =
-            all(shadowCoordinate.xy >= 0.0f) &&
-            all(shadowCoordinate.xy <= 1.0f);
-        float visibility = -1.0f;
+            viewDirection * eyeDistance,
+            shadowCoordinate,
+            inBounds);
+        integratedVisibility += visibility * sampleStep;
         if (inBounds)
         {
-            const float2 depthRange = cascade == 0u ?
-                NativeLight[38].zw : NativeLight[39].zw;
-            const float receiverBiasScale = cascade == 0u ?
-                0.275f : 1.0f;
-            const float receiverDepth = shadowCoordinate.z -
-                receiverBiasScale / (depthRange.y - depthRange.x);
-            visibility = DirectionalShadow.SampleCmpLevelZero(
-                ShadowComparison,
-                float3(shadowCoordinate.xy, (float)cascade),
-                receiverDepth);
-            visibilitySum += visibility;
             inBoundsCount += 1.0f;
         }
         Results[outputBase + 1u + sampleIndex] =
-            float4(shadowCoordinate, visibility);
+            float4(shadowCoordinate, inBounds ? visibility : -1.0f);
     }
 
     const float sourceAlignment = reconstructedDistance > 1.0e-4f ?
@@ -450,13 +681,13 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
         1.0f,
         sourceAlignment * sourceAlignment);
     Results[outputBase + 25u] = float4(
-        visibilitySum,
+        integratedVisibility,
         inBoundsCount,
         sourceAlignment,
         phase);
     Results[outputBase + 26u] = float4(
         viewDirection,
-        sampleStep);
+        nearSampleStep);
 }
 )";
 }

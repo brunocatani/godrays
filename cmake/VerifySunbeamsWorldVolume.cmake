@@ -170,9 +170,15 @@ function(godrays_verify_sunbeams_world_volume
       "SceneDepth.Load("
       "reconstructNativeRelativePosition("
       "projectNativeShadowPosition("
+      "projectNativeDepth("
       "NativeCameraData[cameraRow + 0u]"
+      "NativeLight[11].x"
+      "NativeLight[12].x"
       "NativeLight[38].zw"
-      "receiverBiasScale / (depthRange.y - depthRange.x)"
+      "0.275f / max(depthRange.y - depthRange.x, 1.0e-7f)"
+      "nativeSplitRayDistance("
+      "nearSampleCount = hasFarSegment ? 16u"
+      "integratedVisibility / rayLength"
       "sampleIndex < 24u"
       "DirectionalShadow.SampleCmpLevelZero("
       "legacySunbeamsGlare(packedUv)"
@@ -199,7 +205,9 @@ function(godrays_verify_sunbeams_world_volume
     ${shadow_sample_start} ${shadow_sample_length} shadow_sample_source)
   foreach(forbidden_shadow_sample_text IN ITEMS
       "shadowCoordinate.z < 0.0f"
-      "shadowCoordinate.z > 1.0f")
+      "shadowCoordinate.z > 1.0f"
+      "eyeDistance <= CascadeData.x"
+      "receiverBiasScale")
     string(FIND "${shadow_sample_source}"
       "${forbidden_shadow_sample_text}" found_at)
     if(NOT found_at EQUAL -1)
