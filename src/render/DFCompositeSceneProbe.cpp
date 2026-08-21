@@ -401,12 +401,18 @@ namespace godrays::render
             return;
         }
         if (!valid) {
-            binding->candidate = {};
+            const auto retainedSameFamilyCandidate =
+                binding->candidate.depthView.Get() != nullptr &&
+                binding->candidate.contractPlusOne == contract;
+            if (!retainedSameFamilyCandidate) {
+                binding->candidate = {};
+            }
             if (!state.invalidSourceLogged.exchange(
                     true,
                     std::memory_order_acq_rel)) {
                 logging::info(
-                    "Exact DFComposite environment draw observed before a compatible packed t10/t7 pair; acquisition remains armed for later draws.");
+                    "Exact DFComposite environment draw observed before a compatible packed t10/t7 pair; retainedSameFamilyCandidate={}, acquisition remains armed for later draws.",
+                    retainedSameFamilyCandidate);
             }
             return;
         }
@@ -509,7 +515,10 @@ namespace godrays::render
             }
         }
         const auto valid = candidate.depthView.Get() != nullptr &&
-            candidate.contractPlusOne != 0 && outputTexture != nullptr &&
+            candidate.contractPlusOne != 0 &&
+            candidate.contractPlusOne ==
+                previousState.lastEnvironmentContractPlusOne &&
+            outputTexture != nullptr &&
             exactPackedSceneContract(
                 candidate.colorViewDescription,
                 candidate.colorDescription,
