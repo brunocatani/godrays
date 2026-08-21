@@ -374,6 +374,21 @@ int main()
             3) ||
         !bindingMatches(
             nativeCompositeReflection.Get(),
+            "NativeInput0",
+            D3D_SIT_TEXTURE,
+            4) ||
+        !bindingMatches(
+            nativeCompositeReflection.Get(),
+            "NativeInput1",
+            D3D_SIT_TEXTURE,
+            5) ||
+        !bindingMatches(
+            nativeCompositeReflection.Get(),
+            "Image",
+            D3D_SIT_TEXTURE,
+            0) ||
+        !bindingMatches(
+            nativeCompositeReflection.Get(),
             "ImageSampler",
             D3D_SIT_SAMPLER,
             0)) {

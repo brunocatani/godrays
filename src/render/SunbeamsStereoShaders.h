@@ -462,13 +462,17 @@ float4 main(PixelInput input) : SV_Target
 }
 )";
 
-    // Native GFSDK composition remains in plugin-owned per-eye textures.
-    // ImageSpace[126] is the verified final packed-stereo integration stage,
-    // so the matching eye is sampled here without mutating an earlier
-    // Fallout image-space intermediate.
+    // Native GFSDK input and output remain in plugin-owned per-eye textures.
+    // ImageSpace[126] is the verified final packed-stereo integration stage.
+    // Add only output-minus-input to Fallout's current scene so later sky
+    // composition is preserved even when the captured intermediate had no
+    // sky contribution.
     inline constexpr char nativeCompositePixel[] = R"(
 Texture2D NativeEye0 : register(t2);
 Texture2D NativeEye1 : register(t3);
+Texture2D NativeInput0 : register(t4);
+Texture2D NativeInput1 : register(t5);
+Texture2D Image : register(t0);
 SamplerState ImageSampler : register(s0);
 
 struct PixelInput
@@ -483,10 +487,16 @@ float4 main(PixelInput input) : SV_Target
     const float2 eyeUv = float2(
         rightEye ? (input.uv.x - 0.5f) * 2.0f : input.uv.x * 2.0f,
         input.uv.y);
-    const float3 sceneColor = rightEye ?
+    const float3 nativeOutput = rightEye ?
         NativeEye1.Sample(ImageSampler, eyeUv).rgb :
         NativeEye0.Sample(ImageSampler, eyeUv).rgb;
-    return float4(sceneColor, 1.0f);
+    const float3 nativeInput = rightEye ?
+        NativeInput1.Sample(ImageSampler, eyeUv).rgb :
+        NativeInput0.Sample(ImageSampler, eyeUv).rgb;
+    const float3 sceneColor = Image.Sample(
+        ImageSampler,
+        input.uv).rgb;
+    return float4(sceneColor + (nativeOutput - nativeInput), 1.0f);
 }
 )";
 

@@ -250,7 +250,7 @@ namespace godrays::render
 
     private:
         ID3D11DeviceContext* context_{};
-        std::array<ID3D11ShaderResourceView*, 2> previousViews_{};
+        std::array<ID3D11ShaderResourceView*, 4> previousViews_{};
         bool active_{};
     };
     void observeGfsdkDFLightDrawCompletion(

@@ -117,10 +117,16 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "inline constexpr char nativeCompositePixel[]"
       "Texture2D NativeEye0 : register(t2)"
       "Texture2D NativeEye1 : register(t3)"
+      "Texture2D NativeInput0 : register(t4)"
+      "Texture2D NativeInput1 : register(t5)"
+      "Texture2D Image : register(t0)"
       "SamplerState ImageSampler : register(s0)"
       "input.uv.x >= 0.5f"
       "NativeEye1.Sample(ImageSampler, eyeUv).rgb"
-      "NativeEye0.Sample(ImageSampler, eyeUv).rgb")
+      "NativeEye0.Sample(ImageSampler, eyeUv).rgb"
+      "NativeInput1.Sample(ImageSampler, eyeUv).rgb"
+      "NativeInput0.Sample(ImageSampler, eyeUv).rgb"
+      "sceneColor + (nativeOutput - nativeInput)")
     string(FIND "${shader_source}"
       "${required_native_composite_shader_text}" found_at)
     if(found_at EQUAL -1)
