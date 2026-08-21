@@ -43,7 +43,6 @@ namespace godrays::render
         constexpr std::uint64_t readbackHashOffset =
             14695981039346656037ull;
         constexpr std::uint64_t readbackHashPrime = 1099511628211ull;
-        std::atomic<ID3D11DeviceContext*> visibleOutputActiveContext{};
 
         struct OwnedEyeResources
         {
@@ -117,23 +116,6 @@ namespace godrays::render
             std::atomic_uint64_t dflightSceneDrawCompletions{};
             std::atomic_bool sceneInputArmed{};
             std::atomic_uint64_t visibleCompositionFrameEpoch{};
-            Microsoft::WRL::ComPtr<IUnknown>
-                visibleCompositionInputOwner;
-            std::atomic<IUnknown*> visibleCompositionInput{};
-            std::atomic_uint64_t visibleOwnershipChecks{};
-            std::atomic_uint64_t visibleOwnershipMatches{};
-            std::atomic_uint64_t visibleOwnershipEpochMismatches{};
-            std::atomic_uint64_t visibleOwnershipInputsUnavailable{};
-            std::atomic_uint64_t visibleOwnershipInputMismatches{};
-            std::atomic_uintptr_t visibleOwnershipExpectedInput{};
-            std::atomic_uintptr_t visibleOwnershipActualInput{};
-            std::array<std::atomic<ID3D11ShaderResourceView*>, 2>
-                visibleOutputSources{};
-            std::array<std::atomic<ID3D11ShaderResourceView*>, 2>
-                visibleInputSources{};
-            std::atomic_uint64_t visibleOutputBindingAttempts{};
-            std::atomic_uint64_t visibleOutputBindings{};
-            std::atomic_uint64_t visibleOutputBindingFailures{};
             std::atomic_uint64_t rendererLockContentions{};
             std::atomic_bool visibleFollowupReportQueued{};
             std::atomic_bool visibleFollowupReportCompleted{};
@@ -246,21 +228,6 @@ namespace godrays::render
             state.visibleCompositionFrameEpoch.store(
                 0,
                 std::memory_order_release);
-            state.visibleCompositionInput.store(
-                nullptr,
-                std::memory_order_release);
-            for (auto& source : state.visibleOutputSources) {
-                source.store(nullptr, std::memory_order_release);
-            }
-            for (auto& source : state.visibleInputSources) {
-                source.store(nullptr, std::memory_order_release);
-            }
-            auto* expectedContext = state.immediateContext.Get();
-            (void)visibleOutputActiveContext.compare_exchange_strong(
-                expectedContext,
-                nullptr,
-                std::memory_order_acq_rel,
-                std::memory_order_relaxed);
             for (auto& resources : state.resources) {
                 resources.reset();
             }
@@ -276,7 +243,6 @@ namespace godrays::render
                 std::memory_order_release);
             state.dflightSceneReadbackPending = false;
             state.readbackPending = false;
-            state.visibleCompositionInputOwner.Reset();
         }
 
         ResourceProbeState::~ResourceProbeState() noexcept
@@ -668,7 +634,7 @@ namespace godrays::render
             return true;
         }
 
-        [[nodiscard]] bool publishVisibleOutputs(
+        [[nodiscard]] bool validateVisibleOutputTarget(
             ResourceProbeState& state,
             ID3D11Texture2D* packedInput) noexcept
         {
@@ -689,18 +655,6 @@ namespace godrays::render
                 return false;
             }
 
-            Microsoft::WRL::ComPtr<IUnknown> inputIdentity;
-            if (FAILED(packedInput->QueryInterface(
-                    IID_PPV_ARGS(inputIdentity.GetAddressOf()))) ||
-                !inputIdentity) {
-                return false;
-            }
-            Microsoft::WRL::ComPtr<IUnknown> previousOwner =
-                std::move(state.visibleCompositionInputOwner);
-            state.visibleCompositionInputOwner = inputIdentity;
-            state.visibleCompositionInput.store(
-                inputIdentity.Get(),
-                std::memory_order_release);
             return true;
         }
 
@@ -1270,7 +1224,7 @@ namespace godrays::render
                 snapshot = state.snapshot;
             }
             logging::info(
-                "GFSDK stereo-visible DFComposite integration: ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, failures={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}]. Each eye's plugin-owned R11G11B10_FLOAT input/output pair is retained for volumetric-delta composition at ImageSpace[126]; no Fallout or OpenVR image was modified at the DFComposite stage.",
+                "GFSDK stereo-visible DFComposite integration: ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, failures={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}]. Each eye's plugin-owned R11G11B10_FLOAT input/output pair is retained for additive composition at the verified late HDR renderer boundary; no Fallout image was modified at the DFComposite stage.",
                 snapshot.visibleReady,
                 snapshot.visibleComposed,
                 snapshot.visibleTerminal,
@@ -1326,7 +1280,7 @@ namespace godrays::render
                 true,
                 std::memory_order_release);
             logging::info(
-                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, rejection=[mask=0x{:X},statuses=[viewer={},medium={},light={},pass={}],dimensions={}x{}/expected={}x{}], failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], outputBindings=[attempts={},bindings={},failures={}], lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
+                "GFSDK stereo-visible follow-up: status={}, ready={}, composed={}, terminal={}, attempts={}, frames={}, inputRejects={}, rejection=[mask=0x{:X},statuses=[viewer={},medium={},light={},pass={}],dimensions={}x{}/expected={}x{}], failures={}, rendererLockContentions={}, sceneEpoch={}, ownedEpoch={}, lastCalls=[eye0={}/{}/{}/{}/{},eye1={}/{}/{}/{}/{}].",
                 gfsdkResourceProbeStatusName(snapshot.status),
                 snapshot.visibleReady,
                 snapshot.visibleComposed,
@@ -1348,26 +1302,6 @@ namespace godrays::render
                     std::memory_order_relaxed),
                 snapshot.sceneDepthFrameEpoch,
                 ownedFrameEpoch,
-                state.visibleOwnershipChecks.load(
-                    std::memory_order_relaxed),
-                state.visibleOwnershipMatches.load(
-                    std::memory_order_relaxed),
-                state.visibleOwnershipEpochMismatches.load(
-                    std::memory_order_relaxed),
-                state.visibleOwnershipInputsUnavailable.load(
-                    std::memory_order_relaxed),
-                state.visibleOwnershipInputMismatches.load(
-                    std::memory_order_relaxed),
-                state.visibleOwnershipExpectedInput.load(
-                    std::memory_order_relaxed),
-                state.visibleOwnershipActualInput.load(
-                    std::memory_order_relaxed),
-                state.visibleOutputBindingAttempts.load(
-                    std::memory_order_relaxed),
-                state.visibleOutputBindings.load(
-                    std::memory_order_relaxed),
-                state.visibleOutputBindingFailures.load(
-                    std::memory_order_relaxed),
                 snapshot.eyes[0].beginStatus,
                 snapshot.eyes[0].getDepthStatus,
                 snapshot.eyes[0].renderVolumeStatus,
@@ -1543,36 +1477,6 @@ namespace godrays::render
         }
         state.snapshot = {};
         state.visibleCompositionFrameEpoch.store(
-            0,
-            std::memory_order_release);
-        state.visibleCompositionInput.store(
-            nullptr,
-            std::memory_order_release);
-        state.visibleCompositionInputOwner.Reset();
-        state.visibleOwnershipChecks.store(0, std::memory_order_release);
-        state.visibleOwnershipMatches.store(0, std::memory_order_release);
-        state.visibleOwnershipEpochMismatches.store(
-            0,
-            std::memory_order_release);
-        state.visibleOwnershipInputsUnavailable.store(
-            0,
-            std::memory_order_release);
-        state.visibleOwnershipInputMismatches.store(
-            0,
-            std::memory_order_release);
-        state.visibleOwnershipExpectedInput.store(
-            0,
-            std::memory_order_release);
-        state.visibleOwnershipActualInput.store(
-            0,
-            std::memory_order_release);
-        state.visibleOutputBindingAttempts.store(
-            0,
-            std::memory_order_release);
-        state.visibleOutputBindings.store(
-            0,
-            std::memory_order_release);
-        state.visibleOutputBindingFailures.store(
             0,
             std::memory_order_release);
         state.visibleFollowupReportQueued.store(
@@ -1763,12 +1667,6 @@ namespace godrays::render
                 releasePreparedState(state, true);
                 return false;
             }
-            state.visibleOutputSources[eye].store(
-                state.resources[eye].colorSource.Get(),
-                std::memory_order_release);
-            state.visibleInputSources[eye].store(
-                state.resources[eye].inputSource.Get(),
-                std::memory_order_release);
         }
         state.snapshot.prepared = true;
         state.snapshot.status =
@@ -1793,191 +1691,44 @@ namespace godrays::render
             std::memory_order_acquire);
     }
 
-    bool gfsdkResourceProbeOwnsVisibleFrame(
-        ID3D11DeviceContext* context,
-        const std::uint64_t frameEpoch) noexcept
+    bool acquireGfsdkVisibleLightingFrame(
+        const std::uint64_t frameEpoch,
+        GfsdkVisibleLightingFrame& output) noexcept
     {
+        output = {};
+        if (frameEpoch == 0) {
+            return false;
+        }
+
         auto& state = resourceProbeState();
-        const auto ownedFrameEpoch =
+        std::unique_lock lock(state.mutex, std::try_to_lock);
+        if (!lock.owns_lock() ||
             state.visibleCompositionFrameEpoch.load(
-                std::memory_order_acquire);
-        if (ownedFrameEpoch == 0 || frameEpoch == 0) {
-            return false;
-        }
-
-        state.visibleOwnershipChecks.fetch_add(
-            1,
-            std::memory_order_relaxed);
-        if (ownedFrameEpoch != frameEpoch) {
-            state.visibleOwnershipEpochMismatches.fetch_add(
-                1,
-                std::memory_order_relaxed);
-            return false;
-        }
-
-        auto* const expectedInput =
-            state.visibleCompositionInput.load(
-                std::memory_order_acquire);
-        auto* const nativeEye0 = state.visibleOutputSources[0].load(
-            std::memory_order_acquire);
-        auto* const nativeEye1 = state.visibleOutputSources[1].load(
-            std::memory_order_acquire);
-        auto* const nativeInput0 = state.visibleInputSources[0].load(
-            std::memory_order_acquire);
-        auto* const nativeInput1 = state.visibleInputSources[1].load(
-            std::memory_order_acquire);
-        state.visibleOwnershipExpectedInput.store(
-            reinterpret_cast<std::uintptr_t>(expectedInput),
-            std::memory_order_relaxed);
-        if (!context || !expectedInput || !nativeEye0 || !nativeEye1 ||
-            !nativeInput0 || !nativeInput1) {
-            state.visibleOwnershipInputsUnavailable.fetch_add(
-                1,
-                std::memory_order_relaxed);
-            queueVisibleFollowupReport(state);
-            return false;
-        }
-
-        ID3D11ShaderResourceView* rawInputView{};
-        context->PSGetShaderResources(0, 1, &rawInputView);
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> inputView;
-        inputView.Attach(rawInputView);
-        ID3D11Resource* rawInputResource{};
-        if (inputView) {
-            inputView->GetResource(&rawInputResource);
-        }
-        Microsoft::WRL::ComPtr<ID3D11Resource> inputResource;
-        inputResource.Attach(rawInputResource);
-        Microsoft::WRL::ComPtr<IUnknown> inputIdentity;
-        if (!inputResource || FAILED(inputResource.As(&inputIdentity)) ||
-            !inputIdentity) {
-            state.visibleOwnershipInputsUnavailable.fetch_add(
-                1,
-                std::memory_order_relaxed);
-            state.visibleOwnershipActualInput.store(
-                0,
-                std::memory_order_relaxed);
-            queueVisibleFollowupReport(state);
-            return false;
-        }
-
-        state.visibleOwnershipActualInput.store(
-            reinterpret_cast<std::uintptr_t>(inputIdentity.Get()),
-            std::memory_order_relaxed);
-        if (state.visibleCompositionFrameEpoch.load(
                 std::memory_order_acquire) != frameEpoch ||
-            state.visibleCompositionInput.load(
-                std::memory_order_acquire) != expectedInput) {
-            state.visibleOwnershipEpochMismatches.fetch_add(
-                1,
-                std::memory_order_relaxed);
-            return false;
-        }
-        if (inputIdentity.Get() != expectedInput) {
-            state.visibleOwnershipInputMismatches.fetch_add(
-                1,
-                std::memory_order_relaxed);
-            queueVisibleFollowupReport(state);
+            !state.activePrepared || !state.snapshot.visibleReady ||
+            !state.snapshot.visibleComposed ||
+            state.snapshot.visibleTerminal ||
+            state.viewers.perEyeWidth == 0 ||
+            state.viewers.perEyeHeight == 0) {
             return false;
         }
 
-        state.visibleOwnershipMatches.fetch_add(
-            1,
-            std::memory_order_relaxed);
-        queueVisibleFollowupReport(state);
-        return true;
-    }
-
-    void observeGfsdkVisibleOutputPixelShaderBinding(
-        ID3D11DeviceContext* context,
-        ID3D11PixelShader* shader) noexcept
-    {
-        if (!context || context->GetType() !=
-                D3D11_DEVICE_CONTEXT_IMMEDIATE) {
-            return;
-        }
-        if (isSunbeamsNativeCompositePixelShader(shader)) {
-            visibleOutputActiveContext.store(
-                context,
-                std::memory_order_release);
-            return;
-        }
-        auto* expected = context;
-        (void)visibleOutputActiveContext.compare_exchange_strong(
-            expected,
-            nullptr,
-            std::memory_order_acq_rel,
-            std::memory_order_relaxed);
-    }
-
-    ScopedGfsdkVisibleOutputBinding::ScopedGfsdkVisibleOutputBinding(
-        ID3D11DeviceContext* context) noexcept :
-        context_(context)
-    {
-        if (!context_ || context_->GetType() !=
-                D3D11_DEVICE_CONTEXT_IMMEDIATE ||
-            visibleOutputActiveContext.load(
-                std::memory_order_acquire) != context_) {
-            return;
-        }
-
-        auto& state = resourceProbeState();
-        state.visibleOutputBindingAttempts.fetch_add(
-            1,
-            std::memory_order_relaxed);
-        std::array<ID3D11ShaderResourceView*, 4> outputs{
-            state.visibleOutputSources[0].load(
-                std::memory_order_acquire),
-            state.visibleOutputSources[1].load(
-                std::memory_order_acquire),
-            state.visibleInputSources[0].load(
-                std::memory_order_acquire),
-            state.visibleInputSources[1].load(
-                std::memory_order_acquire)
+        GfsdkVisibleLightingFrame candidate{
+            .frameEpoch = frameEpoch,
+            .perEyeWidth = state.viewers.perEyeWidth,
+            .perEyeHeight = state.viewers.perEyeHeight
         };
-        if (!outputs[0] || !outputs[1] || !outputs[2] || !outputs[3] ||
+        for (std::size_t eye = 0; eye < state.resources.size(); ++eye) {
+            candidate.outputs[eye] = state.resources[eye].colorSource;
+            candidate.inputs[eye] = state.resources[eye].inputSource;
+        }
+        if (!candidate ||
             state.visibleCompositionFrameEpoch.load(
-                std::memory_order_acquire) == 0) {
-            state.visibleOutputBindingFailures.fetch_add(
-                1,
-                std::memory_order_relaxed);
-            context_ = nullptr;
-            return;
+                std::memory_order_acquire) != frameEpoch) {
+            return false;
         }
-
-        context_->PSGetShaderResources(
-            2,
-            static_cast<UINT>(previousViews_.size()),
-            previousViews_.data());
-        {
-            ScopedShadowResourceObservationSuppression suppression;
-            context_->PSSetShaderResources(
-                2,
-                static_cast<UINT>(outputs.size()),
-                outputs.data());
-        }
-        active_ = true;
-        state.visibleOutputBindings.fetch_add(
-            1,
-            std::memory_order_relaxed);
-    }
-
-    ScopedGfsdkVisibleOutputBinding::~ScopedGfsdkVisibleOutputBinding()
-        noexcept
-    {
-        if (active_ && context_) {
-            ScopedShadowResourceObservationSuppression suppression;
-            context_->PSSetShaderResources(
-                2,
-                static_cast<UINT>(previousViews_.size()),
-                previousViews_.data());
-        }
-        for (auto*& view : previousViews_) {
-            if (view) {
-                view->Release();
-                view = nullptr;
-            }
-        }
+        output = std::move(candidate);
+        return true;
     }
 
     void observeGfsdkDFLightDrawCompletion(
@@ -2251,7 +2002,7 @@ namespace godrays::render
                         GfsdkResourceProbeStatus::succeeded) {
                         if (visiblePass) {
                             visibleOutputsPublished =
-                                publishVisibleOutputs(
+                                validateVisibleOutputTarget(
                                     state,
                                     submittedColor);
                         } else {
@@ -2339,38 +2090,7 @@ namespace godrays::render
     {
         auto& state = resourceProbeState();
         std::scoped_lock lock(state.mutex);
-        auto snapshot = state.snapshot;
-        snapshot.visibleOwnershipChecks =
-            state.visibleOwnershipChecks.load(
-                std::memory_order_relaxed);
-        snapshot.visibleOwnershipMatches =
-            state.visibleOwnershipMatches.load(
-                std::memory_order_relaxed);
-        snapshot.visibleOwnershipEpochMismatches =
-            state.visibleOwnershipEpochMismatches.load(
-                std::memory_order_relaxed);
-        snapshot.visibleOwnershipInputsUnavailable =
-            state.visibleOwnershipInputsUnavailable.load(
-                std::memory_order_relaxed);
-        snapshot.visibleOwnershipInputMismatches =
-            state.visibleOwnershipInputMismatches.load(
-                std::memory_order_relaxed);
-        snapshot.visibleOwnershipExpectedInput =
-            state.visibleOwnershipExpectedInput.load(
-                std::memory_order_relaxed);
-        snapshot.visibleOwnershipActualInput =
-            state.visibleOwnershipActualInput.load(
-                std::memory_order_relaxed);
-        snapshot.visibleOutputBindingAttempts =
-            state.visibleOutputBindingAttempts.load(
-                std::memory_order_relaxed);
-        snapshot.visibleOutputBindings =
-            state.visibleOutputBindings.load(
-                std::memory_order_relaxed);
-        snapshot.visibleOutputBindingFailures =
-            state.visibleOutputBindingFailures.load(
-                std::memory_order_relaxed);
-        return snapshot;
+        return state.snapshot;
     }
 
     const char* gfsdkResourceProbeStatusName(

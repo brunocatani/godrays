@@ -31,17 +31,11 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "D3DCOMPILE_WARNINGS_ARE_ERRORS"
       "D3DCOMPILE_OPTIMIZATION_LEVEL3"
       "sunbeams_stereo_shaders::receiverDiagnosticCompute"
-      "sunbeams_stereo_shaders::nativeCompositePixel"
-      "FO4VRGodraysNativeSunbeamsCompositePS"
       "FO4VRGodraysSunbeamsReceiverDiagnosticCS"
       "cs_5_0"
       "publishedDiagnosticBytecode.store("
       "publishedDiagnosticBytecodeLength.store("
       "acquireSunbeamsDiagnosticShaderBytecode()"
-      "acquireSunbeamsNativeCompositeBytecode()"
-      "recordSunbeamsNativeCompositeCreation("
-      "selectSunbeamsNativeCompositePixelShader("
-      "isSunbeamsNativeCompositePixelShader("
       "replacementReady.store(true, std::memory_order_release)"
       "replacementEnabled.store(accepted, std::memory_order_release)"
       "setSunbeamsStereoFixEnabled("
@@ -113,34 +107,6 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
     endif()
   endforeach()
 
-  foreach(required_native_composite_shader_text IN ITEMS
-      "inline constexpr char nativeCompositePixel[]"
-      "Texture2D NativeEye0 : register(t2)"
-      "Texture2D NativeEye1 : register(t3)"
-      "Texture2D NativeInput0 : register(t4)"
-      "Texture2D NativeInput1 : register(t5)"
-      "Texture2D Image : register(t0)"
-      "SamplerState ImageSampler : register(s0)"
-      "input.uv.x >= 0.5f"
-      "NativeEye1.Sample(ImageSampler, eyeUv).rgb"
-      "NativeEye0.Sample(ImageSampler, eyeUv).rgb"
-      "NativeInput1.Sample(ImageSampler, eyeUv).rgb"
-      "NativeInput0.Sample(ImageSampler, eyeUv).rgb"
-      "nativeValuesFinite ="
-      "all(isfinite(nativeOutput))"
-      "all(isfinite(nativeInput))"
-      "all(isfinite(nativeDelta))"
-      "volumetricScattering = nativeValuesFinite ?"
-      "max(nativeDelta, 0.0f)"
-      "sceneColor + volumetricScattering")
-    string(FIND "${shader_source}"
-      "${required_native_composite_shader_text}" found_at)
-    if(found_at EQUAL -1)
-      message(FATAL_ERROR
-        "Native GFSDK Sunbeams final-composite regression: '${required_native_composite_shader_text}' is absent")
-    endif()
-  endforeach()
-
   foreach(required_diagnostic_shader_text IN ITEMS
       "inline constexpr char receiverDiagnosticCompute[]"
       "cbuffer WorldVolume : register(b0)"
@@ -167,24 +133,13 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "if (selection.replacementSelected && FAILED(result))"
       "*shader = nullptr"
       "bytecode,\n                    bytecodeLength"
-      "recordSunbeamsStereoPixelShaderCreation("
-      "acquireSunbeamsNativeCompositeBytecode()"
-      "nativeCompositeShader.GetAddressOf()"
-      "recordSunbeamsNativeCompositeCreation("
-      "selectSunbeamsNativeCompositePixelShader(shader)")
+      "recordSunbeamsStereoPixelShaderCreation(")
     string(FIND "${hook_source}" "${required_hook_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Retained Sunbeams creation/fallback regression: '${required_hook_text}' is absent from ${hook_path}")
     endif()
   endforeach()
-
-  string(FIND "${hook_source}"
-    "boundShader = nullptr" null_handoff_at)
-  if(NOT null_handoff_at EQUAL -1)
-    message(FATAL_ERROR
-      "Native GFSDK Sunbeams handoff must run the guarded final-composite shader instead of binding a null pixel shader")
-  endif()
 
   string(FIND "${loader_source}"
     "prepareSunbeamsStereoFix()" prepare_at)
@@ -204,7 +159,8 @@ function(godrays_verify_sunbeams_stereo_fix fix_path header_path shader_path hoo
       "saturate(CameraParams"
       "CameraParams.zw : CameraParams.xy"
       "directionalSampling ?"
-      "discard;")
+      "discard;"
+      "inline constexpr char nativeCompositePixel[]")
     string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

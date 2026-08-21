@@ -107,34 +107,22 @@ function(godrays_verify_gfsdk_resource_probe
       "state.pass.applyBlendFactor"
       "ApplyLighting=[upsampleQuality={},blend={},blendState=null]"
       "Qualification completed on plugin-owned eye targets"
-      "publishVisibleOutputs("
+      "validateVisibleOutputTarget("
       "colorSource.GetAddressOf()"
       "inputSource.GetAddressOf()"
       "resources.inputTexture.Get()"
       "resources.colorTexture.Get(),\n                    resources.inputTexture.Get()"
-      "observeGfsdkVisibleOutputPixelShaderBinding("
-      "ScopedGfsdkVisibleOutputBinding::ScopedGfsdkVisibleOutputBinding("
-      "isSunbeamsNativeCompositePixelShader(shader)"
-      "visibleOutputActiveContext"
-      "visibleInputSources"
-      "std::array<ID3D11ShaderResourceView*, 4> outputs"
-      "context_->PSSetShaderResources("
-      "visibleOutputSources"
-      "no Fallout or OpenVR image was modified at the DFComposite stage"
+      "struct GfsdkVisibleLightingFrame"
+      "acquireGfsdkVisibleLightingFrame("
+      "GfsdkVisibleLightingFrame& output"
+      "candidate.outputs[eye] = state.resources[eye].colorSource"
+      "candidate.inputs[eye] = state.resources[eye].inputSource"
+      "no Fallout image was modified at the DFComposite stage"
       "state.snapshot.visibleReady"
       "state.snapshot.visibleTerminal"
       "state.snapshot.visibleFrames"
       "std::atomic_uint64_t visibleCompositionFrameEpoch"
       "state.visibleCompositionFrameEpoch.store("
-      "visibleCompositionInputOwner"
-      "std::atomic<IUnknown*> visibleCompositionInput"
-      "state.visibleCompositionInput.store("
-      "gfsdkResourceProbeOwnsVisibleFrame("
-      "ID3D11DeviceContext* context"
-      "context->PSGetShaderResources(0, 1, &rawInputView)"
-      "inputResource.As(&inputIdentity)"
-      "inputIdentity.Get() != expectedInput"
-      "visibleOwnershipInputMismatches"
       "rendererLockContentions"
       "visibleFollowupReportQueued"
       "reportVisibleFollowup("
@@ -258,7 +246,7 @@ function(godrays_verify_gfsdk_resource_probe
   string(FIND "${renderer_body}" "runEye(state, context, 0)" first_eye_at)
   string(FIND "${renderer_body}" "runEye(state, context, 1)" second_eye_at)
   string(FIND "${renderer_body}"
-    "visibleOutputsPublished =\n                                publishVisibleOutputs("
+    "visibleOutputsPublished =\n                                validateVisibleOutputTarget("
     visible_publish_at)
   if(scene_copy_at EQUAL -1 OR first_eye_at EQUAL -1 OR
       NOT isolated_state_at LESS scene_copy_at OR
@@ -274,13 +262,13 @@ function(godrays_verify_gfsdk_resource_probe
   endif()
 
   string(FIND "${probe_source}"
-    "[[nodiscard]] bool publishVisibleOutputs(" visible_publish_start)
+    "[[nodiscard]] bool validateVisibleOutputTarget(" visible_publish_start)
   string(FIND "${probe_source}"
     "void sampleReadback(" visible_publish_end)
   if(visible_publish_start EQUAL -1 OR visible_publish_end EQUAL -1 OR
       NOT visible_publish_start LESS visible_publish_end)
     message(FATAL_ERROR
-      "GFSDK resource probe regression: visible-output publication boundary cannot be isolated")
+      "GFSDK resource probe regression: visible-output validation boundary cannot be isolated")
   endif()
   math(EXPR visible_publish_length
     "${visible_publish_end} - ${visible_publish_start}")
@@ -294,7 +282,7 @@ function(godrays_verify_gfsdk_resource_probe
       "${forbidden_visible_publish_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
-        "GFSDK visible-output publication must not mutate a Fallout image-space texture: '${forbidden_visible_publish_text}'")
+        "GFSDK visible-output validation must not mutate a Fallout image-space texture: '${forbidden_visible_publish_text}'")
     endif()
   endforeach()
   string(FIND "${renderer_body}" "if (state.readbackPending)" poll_at)

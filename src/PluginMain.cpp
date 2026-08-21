@@ -6,6 +6,7 @@
 #include "render/DFCompositeSceneProbe.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/GfsdkDescriptors.h"
+#include "render/GfsdkLateComposite.h"
 #include "render/GfsdkResourceProbe.h"
 #include "render/GodraysDataDiagnostic.h"
 #include "render/GfsdkContextProbe.h"
@@ -86,8 +87,12 @@ namespace
             mediumDescriptor);
         (void)godrays::render::prepareGfsdkResourceProbe(
             godrays::render::capturedD3D11Device());
+        (void)godrays::render::prepareGfsdkLateComposite(
+            godrays::render::capturedD3D11Device());
         const auto gfsdkResourceProbe =
             godrays::render::gfsdkResourceProbeSnapshot();
+        const auto gfsdkLateComposite =
+            godrays::render::gfsdkLateCompositeSnapshot();
         const auto dfCompositeScene =
             godrays::render::dfCompositeSceneProbeSnapshot();
         godrays::logging::info(
@@ -104,7 +109,7 @@ namespace
             sunbeams.acceptedReloads,
             sunbeams.rejectedReloads);
         godrays::logging::info(
-            "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}; nativeComposite=[compile=0x{:08X},bytes={},attempts={},creations={},failures={},bindings={},fallbackBindings={}].",
+            "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}.",
             trigger ? trigger : "unknown",
             sunbeamsStereo.preparationAttempted,
             sunbeamsStereo.replacementReady,
@@ -116,15 +121,7 @@ namespace
             sunbeamsStereo.replacementCreations,
             sunbeamsStereo.replacementCreationFailures,
             sunbeamsStereo.stockFallbacks,
-            sunbeamsStereo.stockFallbackFailures,
-            static_cast<std::uint32_t>(
-                sunbeamsStereo.nativeCompositeCompileResult),
-            sunbeamsStereo.nativeCompositeBytecodeLength,
-            sunbeamsStereo.nativeCompositeCreationAttempts,
-            sunbeamsStereo.nativeCompositeCreations,
-            sunbeamsStereo.nativeCompositeCreationFailures,
-            sunbeamsStereo.nativeCompositeBindings,
-            sunbeamsStereo.nativeCompositeFallbackBindings);
+            sunbeamsStereo.stockFallbackFailures);
         godrays::logging::info(
             "Retained Sunbeams world snapshot [{}]: installed={}, owned={}, sourceValid={}, projectionValid={}, invocations={}, overrides={}, rejected=[source={},projection={}], rear=[facing={},directional={},frames={},lineValid={},line=[{},{}]], rearReport=[queued={},completed={},failures={}], world=[{},{},{}], center=[{},{},{}], direction=[{},{},{}], projectiveW=[shared={},eyes=[{},{}]], negativeW=[{},{}], frontEyeUv=[[{},{}],[{},{}]], sunParams=[{},{}].",
             trigger ? trigger : "unknown",
@@ -205,7 +202,7 @@ namespace
             gfsdkProbe.firstCloseStatus,
             gfsdkProbe.win32Error);
         godrays::logging::info(
-            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], visible=[ready={},composed={},terminal={},attempts={},frames={},inputRejects={},failures={}], ownership=[checks={},matches={},epochMismatches={},inputsUnavailable={},inputMismatches={},expected=0x{:X},actual=0x{:X}], outputBindings=[attempts={},bindings={},failures={}], report=[qualification={}/{}/{},visible={}/{}/{}].",
+            "GFSDK offscreen lighting probe snapshot [{}]: staged={}, volumeStaged={}, prepared={}, attempted={}, completed={}, succeeded={}, status={}, library=[status={},version=0x{:08X}/{}], isolation=[ready={},result=0x{:08X}], open=[{},{}], closeReverse=[{},{}], resourceResult=0x{:08X}, shadow=0x{:X}, scene=[copied={},epoch={},color={}x{}/fmt{},depth={}x{}/fmt{}], RenderVolume=[blend={},targetRaySize={},gridResolution={},bias={}], ApplyLighting=[upsampleQuality={},blend={},blendState=null], readback=[issued={},completed={},attempts={},differingSamples={},maximumChannelDelta={}], visible=[ready={},composed={},terminal={},attempts={},frames={},inputRejects={},failures={}], report=[qualification={}/{}/{},visible={}/{}/{}].",
             trigger ? trigger : "unknown",
             gfsdkResourceProbe.staged,
             gfsdkResourceProbe.volumeStaged,
@@ -255,16 +252,6 @@ namespace
             gfsdkResourceProbe.visibleFrames,
             gfsdkResourceProbe.visibleInputRejects,
             gfsdkResourceProbe.visibleFailures,
-            gfsdkResourceProbe.visibleOwnershipChecks,
-            gfsdkResourceProbe.visibleOwnershipMatches,
-            gfsdkResourceProbe.visibleOwnershipEpochMismatches,
-            gfsdkResourceProbe.visibleOwnershipInputsUnavailable,
-            gfsdkResourceProbe.visibleOwnershipInputMismatches,
-            gfsdkResourceProbe.visibleOwnershipExpectedInput,
-            gfsdkResourceProbe.visibleOwnershipActualInput,
-            gfsdkResourceProbe.visibleOutputBindingAttempts,
-            gfsdkResourceProbe.visibleOutputBindings,
-            gfsdkResourceProbe.visibleOutputBindingFailures,
             gfsdkResourceProbe.reportQueued,
             gfsdkResourceProbe.reportCompleted,
             gfsdkResourceProbe.reportQueueFailures,
@@ -325,6 +312,26 @@ namespace
             diagnostic.targetHeight,
             diagnostic.targetFormat,
             static_cast<std::uint32_t>(diagnostic.lastResult));
+        godrays::logging::info(
+            "Late GFSDK HDR composite snapshot [{}]: installed={}, owned={}, initialized={}, initFailed={}, callsite=0x{:X}, original=0x{:X}, invocations={}, attempts={}, draws={}, unavailable=[frame={},target={}], rejected={}, failures={}, target={}x{}/format{}, result=0x{:08X}.",
+            trigger ? trigger : "unknown",
+            gfsdkLateComposite.installed,
+            gfsdkLateComposite.callOwned,
+            gfsdkLateComposite.initialized,
+            gfsdkLateComposite.initializationFailed,
+            gfsdkLateComposite.callsite,
+            gfsdkLateComposite.originalTarget,
+            gfsdkLateComposite.hookInvocations,
+            gfsdkLateComposite.frameAttempts,
+            gfsdkLateComposite.framesComposited,
+            gfsdkLateComposite.frameUnavailable,
+            gfsdkLateComposite.targetUnavailable,
+            gfsdkLateComposite.targetRejected,
+            gfsdkLateComposite.drawFailures,
+            gfsdkLateComposite.targetWidth,
+            gfsdkLateComposite.targetHeight,
+            gfsdkLateComposite.targetFormat,
+            static_cast<std::uint32_t>(gfsdkLateComposite.lastResult));
         godrays::logging::info(
             "Depth diagnostic snapshot [{}]: installed={}, owned={}, requested={}, qualified={}, timedOut={}, hookCalls={}, attempts={}, matches={}, color={}x{} format={} bind=0x{:X}, depth={}x{} format={} bind=0x{:X} samples={}, DSV format={} dimension={} flags=0x{:X}, comparison={}, SRV bound={} format={} created={} result=0x{:08X}.",
             trigger ? trigger : "unknown",
@@ -973,12 +980,21 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks();
         }
+        if (!godrays::render::installGfsdkLateCompositeHook()) {
+            godrays::logging::critical(
+                "Verified late GFSDK HDR composite ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
+            return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsSunbeamsWorldFixHook() ||
+                godrays::render::ownsStereoSubmissionHooks() ||
+                godrays::render::ownsGfsdkLateCompositeHook();
+        }
         if (!godrays::render::installDepthResourceDiagnostic()) {
             godrays::logging::critical(
                 "Verified depth-resource diagnostic ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
             return godrays::render::ownsD3D11CreationImport() ||
                 godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
+                godrays::render::ownsGfsdkLateCompositeHook() ||
                 godrays::render::ownsDepthResourceDiagnosticHook();
         }
         if (!godrays::render::installShadowResourceDiagnostic()) {
@@ -987,6 +1003,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return godrays::render::ownsD3D11CreationImport() ||
                 godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
+                godrays::render::ownsGfsdkLateCompositeHook() ||
                 godrays::render::ownsDepthResourceDiagnosticHook() ||
                 godrays::render::ownsShadowResourceDiagnosticHooks();
         }
@@ -996,6 +1013,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return godrays::render::ownsD3D11CreationImport() ||
                 godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
+                godrays::render::ownsGfsdkLateCompositeHook() ||
                 godrays::render::ownsDepthResourceDiagnosticHook() ||
                 godrays::render::ownsShadowResourceDiagnosticHooks() ||
                 godrays::render::ownsDFLightShadowDiagnosticHook();
@@ -1010,6 +1028,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
             return godrays::render::ownsD3D11CreationImport() ||
                 godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks() ||
+                godrays::render::ownsGfsdkLateCompositeHook() ||
                 godrays::render::ownsDepthResourceDiagnosticHook() ||
                 godrays::render::ownsShadowResourceDiagnosticHooks() ||
                 godrays::render::ownsDFLightShadowDiagnosticHook();
@@ -1032,6 +1051,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         godrays::render::ownsD3D11CreationImport() ||
         godrays::render::ownsSunbeamsWorldFixHook() ||
         godrays::render::ownsStereoSubmissionHooks() ||
+        godrays::render::ownsGfsdkLateCompositeHook() ||
         godrays::render::ownsDepthResourceDiagnosticHook() ||
         godrays::render::ownsShadowResourceDiagnosticHooks() ||
         godrays::render::ownsDFLightShadowDiagnosticHook();

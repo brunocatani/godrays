@@ -100,8 +100,8 @@ function(godrays_verify_sunbeams_draw_diagnostic
   foreach(required_hook_text IN ITEMS
       "#include \"render/SunbeamsDrawDiagnostic.h\""
       "shader ? *shader : nullptr"
-      "observeSunbeamsPixelShaderTransition(context, boundShader)"
-      "observeSunbeamsPixelShaderBinding(context, boundShader)"
+      "observeSunbeamsPixelShaderTransition(context, shader)"
+      "observeSunbeamsPixelShaderBinding(context, shader)"
       "SunbeamsDrawMethod::drawIndexed"
       "SunbeamsDrawMethod::draw"
       "SunbeamsDrawMethod::drawIndexedInstanced"
@@ -114,9 +114,9 @@ function(godrays_verify_sunbeams_draw_diagnostic
   endforeach()
 
   string(FIND "${hook_source}"
-    "observeSunbeamsPixelShaderTransition(context, boundShader)" transition_hook_at)
+    "observeSunbeamsPixelShaderTransition(context, shader)" transition_hook_at)
   string(FIND "${hook_source}"
-    "observeSunbeamsPixelShaderBinding(context, boundShader)" binding_hook_at)
+    "observeSunbeamsPixelShaderBinding(context, shader)" binding_hook_at)
   if(transition_hook_at EQUAL -1 OR binding_hook_at EQUAL -1 OR
       NOT transition_hook_at LESS binding_hook_at)
     message(FATAL_ERROR
@@ -126,7 +126,7 @@ function(godrays_verify_sunbeams_draw_diagnostic
     ${transition_hook_at} -1 transition_hook_tail)
   string(FIND "${transition_hook_tail}" "original(" transition_original_at)
   string(FIND "${transition_hook_tail}"
-    "observeSunbeamsPixelShaderBinding(context, boundShader)"
+    "observeSunbeamsPixelShaderBinding(context, shader)"
     transition_binding_at)
   if(transition_original_at EQUAL -1 OR transition_binding_at EQUAL -1 OR
       NOT transition_original_at LESS transition_binding_at)

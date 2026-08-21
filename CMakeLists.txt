@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.108)
+set(VERSION 0.17.109)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -61,6 +61,7 @@ set(SUNBEAMS_GATE_HEADER
   "${SOURCE_DIR}/runtime/SunbeamsAvailabilityGate.h")
 set(D3D11_BOOTSTRAP_SOURCE "${SOURCE_DIR}/render/D3D11Bootstrap.cpp")
 set(D3D11_STATE_GUARD_SOURCE "${SOURCE_DIR}/render/D3D11StateGuard.cpp")
+set(D3D11_STATE_GUARD_HEADER "${SOURCE_DIR}/render/D3D11StateGuard.h")
 set(DEPTH_RESOURCE_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/DepthResourceDiagnostic.cpp")
 set(GODRAYS_DATA_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/GodraysDataDiagnostic.cpp")
 set(GFSDK_CONTEXT_PROBE_SOURCE "${SOURCE_DIR}/render/GfsdkContextProbe.cpp")
@@ -70,6 +71,12 @@ set(GFSDK_DESCRIPTORS_SOURCE "${SOURCE_DIR}/render/GfsdkDescriptors.cpp")
 set(GFSDK_DESCRIPTORS_HEADER "${SOURCE_DIR}/render/GfsdkDescriptors.h")
 set(GFSDK_RESOURCE_PROBE_SOURCE "${SOURCE_DIR}/render/GfsdkResourceProbe.cpp")
 set(GFSDK_RESOURCE_PROBE_HEADER "${SOURCE_DIR}/render/GfsdkResourceProbe.h")
+set(GFSDK_LATE_COMPOSITE_SOURCE
+  "${SOURCE_DIR}/render/GfsdkLateComposite.cpp")
+set(GFSDK_LATE_COMPOSITE_HEADER
+  "${SOURCE_DIR}/render/GfsdkLateComposite.h")
+set(GFSDK_LATE_COMPOSITE_SHADER_SOURCE
+  "${SOURCE_DIR}/render/GfsdkLateCompositeShaders.h")
 set(DFCOMPOSITE_SCENE_PROBE_SOURCE
   "${SOURCE_DIR}/render/DFCompositeSceneProbe.cpp")
 set(DFCOMPOSITE_SCENE_PROBE_HEADER
@@ -111,6 +118,7 @@ include("${ROOT_DIR}/cmake/VerifyGfsdkContextProbe.cmake")
 include("${ROOT_DIR}/cmake/VerifyGfsdkApi.cmake")
 include("${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake")
 include("${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake")
+include("${ROOT_DIR}/cmake/VerifyGfsdkLateComposite.cmake")
 include("${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsDrawDiagnostic.cmake")
@@ -150,6 +158,13 @@ godrays_verify_gfsdk_resource_probe(
   "${DFCOMPOSITE_SCENE_PROBE_HEADER}"
   "${DFCOMPOSITE_SCENE_MODEL_HEADER}"
   "${HDR_PACKED_PIXEL_MODEL_HEADER}")
+godrays_verify_gfsdk_late_composite(
+  "${GFSDK_LATE_COMPOSITE_SOURCE}"
+  "${GFSDK_LATE_COMPOSITE_HEADER}"
+  "${GFSDK_LATE_COMPOSITE_SHADER_SOURCE}"
+  "${EXECUTABLE_CALL_PATCH_SOURCE}"
+  "${LOADER_SOURCE}"
+  "${D3D11_STATE_GUARD_HEADER}")
 godrays_verify_shadow_resource_diagnostic(
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
@@ -204,6 +219,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SUNBEAMS_GATE_HEADER}"
   "${D3D11_BOOTSTRAP_SOURCE}"
   "${D3D11_STATE_GUARD_SOURCE}"
+  "${D3D11_STATE_GUARD_HEADER}"
   "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${GODRAYS_DATA_DIAGNOSTIC_SOURCE}"
   "${GFSDK_CONTEXT_PROBE_SOURCE}"
@@ -213,6 +229,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${GFSDK_DESCRIPTORS_HEADER}"
   "${GFSDK_RESOURCE_PROBE_SOURCE}"
   "${GFSDK_RESOURCE_PROBE_HEADER}"
+  "${GFSDK_LATE_COMPOSITE_SOURCE}"
+  "${GFSDK_LATE_COMPOSITE_HEADER}"
+  "${GFSDK_LATE_COMPOSITE_SHADER_SOURCE}"
   "${DFCOMPOSITE_SCENE_PROBE_SOURCE}"
   "${DFCOMPOSITE_SCENE_PROBE_HEADER}"
   "${DFCOMPOSITE_SCENE_MODEL_HEADER}"
@@ -242,6 +261,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyGfsdkApi.cmake"
   "${ROOT_DIR}/cmake/VerifyGfsdkDescriptors.cmake"
   "${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake"
+  "${ROOT_DIR}/cmake/VerifyGfsdkLateComposite.cmake"
   "${ROOT_DIR}/cmake/VerifyShadowResourceDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifySunbeamsStereoFix.cmake"
   "${ROOT_DIR}/cmake/VerifySunbeamsWorldFix.cmake"
@@ -336,6 +356,17 @@ add_custom_target(VerifyGfsdkResourceProbe ALL
     "-DHDR_PACKED_PIXEL_MODEL_HEADER=${HDR_PACKED_PIXEL_MODEL_HEADER}"
     -P "${ROOT_DIR}/cmake/VerifyGfsdkResourceProbe.cmake"
   COMMENT "Verifying live-scene GFSDK offscreen probe contract"
+  VERBATIM)
+add_custom_target(VerifyGfsdkLateComposite ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DGFSDK_LATE_COMPOSITE_SOURCE=${GFSDK_LATE_COMPOSITE_SOURCE}"
+    "-DGFSDK_LATE_COMPOSITE_HEADER=${GFSDK_LATE_COMPOSITE_HEADER}"
+    "-DGFSDK_LATE_COMPOSITE_SHADER_SOURCE=${GFSDK_LATE_COMPOSITE_SHADER_SOURCE}"
+    "-DEXECUTABLE_CALL_PATCH_SOURCE=${EXECUTABLE_CALL_PATCH_SOURCE}"
+    "-DLOADER_SOURCE=${LOADER_SOURCE}"
+    "-DD3D11_STATE_GUARD_HEADER=${D3D11_STATE_GUARD_HEADER}"
+    -P "${ROOT_DIR}/cmake/VerifyGfsdkLateComposite.cmake"
+  COMMENT "Verifying late GFSDK HDR composite contract"
   VERBATIM)
 add_custom_target(VerifyStereoCamera ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -447,6 +478,9 @@ add_library(${PROJECT_NAME} SHARED
   "${GFSDK_DESCRIPTORS_HEADER}"
   "${GFSDK_RESOURCE_PROBE_SOURCE}"
   "${GFSDK_RESOURCE_PROBE_HEADER}"
+  "${GFSDK_LATE_COMPOSITE_SOURCE}"
+  "${GFSDK_LATE_COMPOSITE_HEADER}"
+  "${GFSDK_LATE_COMPOSITE_SHADER_SOURCE}"
   "${DFCOMPOSITE_SCENE_PROBE_SOURCE}"
   "${DFCOMPOSITE_SCENE_PROBE_HEADER}"
   "${DFCOMPOSITE_SCENE_MODEL_HEADER}"
@@ -487,6 +521,7 @@ add_dependencies(${PROJECT_NAME}
   VerifyGfsdkApi
   VerifyGfsdkDescriptors
   VerifyGfsdkResourceProbe
+  VerifyGfsdkLateComposite
   VerifyShadowResourceDiagnostic
   VerifySunbeamsStereoFix
   VerifySunbeamsDrawDiagnostic

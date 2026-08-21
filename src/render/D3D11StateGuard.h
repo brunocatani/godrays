@@ -19,7 +19,7 @@ namespace godrays::render
 
     private:
         static constexpr std::size_t maximumClassInstances = 256;
-        static constexpr UINT pixelResourceSlots = 3;
+        static constexpr UINT pixelResourceSlots = 4;
         static constexpr UINT pixelSamplerSlots = 2;
         // The diagnostic binds its private constants at b0 and the verified
         // native DFLight stereo/camera buffers at b8/b12. Preserve the entire

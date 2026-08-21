@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <limits>
 
+#include <d3d11.h>
+#include <wrl/client.h>
+
 struct ID3D11Device;
 struct ID3D11DeviceContext;
 struct ID3D11PixelShader;
-struct ID3D11ShaderResourceView;
 struct ID3D11Texture2D;
 
 namespace godrays::render
@@ -197,16 +199,6 @@ namespace godrays::render
         std::uint32_t visibleLastPerEyeHeight{};
         std::uint64_t visibleFailures{};
         std::uint64_t visibleReportQueueFailures{};
-        std::uint64_t visibleOwnershipChecks{};
-        std::uint64_t visibleOwnershipMatches{};
-        std::uint64_t visibleOwnershipEpochMismatches{};
-        std::uint64_t visibleOwnershipInputsUnavailable{};
-        std::uint64_t visibleOwnershipInputMismatches{};
-        std::uintptr_t visibleOwnershipExpectedInput{};
-        std::uintptr_t visibleOwnershipActualInput{};
-        std::uint64_t visibleOutputBindingAttempts{};
-        std::uint64_t visibleOutputBindings{};
-        std::uint64_t visibleOutputBindingFailures{};
         std::array<std::int32_t, 2> openStatus{
             gfsdkProbeCallNotIssued,
             gfsdkProbeCallNotIssued
@@ -217,6 +209,24 @@ namespace godrays::render
         };
         std::array<GfsdkResourceProbeEyeSnapshot, 2> eyes{};
         std::array<GfsdkSceneTargetSnapshot, 2> dflightSceneTargets{};
+    };
+
+    struct GfsdkVisibleLightingFrame
+    {
+        std::uint64_t frameEpoch{};
+        std::uint32_t perEyeWidth{};
+        std::uint32_t perEyeHeight{};
+        std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, 2>
+            outputs{};
+        std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, 2>
+            inputs{};
+
+        [[nodiscard]] explicit operator bool() const noexcept
+        {
+            return frameEpoch != 0 && perEyeWidth != 0 &&
+                perEyeHeight != 0 && outputs[0] && outputs[1] &&
+                inputs[0] && inputs[1];
+        }
     };
 
     void stageGfsdkResourceProbe(
@@ -230,29 +240,9 @@ namespace godrays::render
     [[nodiscard]] bool prepareGfsdkResourceProbe(
         ID3D11Device* device) noexcept;
     [[nodiscard]] bool gfsdkResourceProbeSceneInputArmed() noexcept;
-    [[nodiscard]] bool gfsdkResourceProbeOwnsVisibleFrame(
-        ID3D11DeviceContext* context,
-        std::uint64_t frameEpoch) noexcept;
-    void observeGfsdkVisibleOutputPixelShaderBinding(
-        ID3D11DeviceContext* context,
-        ID3D11PixelShader* shader) noexcept;
-    class ScopedGfsdkVisibleOutputBinding final
-    {
-    public:
-        explicit ScopedGfsdkVisibleOutputBinding(
-            ID3D11DeviceContext* context) noexcept;
-        ~ScopedGfsdkVisibleOutputBinding() noexcept;
-
-        ScopedGfsdkVisibleOutputBinding(
-            const ScopedGfsdkVisibleOutputBinding&) = delete;
-        ScopedGfsdkVisibleOutputBinding& operator=(
-            const ScopedGfsdkVisibleOutputBinding&) = delete;
-
-    private:
-        ID3D11DeviceContext* context_{};
-        std::array<ID3D11ShaderResourceView*, 4> previousViews_{};
-        bool active_{};
-    };
+    [[nodiscard]] bool acquireGfsdkVisibleLightingFrame(
+        std::uint64_t frameEpoch,
+        GfsdkVisibleLightingFrame& output) noexcept;
     void observeGfsdkDFLightDrawCompletion(
         ID3D11DeviceContext* context,
         std::uint32_t drawMethod) noexcept;

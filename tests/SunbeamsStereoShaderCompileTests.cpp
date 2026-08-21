@@ -1,4 +1,5 @@
 #include "render/SunbeamsStereoShaders.h"
+#include "render/GfsdkLateCompositeShaders.h"
 
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
@@ -320,15 +321,42 @@ int main()
         return 1;
     }
 
-    Microsoft::WRL::ComPtr<ID3DBlob> nativeCompositeBytecode;
+    Microsoft::WRL::ComPtr<ID3DBlob> lateCompositeVertexBytecode;
     errors.Reset();
-    const auto nativeCompositeCompileResult = D3DCompile(
-        godrays::render::sunbeams_stereo_shaders::
-            nativeCompositePixel,
+    const auto lateCompositeVertexCompileResult = D3DCompile(
+        godrays::render::gfsdk_late_composite_shaders::vertex,
         std::strlen(
-            godrays::render::sunbeams_stereo_shaders::
-                nativeCompositePixel),
-        "FO4VRGodraysNativeSunbeamsCompositePS",
+            godrays::render::gfsdk_late_composite_shaders::vertex),
+        "FO4VRGodraysLateCompositeVS",
+        nullptr,
+        nullptr,
+        "main",
+        "vs_5_0",
+        D3DCOMPILE_ENABLE_STRICTNESS |
+            D3DCOMPILE_WARNINGS_ARE_ERRORS |
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
+        0,
+        lateCompositeVertexBytecode.GetAddressOf(),
+        errors.GetAddressOf());
+    if (FAILED(lateCompositeVertexCompileResult) ||
+        !lateCompositeVertexBytecode) {
+        std::cerr << "Late GFSDK composite vertex shader compilation failed";
+        if (errors) {
+            std::cerr << ": "
+                      << static_cast<const char*>(
+                             errors->GetBufferPointer());
+        }
+        std::cerr << '\n';
+        return 1;
+    }
+
+    Microsoft::WRL::ComPtr<ID3DBlob> lateCompositePixelBytecode;
+    errors.Reset();
+    const auto lateCompositePixelCompileResult = D3DCompile(
+        godrays::render::gfsdk_late_composite_shaders::pixel,
+        std::strlen(
+            godrays::render::gfsdk_late_composite_shaders::pixel),
+        "FO4VRGodraysLateCompositePS",
         nullptr,
         nullptr,
         "main",
@@ -337,12 +365,11 @@ int main()
             D3DCOMPILE_WARNINGS_ARE_ERRORS |
             D3DCOMPILE_OPTIMIZATION_LEVEL3,
         0,
-        nativeCompositeBytecode.GetAddressOf(),
+        lateCompositePixelBytecode.GetAddressOf(),
         errors.GetAddressOf());
-    if (FAILED(nativeCompositeCompileResult) ||
-        !nativeCompositeBytecode) {
-        std::cerr <<
-            "Native GFSDK Sunbeams final-composite shader compilation failed";
+    if (FAILED(lateCompositePixelCompileResult) ||
+        !lateCompositePixelBytecode) {
+        std::cerr << "Late GFSDK composite pixel shader compilation failed";
         if (errors) {
             std::cerr << ": "
                       << static_cast<const char*>(
@@ -353,47 +380,36 @@ int main()
     }
 
     Microsoft::WRL::ComPtr<ID3D11ShaderReflection>
-        nativeCompositeReflection;
-    const auto nativeCompositeReflectionResult = D3DReflect(
-        nativeCompositeBytecode->GetBufferPointer(),
-        nativeCompositeBytecode->GetBufferSize(),
+        lateCompositeReflection;
+    const auto lateCompositeReflectionResult = D3DReflect(
+        lateCompositePixelBytecode->GetBufferPointer(),
+        lateCompositePixelBytecode->GetBufferSize(),
         __uuidof(ID3D11ShaderReflection),
         reinterpret_cast<void**>(
-            nativeCompositeReflection.GetAddressOf()));
-    if (FAILED(nativeCompositeReflectionResult) ||
-        !nativeCompositeReflection ||
+            lateCompositeReflection.GetAddressOf()));
+    if (FAILED(lateCompositeReflectionResult) ||
+        !lateCompositeReflection ||
         !bindingMatches(
-            nativeCompositeReflection.Get(),
+            lateCompositeReflection.Get(),
             "NativeEye0",
-            D3D_SIT_TEXTURE,
-            2) ||
-        !bindingMatches(
-            nativeCompositeReflection.Get(),
-            "NativeEye1",
-            D3D_SIT_TEXTURE,
-            3) ||
-        !bindingMatches(
-            nativeCompositeReflection.Get(),
-            "NativeInput0",
-            D3D_SIT_TEXTURE,
-            4) ||
-        !bindingMatches(
-            nativeCompositeReflection.Get(),
-            "NativeInput1",
-            D3D_SIT_TEXTURE,
-            5) ||
-        !bindingMatches(
-            nativeCompositeReflection.Get(),
-            "Image",
             D3D_SIT_TEXTURE,
             0) ||
         !bindingMatches(
-            nativeCompositeReflection.Get(),
-            "ImageSampler",
-            D3D_SIT_SAMPLER,
-            0)) {
-        std::cerr <<
-            "Native GFSDK Sunbeams final-composite resource ABI changed\n";
+            lateCompositeReflection.Get(),
+            "NativeEye1",
+            D3D_SIT_TEXTURE,
+            1) ||
+        !bindingMatches(
+            lateCompositeReflection.Get(),
+            "NativeInput0",
+            D3D_SIT_TEXTURE,
+            2) ||
+        !bindingMatches(
+            lateCompositeReflection.Get(),
+            "NativeInput1",
+            D3D_SIT_TEXTURE,
+            3)) {
+        std::cerr << "Late GFSDK composite resource ABI changed\n";
         return 1;
     }
 
