@@ -32,6 +32,11 @@ extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData F4SEPlugin_Ve
 
 namespace
 {
+    // The retained world-volume pass owns the visible Godrays. Leave the
+    // renderer-tail callsite completely engine-owned in this controlled
+    // candidate; a dormant hook body is not enough to exclude the wrapper.
+    constexpr bool gfsdkLateCompositeEnabledForCurrentRuntime = false;
+
     void reportPluginBoundaryFailure(
         const char* boundary,
         const char* detail) noexcept
@@ -87,8 +92,10 @@ namespace
             mediumDescriptor);
         (void)godrays::render::prepareGfsdkResourceProbe(
             godrays::render::capturedD3D11Device());
-        (void)godrays::render::prepareGfsdkLateComposite(
-            godrays::render::capturedD3D11Device());
+        if constexpr (gfsdkLateCompositeEnabledForCurrentRuntime) {
+            (void)godrays::render::prepareGfsdkLateComposite(
+                godrays::render::capturedD3D11Device());
+        }
         const auto gfsdkResourceProbe =
             godrays::render::gfsdkResourceProbeSnapshot();
         const auto gfsdkLateComposite =
@@ -980,13 +987,18 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 godrays::render::ownsSunbeamsWorldFixHook() ||
                 godrays::render::ownsStereoSubmissionHooks();
         }
-        if (!godrays::render::installGfsdkLateCompositeHook()) {
-            godrays::logging::critical(
-                "Verified late GFSDK HDR composite ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
-            return godrays::render::ownsD3D11CreationImport() ||
-                godrays::render::ownsSunbeamsWorldFixHook() ||
-                godrays::render::ownsStereoSubmissionHooks() ||
-                godrays::render::ownsGfsdkLateCompositeHook();
+        if constexpr (gfsdkLateCompositeEnabledForCurrentRuntime) {
+            if (!godrays::render::installGfsdkLateCompositeHook()) {
+                godrays::logging::critical(
+                    "Verified late GFSDK HDR composite ownership could not be acquired; retaining process-lifetime hook residency required for safety.");
+                return godrays::render::ownsD3D11CreationImport() ||
+                    godrays::render::ownsSunbeamsWorldFixHook() ||
+                    godrays::render::ownsStereoSubmissionHooks() ||
+                    godrays::render::ownsGfsdkLateCompositeHook();
+            }
+        } else {
+            godrays::logging::info(
+                "Late GFSDK renderer-tail hook is not installed; the verified callsite remains engine-owned.");
         }
         if (!godrays::render::installDepthResourceDiagnostic()) {
             godrays::logging::critical(
