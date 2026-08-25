@@ -28,7 +28,8 @@ function(godrays_verify_native_fog_ownership
       "setCustomAtmosphereEnabled("
       "restoreNativeFogOwnership()"
       "nativeFogOwnershipSnapshot()"
-      "if (!sunbeams.godraysRequested)"
+      "sunbeams.godraysRequested && nativeFogReady"
+      "nativeFog.started ||"
       "if (!nativeFog.customAtmosphereEnabled)"
       "if (nativeFog.originalFogEnabled)")
     string(FIND "${source}\n${header}\n${loader}\n${renderer}"
@@ -54,11 +55,18 @@ function(godrays_verify_native_fog_ownership
 
   string(FIND "${loader}" "startNativeFogOwnership(" start_at)
   string(FIND "${loader}"
-    "setSunbeamsOwnedRendererEnabled(false)" fail_closed_at)
+    "sunbeams.godraysRequested && nativeFogReady" fail_closed_at)
   if(start_at EQUAL -1 OR fail_closed_at EQUAL -1 OR
       NOT start_at LESS fail_closed_at)
     message(FATAL_ERROR
       "Native fog ownership failure no longer disables custom atmosphere")
+  endif()
+
+  string(FIND "${loader}"
+    "F4SEPlugin_Load(" load_at)
+  if(load_at EQUAL -1 OR NOT start_at LESS load_at)
+    message(FATAL_ERROR
+      "Native fog ownership is no longer deferred until an F4SE game-data message")
   endif()
 endfunction()
 

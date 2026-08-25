@@ -837,11 +837,21 @@ namespace
             godrays::runtime::refreshSunbeamsAvailabilityGate();
             const auto sunbeams =
                 godrays::runtime::sunbeamsAvailabilitySnapshot();
-            godrays::render::setSunbeamsOwnedRendererEnabled(
-                sunbeams.godraysRequested);
-            if (!sunbeams.godraysRequested) {
+            bool nativeFogReady{};
+            if (sunbeams.godraysRequested) {
+                const auto nativeFog =
+                    godrays::runtime::nativeFogOwnershipSnapshot();
+                nativeFogReady = nativeFog.started ||
+                    godrays::runtime::startNativeFogOwnership(false);
+                if (!nativeFogReady) {
+                    godrays::logging::critical(
+                        "Native fog ownership is unavailable after game-data initialization; the custom atmosphere remains disabled.");
+                }
+            } else {
                 godrays::runtime::setCustomAtmosphereEnabled(false);
             }
+            godrays::render::setSunbeamsOwnedRendererEnabled(
+                sunbeams.godraysRequested && nativeFogReady);
             (void)godrays::render::prepareShadowResourceDiagnostic();
         }
 
@@ -930,7 +940,6 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
 {
     bool listenerRegistered{};
     bool sunbeamsGateStarted{};
-    bool nativeFogOwnershipStarted{};
     try {
         if (!a_f4se) {
             return false;
@@ -956,10 +965,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 "Verified FO4VR sunbeams availability ownership could not be acquired; refusing to install renderer hooks.");
             return false;
         }
-        const auto godraysPolicy =
-            godrays::runtime::sunbeamsAvailabilitySnapshot();
-        godrays::render::setSunbeamsOwnedRendererEnabled(
-            godraysPolicy.godraysRequested);
+        godrays::render::setSunbeamsOwnedRendererEnabled(false);
         godrays::render::setStereoDiagnosticOverlayEnabled(false);
 
         if (!godrays::render::prepareSunbeamsStereoFix()) {
@@ -1047,21 +1053,6 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 godrays::render::ownsDFLightShadowDiagnosticHook();
         }
 
-        nativeFogOwnershipStarted =
-            godrays::runtime::startNativeFogOwnership(false);
-        if (!nativeFogOwnershipStarted) {
-            godrays::render::setSunbeamsOwnedRendererEnabled(false);
-            godrays::logging::critical(
-                "Verified native fog ownership could not be acquired; the custom atmosphere is disabled to prevent double fog.");
-            return godrays::render::ownsD3D11CreationImport() ||
-                godrays::render::ownsSunbeamsWorldFixHook() ||
-                godrays::render::ownsStereoSubmissionHooks() ||
-                godrays::render::ownsGfsdkLateCompositeHook() ||
-                godrays::render::ownsDepthResourceDiagnosticHook() ||
-                godrays::render::ownsShadowResourceDiagnosticHooks() ||
-                godrays::render::ownsDFLightShadowDiagnosticHook();
-        }
-
         const auto* messaging = F4SE::GetMessagingInterface();
         listenerRegistered = messaging &&
             messaging->RegisterListener(onF4SEMessage);
@@ -1100,9 +1091,6 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         godrays::render::ownsDFLightShadowDiagnosticHook();
     if (sunbeamsGateStarted && !listenerRegistered &&
         !residentHooksOwned) {
-        if (nativeFogOwnershipStarted) {
-            godrays::runtime::restoreNativeFogOwnership();
-        }
         godrays::runtime::restoreSunbeamsAvailabilityGate();
     }
     return listenerRegistered || residentHooksOwned;
