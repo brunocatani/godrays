@@ -47,6 +47,8 @@ Texture2DArray<float> DirectionalShadow : register(t0);
 SamplerComparisonState ShadowComparison : register(s0);
 RWTexture3D<float4> AtmosphereVolume : register(u0);
 
+static const float IsotropicPhase = 0.0795774715f;
+
 bool finiteValue(float value)
 {
     return (asuint(value) & 0x7F800000u) != 0x7F800000u;
@@ -357,7 +359,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
     // contribution of zero so view direction does not create a false sun.
     const float3 scatteringCoefficient = max(
         AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
-        0.0f.xxx);
+        0.0f.xxx) * IsotropicPhase;
     const float3 totalExtinction = max(
         AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
         1.0e-7f.xxx);

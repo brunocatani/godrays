@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.19.3)
+set(VERSION 0.20.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -59,10 +59,6 @@ set(SUNBEAMS_GATE_SOURCE
   "${SOURCE_DIR}/runtime/SunbeamsAvailabilityGate.cpp")
 set(SUNBEAMS_GATE_HEADER
   "${SOURCE_DIR}/runtime/SunbeamsAvailabilityGate.h")
-set(NATIVE_FOG_OWNERSHIP_SOURCE
-  "${SOURCE_DIR}/runtime/NativeFogOwnership.cpp")
-set(NATIVE_FOG_OWNERSHIP_HEADER
-  "${SOURCE_DIR}/runtime/NativeFogOwnership.h")
 set(D3D11_BOOTSTRAP_SOURCE "${SOURCE_DIR}/render/D3D11Bootstrap.cpp")
 set(D3D11_STATE_GUARD_SOURCE "${SOURCE_DIR}/render/D3D11StateGuard.cpp")
 set(D3D11_STATE_GUARD_HEADER "${SOURCE_DIR}/render/D3D11StateGuard.h")
@@ -127,7 +123,6 @@ set(STEREO_SUBMISSION_SOURCE "${SOURCE_DIR}/render/StereoSubmission.cpp")
 set(EXECUTABLE_CALL_PATCH_SOURCE "${SOURCE_DIR}/runtime/ExecutableCallPatch.cpp")
 include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsAvailabilityGate.cmake")
-include("${ROOT_DIR}/cmake/VerifyNativeFogOwnership.cmake")
 include("${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake")
 include("${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyGodraysDataDiagnostic.cmake")
@@ -154,11 +149,6 @@ godrays_verify_sunbeams_availability_gate(
   "${GODRAYS_POLICY_SOURCE}"
   "${GODRAYS_POLICY_HEADER}"
   "${LOADER_SOURCE}")
-godrays_verify_native_fog_ownership(
-  "${NATIVE_FOG_OWNERSHIP_SOURCE}"
-  "${NATIVE_FOG_OWNERSHIP_HEADER}"
-  "${LOADER_SOURCE}"
-  "${SUNBEAMS_OWNED_RENDERER_SOURCE}")
 godrays_verify_d3d11_bootstrap("${D3D11_BOOTSTRAP_SOURCE}")
 godrays_verify_depth_resource_diagnostic(
   "${DEPTH_RESOURCE_DIAGNOSTIC_SOURCE}"
@@ -255,8 +245,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${GODRAYS_POLICY_HEADER}"
   "${SUNBEAMS_GATE_SOURCE}"
   "${SUNBEAMS_GATE_HEADER}"
-  "${NATIVE_FOG_OWNERSHIP_SOURCE}"
-  "${NATIVE_FOG_OWNERSHIP_HEADER}"
   "${D3D11_BOOTSTRAP_SOURCE}"
   "${D3D11_STATE_GUARD_SOURCE}"
   "${D3D11_STATE_GUARD_HEADER}"
@@ -300,7 +288,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${EXECUTABLE_CALL_PATCH_SOURCE}"
   "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
   "${ROOT_DIR}/cmake/VerifySunbeamsAvailabilityGate.cmake"
-  "${ROOT_DIR}/cmake/VerifyNativeFogOwnership.cmake"
   "${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake"
   "${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyGodraysDataDiagnostic.cmake"
@@ -335,15 +322,6 @@ add_custom_target(VerifySunbeamsAvailabilityGate ALL
     "-DLOADER_SOURCE=${LOADER_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifySunbeamsAvailabilityGate.cmake"
   COMMENT "Verifying exact FO4VR sunbeams availability contract"
-  VERBATIM)
-add_custom_target(VerifyNativeFogOwnership ALL
-  COMMAND "${CMAKE_COMMAND}"
-    "-DNATIVE_FOG_OWNERSHIP_SOURCE=${NATIVE_FOG_OWNERSHIP_SOURCE}"
-    "-DNATIVE_FOG_OWNERSHIP_HEADER=${NATIVE_FOG_OWNERSHIP_HEADER}"
-    "-DLOADER_SOURCE=${LOADER_SOURCE}"
-    "-DSUNBEAMS_OWNED_RENDERER_SOURCE=${SUNBEAMS_OWNED_RENDERER_SOURCE}"
-    -P "${ROOT_DIR}/cmake/VerifyNativeFogOwnership.cmake"
-  COMMENT "Verifying native fog ownership contract"
   VERBATIM)
 add_custom_target(VerifyD3D11Bootstrap ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -542,8 +520,6 @@ add_library(${PROJECT_NAME} SHARED
   "${GODRAYS_POLICY_HEADER}"
   "${SUNBEAMS_GATE_SOURCE}"
   "${SUNBEAMS_GATE_HEADER}"
-  "${NATIVE_FOG_OWNERSHIP_SOURCE}"
-  "${NATIVE_FOG_OWNERSHIP_HEADER}"
   "${D3D11_BOOTSTRAP_SOURCE}"
   "${SOURCE_DIR}/render/D3D11Bootstrap.h"
   "${SOURCE_DIR}/render/D3D11StateGuard.cpp"
@@ -602,7 +578,6 @@ add_library(${PROJECT_NAME} SHARED
 add_dependencies(${PROJECT_NAME}
   VerifyFo4VrLoader
   VerifySunbeamsAvailabilityGate
-  VerifyNativeFogOwnership
   VerifyD3D11Bootstrap
   VerifyDepthResourceDiagnostic
   VerifyGodraysDataDiagnostic

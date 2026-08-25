@@ -85,6 +85,7 @@ struct PixelOutput
 };
 
 static const uint OpticalSampleCount = 64u;
+static const float IsotropicPhase = 0.0795774715f;
 
 bool finiteValue(float value)
 {
@@ -323,12 +324,12 @@ float3 mediumExtinction()
 
 float3 mediumScattering()
 {
-    // Fallout exposes forward and backward anisotropy but no independent
-    // phase-contribution control. OpenShaders defaults that contribution to
-    // zero, which preserves shaft energy without creating a gaze lobe.
+    // The standalone renderer has no engine-authored phase-contribution
+    // control. Use an isotropic phase so energy is spread uniformly without
+    // the false forward lobe produced by the raw GFSDK anisotropy values.
     return max(
         AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
-        0.0f.xxx);
+        0.0f.xxx) * IsotropicPhase;
 }
 
 float3 directionalLightColor()
@@ -807,17 +808,6 @@ cbuffer ImageSpaceConstants : register(b0)
     float4 GlareColor;
 };
 
-cbuffer WorldVolume : register(b1)
-{
-    float4 CascadeData;
-    float4 SunDirection;
-    float4 VolumeData;
-    float4 AirScatter;
-    float4 ForwardScatter;
-    float4 BackScatter;
-    float4 MediumData;
-};
-
 Texture2D<float4> FilteredAtmosphere : register(t0);
 Texture2D<float> ReceiverDepth : register(t1);
 Texture2D<float> FullDepth : register(t2);
@@ -895,18 +885,11 @@ float4 main(PixelInput input) : SV_Target0
     }
     const float4 atmosphere = weightSum > 1.0e-6f ?
         weightedAtmosphere / weightSum : 0.0f.xxxx;
-    const float3 totalExtinction = max(
-        AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
-        1.0e-7f.xxx);
-    const float referenceExtinction = max(MediumData.w, 1.0e-7f);
-    const float3 transmittance = exp(
-        -max(atmosphere.a, 0.0f) *
-            totalExtinction / referenceExtinction);
     const float3 scene = max(
         SceneColor.Load(int3(fullCoordinate, 0)),
         0.0f.xxx);
     const float3 composed =
-        scene * saturate(transmittance) +
+        scene +
         max(atmosphere.rgb, 0.0f.xxx);
     return float4(composed, 1.0f);
 }

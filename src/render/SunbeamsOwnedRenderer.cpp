@@ -8,7 +8,6 @@
 #include "render/StereoCamera.h"
 #include "render/SunbeamsFroxelVolume.h"
 #include "render/SunbeamsOwnedShaders.h"
-#include "runtime/NativeFogOwnership.h"
 #include "support/Logger.h"
 
 #include <algorithm>
@@ -752,7 +751,7 @@ namespace godrays::render
             state.froxelVolume.snapshot().shadersReady;
         if (state.shadersReady) {
             logging::info(
-                "Prepared full atmosphere pipeline: weather-driven RGB scattering and extinction, packed-stereo 640x192x96 froxel integration blended with a {}-weight half-resolution 64-sample detailed DFLight integration, stereo temporal rejection, bilateral filtering, and transmittance-aware HDR composition.",
+                "Prepared separated volumetric-lighting pipeline: phase-neutral isotropic RGB scattering, packed-stereo 640x192x96 froxel integration blended with a {}-weight half-resolution 64-sample detailed DFLight integration, stereo temporal rejection, bilateral filtering, and engine-fog-preserving HDR composition.",
                 detailedShaftWeight);
         }
         return state.shadersReady;
@@ -1046,24 +1045,6 @@ namespace godrays::render
         ID3D11ShaderResourceView* filteredAtmosphereSource =
             state.atmosphereSourceA.Get();
 
-        const auto nativeFog =
-            runtime::nativeFogOwnershipSnapshot();
-        if (!nativeFog.started) {
-            state.lastResult = E_UNEXPECTED;
-            failures.fetch_add(1, std::memory_order_relaxed);
-            return;
-        }
-        if (!nativeFog.customAtmosphereEnabled) {
-            runtime::setCustomAtmosphereEnabled(true);
-            if (nativeFog.originalFogEnabled) {
-                // Keep this qualified frame engine-owned. Every custom
-                // atmosphere stage has completed successfully, so the next
-                // frame can replace native fog without double composition.
-                state.lastResult = S_FALSE;
-                return;
-            }
-        }
-
         bindFullscreenState(
             state,
             context,
@@ -1083,14 +1064,8 @@ namespace godrays::render
             0,
             static_cast<UINT>(compositeInputs.size()),
             compositeInputs.data());
-        std::array<ID3D11Buffer*, 2> compositeConstants{
-            constants[0].Get(),
-            constants[1].Get()
-        };
-        context->PSSetConstantBuffers(
-            0,
-            static_cast<UINT>(compositeConstants.size()),
-            compositeConstants.data());
+        auto* imageSpaceConstants = constants[0].Get();
+        context->PSSetConstantBuffers(0, 1, &imageSpaceConstants);
         context->Draw(3, 0);
 
         constexpr std::array<ID3D11ShaderResourceView*, 4> nullInputs{};
@@ -1108,7 +1083,7 @@ namespace godrays::render
                 std::memory_order_acq_rel)) {
             const auto froxel = state.froxelVolume.snapshot();
             logging::info(
-                "Issued first full atmosphere frame: output={}x{}, atmosphere={}x{}/RGBA16F, froxel={}x{}x{}/format{}, volumeDispatches={}, detailSamples=64, detailWeight={}, sampling=equal-extinction-8-phase-neutral, shadows=DFLight-cascade, filters=temporal+bilateral, composite=scene-times-transmittance-plus-inscattering, frame={}, temporalFrames={}, historyValid={}.",
+                "Issued first separated volumetric-lighting frame: output={}x{}, atmosphere={}x{}/RGBA16F, froxel={}x{}x{}/format{}, volumeDispatches={}, detailSamples=64, detailWeight={}, sampling=equal-extinction-8-isotropic, shadows=DFLight-cascade, filters=temporal+bilateral, composite=engine-fogged-scene-plus-inscattering, frame={}, temporalFrames={}, historyValid={}.",
                 state.fullWidth,
                 state.fullHeight,
                 state.halfWidth,

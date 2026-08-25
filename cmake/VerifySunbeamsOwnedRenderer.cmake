@@ -58,7 +58,7 @@ function(godrays_verify_sunbeams_owned_renderer
       "halfWidth % 2u != 0"
       "PSGetShaderResources("
       "PSGetConstantBuffers("
-      "Issued first full atmosphere frame")
+      "Issued first separated volumetric-lighting frame")
     string(FIND "${renderer_source}"
       "${required_renderer_text}" found_at)
     if(found_at EQUAL -1)
@@ -80,6 +80,7 @@ function(godrays_verify_sunbeams_owned_renderer
       "detailWeight"
       "mediumExtinction()"
       "mediumScattering()"
+      "IsotropicPhase = 0.0795774715f"
       "AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb"
       "accumulatedOpticalDepth"
       "Texture2DArray<float> DirectionalShadow"
@@ -100,7 +101,7 @@ function(godrays_verify_sunbeams_owned_renderer
       "relativeDifference"
       "cbuffer ImageSpaceConstants : register(b0)"
       "Texture2D<float3> SceneColor : register(t3)"
-      "scene * saturate(transmittance)"
+      "scene +"
       "max(atmosphere.rgb, 0.0f.xxx)")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
@@ -114,7 +115,9 @@ function(godrays_verify_sunbeams_owned_renderer
       "fullWidth / 2u"
       "D3D11_BLEND_ONE"
       "ClearAirSuppression"
-      "suppressUniformClearAir")
+      "suppressUniformClearAir"
+      "scene * saturate(transmittance)"
+      "cbuffer WorldVolume : register(b1)")
     string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

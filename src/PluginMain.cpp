@@ -18,7 +18,6 @@
 #include "render/StereoDiagnosticCompositor.h"
 #include "render/StereoSubmission.h"
 #include "runtime/SunbeamsAvailabilityGate.h"
-#include "runtime/NativeFogOwnership.h"
 #include "support/Logger.h"
 
 extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData F4SEPlugin_Version = []() noexcept {
@@ -59,8 +58,6 @@ namespace
     {
         const auto sunbeams =
             godrays::runtime::sunbeamsAvailabilitySnapshot();
-        const auto nativeFog =
-            godrays::runtime::nativeFogOwnershipSnapshot();
         const auto bootstrap = godrays::render::d3d11BootstrapSnapshot();
         const auto submission =
             godrays::render::stereoSubmissionSnapshot();
@@ -113,14 +110,6 @@ namespace
             sunbeams.applications,
             sunbeams.acceptedReloads,
             sunbeams.rejectedReloads);
-        godrays::logging::info(
-            "Native fog ownership snapshot [{}]: started={}, customAtmosphere={}, original={}, current={}, applications={}.",
-            trigger ? trigger : "unknown",
-            nativeFog.started,
-            nativeFog.customAtmosphereEnabled,
-            nativeFog.originalFogEnabled,
-            nativeFog.currentFogEnabled,
-            nativeFog.applications);
         godrays::logging::info(
             "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}.",
             trigger ? trigger : "unknown",
@@ -837,21 +826,8 @@ namespace
             godrays::runtime::refreshSunbeamsAvailabilityGate();
             const auto sunbeams =
                 godrays::runtime::sunbeamsAvailabilitySnapshot();
-            bool nativeFogReady{};
-            if (sunbeams.godraysRequested) {
-                const auto nativeFog =
-                    godrays::runtime::nativeFogOwnershipSnapshot();
-                nativeFogReady = nativeFog.started ||
-                    godrays::runtime::startNativeFogOwnership(false);
-                if (!nativeFogReady) {
-                    godrays::logging::critical(
-                        "Native fog ownership is unavailable after game-data initialization; the custom atmosphere remains disabled.");
-                }
-            } else {
-                godrays::runtime::setCustomAtmosphereEnabled(false);
-            }
             godrays::render::setSunbeamsOwnedRendererEnabled(
-                sunbeams.godraysRequested && nativeFogReady);
+                sunbeams.godraysRequested);
             (void)godrays::render::prepareShadowResourceDiagnostic();
         }
 

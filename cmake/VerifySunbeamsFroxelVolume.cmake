@@ -80,6 +80,7 @@ function(godrays_verify_sunbeams_froxel_volume
       "SamplerComparisonState ShadowComparison"
       "DirectionalShadow.SampleCmpLevelZero("
       "sampleNativeWorldShadow("
+      "IsotropicPhase = 0.0795774715f"
       "AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb"
       "[numthreads(8, 8, 1)]"
       "accumulatedLighting"
@@ -127,7 +128,7 @@ function(godrays_verify_sunbeams_froxel_volume
     "computeConstantBufferSlots = 6" compute_constant_slots)
   if(compute_constant_slots EQUAL -1)
     message(FATAL_ERROR
-      "Full atmosphere no longer preserves all six compute constant buffers")
+      "Volumetric lighting no longer preserves all six compute constant buffers")
   endif()
 
   foreach(forbidden_text IN ITEMS
