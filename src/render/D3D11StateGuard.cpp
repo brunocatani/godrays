@@ -63,6 +63,11 @@ namespace godrays::render
             domainShader_.GetAddressOf(),
             domainClasses_.data(),
             &domainClassCount_);
+        computeClassCount_ = static_cast<UINT>(computeClasses_.size());
+        context_->CSGetShader(
+            computeShader_.GetAddressOf(),
+            computeClasses_.data(),
+            &computeClassCount_);
         context_->PSGetShaderResources(
             0,
             pixelResourceSlots,
@@ -75,6 +80,22 @@ namespace godrays::render
             0,
             pixelConstantBufferSlots,
             pixelConstantBuffers_.data());
+        context_->CSGetShaderResources(
+            0,
+            computeResourceSlots,
+            computeResources_.data());
+        context_->CSGetSamplers(
+            0,
+            computeSamplerSlots,
+            computeSamplers_.data());
+        context_->CSGetConstantBuffers(
+            0,
+            computeConstantBufferSlots,
+            computeConstantBuffers_.data());
+        context_->CSGetUnorderedAccessViews(
+            0,
+            computeUnorderedAccessSlots,
+            computeUnorderedAccessViews_.data());
 
         context_->OMGetBlendState(
             blendState_.GetAddressOf(),
@@ -123,6 +144,10 @@ namespace godrays::render
             domainShader_.Get(),
             domainClasses_.data(),
             domainClassCount_);
+        context_->CSSetShader(
+            computeShader_.Get(),
+            computeClasses_.data(),
+            computeClassCount_);
         context_->PSSetShaderResources(
             0,
             pixelResourceSlots,
@@ -135,6 +160,23 @@ namespace godrays::render
             0,
             pixelConstantBufferSlots,
             pixelConstantBuffers_.data());
+        context_->CSSetUnorderedAccessViews(
+            0,
+            computeUnorderedAccessSlots,
+            computeUnorderedAccessViews_.data(),
+            nullptr);
+        context_->CSSetShaderResources(
+            0,
+            computeResourceSlots,
+            computeResources_.data());
+        context_->CSSetSamplers(
+            0,
+            computeSamplerSlots,
+            computeSamplers_.data());
+        context_->CSSetConstantBuffers(
+            0,
+            computeConstantBufferSlots,
+            computeConstantBuffers_.data());
         context_->OMSetBlendState(
             blendState_.Get(),
             blendFactor_,
@@ -174,10 +216,35 @@ namespace godrays::render
                 constantBuffer = nullptr;
             }
         }
+        for (auto*& resource : computeResources_) {
+            if (resource) {
+                resource->Release();
+                resource = nullptr;
+            }
+        }
+        for (auto*& sampler : computeSamplers_) {
+            if (sampler) {
+                sampler->Release();
+                sampler = nullptr;
+            }
+        }
+        for (auto*& constantBuffer : computeConstantBuffers_) {
+            if (constantBuffer) {
+                constantBuffer->Release();
+                constantBuffer = nullptr;
+            }
+        }
+        for (auto*& unorderedAccessView : computeUnorderedAccessViews_) {
+            if (unorderedAccessView) {
+                unorderedAccessView->Release();
+                unorderedAccessView = nullptr;
+            }
+        }
         releaseClassInstances(vertexClasses_, vertexClassCount_);
         releaseClassInstances(pixelClasses_, pixelClassCount_);
         releaseClassInstances(geometryClasses_, geometryClassCount_);
         releaseClassInstances(hullClasses_, hullClassCount_);
         releaseClassInstances(domainClasses_, domainClassCount_);
+        releaseClassInstances(computeClasses_, computeClassCount_);
     }
 }

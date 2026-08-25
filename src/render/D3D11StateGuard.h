@@ -26,6 +26,10 @@ namespace godrays::render
         // contiguous range so no engine constant-buffer binding leaks across
         // the submitted-atlas draw.
         static constexpr UINT pixelConstantBufferSlots = 13;
+        static constexpr UINT computeResourceSlots = 1;
+        static constexpr UINT computeSamplerSlots = 1;
+        static constexpr UINT computeConstantBufferSlots = 5;
+        static constexpr UINT computeUnorderedAccessSlots = 1;
 
         ID3D11DeviceContext* context_{};
         std::array<
@@ -58,6 +62,10 @@ namespace godrays::render
         UINT geometryClassCount_{};
         UINT hullClassCount_{};
         UINT domainClassCount_{};
+        Microsoft::WRL::ComPtr<ID3D11ComputeShader> computeShader_;
+        std::array<ID3D11ClassInstance*, maximumClassInstances>
+            computeClasses_{};
+        UINT computeClassCount_{};
 
         std::array<ID3D11ShaderResourceView*, pixelResourceSlots>
             pixelResources_{};
@@ -65,6 +73,16 @@ namespace godrays::render
             pixelSamplers_{};
         std::array<ID3D11Buffer*, pixelConstantBufferSlots>
             pixelConstantBuffers_{};
+        std::array<ID3D11ShaderResourceView*, computeResourceSlots>
+            computeResources_{};
+        std::array<ID3D11SamplerState*, computeSamplerSlots>
+            computeSamplers_{};
+        std::array<ID3D11Buffer*, computeConstantBufferSlots>
+            computeConstantBuffers_{};
+        std::array<
+            ID3D11UnorderedAccessView*,
+            computeUnorderedAccessSlots>
+            computeUnorderedAccessViews_{};
 
         Microsoft::WRL::ComPtr<ID3D11BlendState> blendState_;
         FLOAT blendFactor_[4]{};

@@ -41,6 +41,9 @@ function(godrays_verify_sunbeams_owned_renderer
       "state.temporalShader.Get()"
       "state.compositeShader.Get()"
       "state.samplingConstants.Get()"
+      "state.froxelVolume.dispatch("
+      "state.froxelVolume.applyShader()"
+      "state.froxelVolume.integratedVolumeSource()"
       "state.historyGlareTargets[writeIndex].Get()"
       "state.historyDepthTargets[writeIndex].Get()"
       "captureStereoCameraSnapshot()"
@@ -52,7 +55,7 @@ function(godrays_verify_sunbeams_owned_renderer
       "halfWidth % 2u != 0"
       "PSGetShaderResources("
       "PSGetConstantBuffers("
-      "Issued first owned Godrays frame")
+      "Issued first full volumetric frame")
     string(FIND "${renderer_source}"
       "${required_renderer_text}" found_at)
     if(found_at EQUAL -1)
@@ -62,19 +65,6 @@ function(godrays_verify_sunbeams_owned_renderer
   endforeach()
 
   foreach(required_shader_text IN ITEMS
-      "OpticalSampleCount = 64u"
-      "terminalTransmittance"
-      "worldDirectionNoise("
-      "float intervalJitter(float3 worldDirection"
-      "SamplingParameters.x"
-      "startTransmittance - endTransmittance"
-      "out bool inBounds"
-      "shadowTexelSize * 16.0f"
-      "lerp(1.0f, visibility, edgeCoverage)"
-      "!firstInBounds && !secondRequested"
-      "!firstInBounds && !secondInBounds"
-      "SamplerComparisonState ShadowComparison"
-      "DirectionalShadow.SampleCmpLevelZero("
       "float glare : SV_Target0"
       "float receiverDepth : SV_Target1"
       "BLUR_HORIZONTAL"
@@ -91,7 +81,9 @@ function(godrays_verify_sunbeams_owned_renderer
       "previousDepth >= SkyDepthThreshold"
       "input.position.xy * 0.5f - 0.5f"
       "relativeDifference"
-      "return float4(glare.xxx, 0.0f)")
+      "cbuffer ImageSpaceConstants : register(b0)"
+      "const float3 volumeColor = max(GlareColor.xyz, 0.0f)"
+      "glare * volumeColor * volumeIntensity")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -102,12 +94,11 @@ function(godrays_verify_sunbeams_owned_renderer
   foreach(forbidden_shader_text IN ITEMS
       "dimensions.x / 2"
       "fullWidth / 2u"
-      "float intervalJitter(float2 pixelPosition"
-      "normalized * normalized * VolumeData.x")
+      "inline constexpr char raymarch[]")
     string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
-        "Owned Godrays shader regression: integer division '${forbidden_shader_text}' emits strict-compile warning X3556")
+        "Owned volumetric post shader regression: forbidden implementation '${forbidden_shader_text}' is present")
     endif()
   endforeach()
 

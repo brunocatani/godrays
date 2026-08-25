@@ -23,6 +23,11 @@ namespace godrays::render
         std::uint32_t fullHeight{};
         std::uint32_t halfWidth{};
         std::uint32_t halfHeight{};
+        std::uint32_t froxelWidth{};
+        std::uint32_t froxelHeight{};
+        std::uint32_t froxelDepth{};
+        std::uint32_t froxelFormat{};
+        std::uint64_t froxelDispatches{};
     };
 
     [[nodiscard]] bool prepareSunbeamsOwnedRenderer() noexcept;

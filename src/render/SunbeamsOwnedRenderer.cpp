@@ -6,6 +6,7 @@
 #include "render/D3D11StateGuard.h"
 #include "render/ShadowResourceDiagnostic.h"
 #include "render/StereoCamera.h"
+#include "render/SunbeamsFroxelVolume.h"
 #include "render/SunbeamsOwnedShaders.h"
 #include "support/Logger.h"
 
@@ -56,14 +57,12 @@ namespace godrays::render
         {
             std::mutex mutex;
             ComPtr<ID3DBlob> vertexBytecode;
-            ComPtr<ID3DBlob> raymarchBytecode;
             ComPtr<ID3DBlob> blurHorizontalBytecode;
             ComPtr<ID3DBlob> blurVerticalBytecode;
             ComPtr<ID3DBlob> temporalBytecode;
             ComPtr<ID3DBlob> compositeBytecode;
             ComPtr<ID3D11Device> device;
             ComPtr<ID3D11VertexShader> vertexShader;
-            ComPtr<ID3D11PixelShader> raymarchShader;
             ComPtr<ID3D11PixelShader> blurHorizontalShader;
             ComPtr<ID3D11PixelShader> blurVerticalShader;
             ComPtr<ID3D11PixelShader> temporalShader;
@@ -93,6 +92,7 @@ namespace godrays::render
             ComPtr<ID3D11BlendState> additiveBlendState;
             ComPtr<ID3D11DepthStencilState> depthState;
             ComPtr<ID3D11RasterizerState> rasterState;
+            SunbeamsFroxelVolume froxelVolume;
             bool preparationAttempted{};
             bool shadersReady{};
             bool resourcesReady{};
@@ -170,6 +170,7 @@ namespace godrays::render
             state.receiverDepthTexture.Reset();
             state.receiverDepthSource.Reset();
             state.receiverDepthTarget.Reset();
+            state.froxelVolume.releaseSizeDependentResources();
             for (auto& texture : state.historyGlareTextures) {
                 texture.Reset();
             }
@@ -245,13 +246,14 @@ namespace godrays::render
                 state.lastResult = E_NOINTERFACE;
                 return false;
             }
-            if (state.vertexShader && state.raymarchShader &&
+            if (state.vertexShader &&
                 state.blurHorizontalShader && state.blurVerticalShader &&
                 state.temporalShader && state.compositeShader &&
                 state.temporalConstants && state.samplingConstants &&
                 state.historySampler &&
                 state.additiveBlendState &&
-                state.depthState && state.rasterState) {
+                state.depthState && state.rasterState &&
+                state.froxelVolume.snapshot().deviceReady) {
                 return true;
             }
             if (!device || !state.shadersReady) {
@@ -264,13 +266,6 @@ namespace godrays::render
                 state.vertexBytecode->GetBufferSize(),
                 nullptr,
                 state.vertexShader.ReleaseAndGetAddressOf());
-            if (SUCCEEDED(result)) {
-                result = device->CreatePixelShader(
-                    state.raymarchBytecode->GetBufferPointer(),
-                    state.raymarchBytecode->GetBufferSize(),
-                    nullptr,
-                    state.raymarchShader.ReleaseAndGetAddressOf());
-            }
             if (SUCCEEDED(result)) {
                 result = device->CreatePixelShader(
                     state.blurHorizontalBytecode->GetBufferPointer(),
@@ -374,10 +369,15 @@ namespace godrays::render
                     &raster,
                     state.rasterState.ReleaseAndGetAddressOf());
             }
+            if (SUCCEEDED(result) &&
+                !state.froxelVolume.initializeDevice(device)) {
+                result = static_cast<HRESULT>(
+                    state.froxelVolume.snapshot().lastResult);
+            }
 
             state.lastResult = result;
             if (FAILED(result) || !state.vertexShader ||
-                !state.raymarchShader || !state.blurHorizontalShader ||
+                !state.blurHorizontalShader ||
                 !state.blurVerticalShader || !state.temporalShader ||
                 !state.compositeShader || !state.temporalConstants ||
                 !state.samplingConstants || !state.historySampler ||
@@ -460,6 +460,11 @@ namespace godrays::render
                         state.historyDepthTargets[index]);
                 }
             }
+            if (SUCCEEDED(result) &&
+                !state.froxelVolume.initializeResources()) {
+                result = static_cast<HRESULT>(
+                    state.froxelVolume.snapshot().lastResult);
+            }
             state.lastResult = result;
             state.resourcesReady = SUCCEEDED(result) &&
                 state.glareSourceA && state.glareTargetA &&
@@ -472,7 +477,8 @@ namespace godrays::render
                 state.historyDepthSources[0] &&
                 state.historyDepthTargets[0] &&
                 state.historyDepthSources[1] &&
-                state.historyDepthTargets[1];
+                state.historyDepthTargets[1] &&
+                state.froxelVolume.snapshot().resourcesReady;
             if (!state.resourcesReady) {
                 releaseSizeDependentResources(state);
                 return false;
@@ -581,8 +587,9 @@ namespace godrays::render
                 0.875F
             };
             SamplingConstants values{};
-            values.parameters[0] = temporalPhases[
-                state.samplingFrames & 7u];
+            const auto phaseIndex = state.samplingFrames & 7u;
+            values.parameters[0] = temporalPhases[phaseIndex];
+            values.parameters[1] = static_cast<float>(phaseIndex);
 
             D3D11_MAPPED_SUBRESOURCE mapped{};
             const auto result = context->Map(
@@ -665,14 +672,6 @@ namespace godrays::render
             "vs_5_0",
             nullptr,
             state.vertexBytecode);
-        if (SUCCEEDED(result)) {
-            result = compileShader(
-                sunbeams_owned_shaders::raymarch,
-                "FO4VRGodraysOwnedRaymarchPS",
-                "ps_5_0",
-                nullptr,
-                state.raymarchBytecode);
-        }
         constexpr D3D_SHADER_MACRO horizontalMacros[]{
             { "BLUR_HORIZONTAL", "1" },
             { nullptr, nullptr }
@@ -713,15 +712,19 @@ namespace godrays::render
                 nullptr,
                 state.compositeBytecode);
         }
+        if (SUCCEEDED(result) && !state.froxelVolume.prepareShaders()) {
+            result = static_cast<HRESULT>(
+                state.froxelVolume.snapshot().lastResult);
+        }
         state.lastResult = result;
         state.shadersReady = SUCCEEDED(result) &&
-            state.vertexBytecode && state.raymarchBytecode &&
-            state.blurHorizontalBytecode &&
+            state.vertexBytecode && state.blurHorizontalBytecode &&
             state.blurVerticalBytecode && state.temporalBytecode &&
-            state.compositeBytecode;
+            state.compositeBytecode &&
+            state.froxelVolume.snapshot().shadersReady;
         if (state.shadersReady) {
             logging::info(
-                "Prepared owned Godrays pipeline: half-resolution 64-sample world-direction-stratified equal-extinction integration, cascade fallback with 16-texel coverage fade, stereo-seam-safe bilateral and sky-rejecting temporal filtering, and full-resolution additive composition.");
+                "Prepared full owned volumetric pipeline: packed-stereo 640x192x96 froxel generation, equal-extinction depth integration, DFLight object shadows, stereo temporal rejection, bilateral filtering, and colored HDR composition.");
         }
         return state.shadersReady;
     }
@@ -813,6 +816,21 @@ namespace godrays::render
 
         ScopedShadowResourceObservationSuppression suppression;
         D3D11StateGuard guard(context);
+        if (!state.froxelVolume.dispatch(
+                context,
+                inputs[1].Get(),
+                comparisonSampler.Get(),
+                constants[1].Get(),
+                constants[2].Get(),
+                constants[3].Get(),
+                constants[4].Get(),
+                state.samplingConstants.Get())) {
+            state.lastResult = static_cast<HRESULT>(
+                state.froxelVolume.snapshot().lastResult);
+            failures.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+
         bindFullscreenState(
             state,
             context,
@@ -821,69 +839,41 @@ namespace godrays::render
 
         constexpr float blendFactor[4]{};
         context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFu);
-        std::array<ID3D11RenderTargetView*, 2> raymarchTargets{
+        std::array<ID3D11RenderTargetView*, 2> applyTargets{
             state.glareTargetA.Get(),
             state.receiverDepthTarget.Get()
         };
         context->OMSetRenderTargets(
-            static_cast<UINT>(raymarchTargets.size()),
-            raymarchTargets.data(),
+            static_cast<UINT>(applyTargets.size()),
+            applyTargets.data(),
             nullptr);
-        context->PSSetShader(state.raymarchShader.Get(), nullptr, 0);
-        std::array<ID3D11ShaderResourceView*, 2> raymarchInputs{
+        context->PSSetShader(
+            state.froxelVolume.applyShader(),
+            nullptr,
+            0);
+        std::array<ID3D11ShaderResourceView*, 2> applyInputs{
             inputs[0].Get(),
-            inputs[1].Get()
+            state.froxelVolume.integratedVolumeSource()
         };
         context->PSSetShaderResources(
             0,
-            static_cast<UINT>(raymarchInputs.size()),
-            raymarchInputs.data());
-        auto* rawSampler = comparisonSampler.Get();
-        context->PSSetSamplers(0, 1, &rawSampler);
-        std::array<ID3D11Buffer*, 6> raymarchConstants{
-            constants[0].Get(),
+            static_cast<UINT>(applyInputs.size()),
+            applyInputs.data());
+        auto* rawVolumeSampler = state.historySampler.Get();
+        context->PSSetSamplers(0, 1, &rawVolumeSampler);
+        std::array<ID3D11Buffer*, 4> applyConstants{
             constants[1].Get(),
             constants[2].Get(),
             constants[3].Get(),
-            constants[4].Get(),
-            state.samplingConstants.Get()
+            constants[4].Get()
         };
         context->PSSetConstantBuffers(
             0,
-            static_cast<UINT>(raymarchConstants.size()),
-            raymarchConstants.data());
+            static_cast<UINT>(applyConstants.size()),
+            applyConstants.data());
         context->Draw(3, 0);
 
-        auto* blurTarget = state.glareTargetB.Get();
-        context->OMSetRenderTargets(1, &blurTarget, nullptr);
-        context->PSSetShader(
-            state.blurHorizontalShader.Get(),
-            nullptr,
-            0);
-        std::array<ID3D11ShaderResourceView*, 2> blurInputs{
-            state.glareSourceA.Get(),
-            state.receiverDepthSource.Get()
-        };
-        context->PSSetShaderResources(
-            0,
-            static_cast<UINT>(blurInputs.size()),
-            blurInputs.data());
-        context->Draw(3, 0);
-
-        blurTarget = state.glareTargetA.Get();
-        context->OMSetRenderTargets(1, &blurTarget, nullptr);
-        context->PSSetShader(
-            state.blurVerticalShader.Get(),
-            nullptr,
-            0);
-        blurInputs[0] = state.glareSourceB.Get();
-        context->PSSetShaderResources(
-            0,
-            static_cast<UINT>(blurInputs.size()),
-            blurInputs.data());
-        context->Draw(3, 0);
-
-        ID3D11ShaderResourceView* filteredGlareSource =
+        ID3D11ShaderResourceView* resolvedGlareSource =
             state.glareSourceA.Get();
         const auto historyWasValid = state.temporalHistoryValid;
         const auto historyUsable = historyWasValid &&
@@ -932,7 +922,7 @@ namespace godrays::render
                 temporalConstantBuffers.data());
             context->Draw(3, 0);
 
-            filteredGlareSource =
+            resolvedGlareSource =
                 state.historyGlareSources[writeIndex].Get();
             state.previousCamera = currentCamera;
             state.temporalHistoryValid = true;
@@ -960,6 +950,38 @@ namespace godrays::render
             state.previousCamera = {};
         }
 
+        auto* blurTarget = state.glareTargetB.Get();
+        context->OMSetRenderTargets(1, &blurTarget, nullptr);
+        context->PSSetShader(
+            state.blurHorizontalShader.Get(),
+            nullptr,
+            0);
+        std::array<ID3D11ShaderResourceView*, 2> blurInputs{
+            resolvedGlareSource,
+            state.receiverDepthSource.Get()
+        };
+        context->PSSetShaderResources(
+            0,
+            static_cast<UINT>(blurInputs.size()),
+            blurInputs.data());
+        context->Draw(3, 0);
+
+        blurTarget = state.glareTargetA.Get();
+        context->OMSetRenderTargets(1, &blurTarget, nullptr);
+        context->PSSetShader(
+            state.blurVerticalShader.Get(),
+            nullptr,
+            0);
+        blurInputs[0] = state.glareSourceB.Get();
+        context->PSSetShaderResources(
+            0,
+            static_cast<UINT>(blurInputs.size()),
+            blurInputs.data());
+        context->Draw(3, 0);
+
+        ID3D11ShaderResourceView* filteredGlareSource =
+            state.glareSourceA.Get();
+
         bindFullscreenState(
             state,
             context,
@@ -981,6 +1003,8 @@ namespace godrays::render
             0,
             static_cast<UINT>(compositeInputs.size()),
             compositeInputs.data());
+        auto* imageSpaceConstants = constants[0].Get();
+        context->PSSetConstantBuffers(0, 1, &imageSpaceConstants);
         context->Draw(3, 0);
 
         constexpr std::array<ID3D11ShaderResourceView*, 4> nullInputs{};
@@ -996,12 +1020,18 @@ namespace godrays::render
         if (!firstDrawReported.exchange(
                 true,
                 std::memory_order_acq_rel)) {
+            const auto froxel = state.froxelVolume.snapshot();
             logging::info(
-                "Issued first owned Godrays frame: full={}x{}, half={}x{}, opticalSamples=64, sampling=equal-extinction-8-phase-world-direction, shadows=cascade-fallback-coverage-fade, filters=bilateral-HV+temporal-reprojection-sky-rejection, composite=additive, frame={}, temporalFrames={}, historyValid={}.",
+                "Issued first full volumetric frame: output={}x{}, scalar={}x{}, froxel={}x{}x{}/format{}, volumeDispatches={}, sampling=equal-extinction-8-phase, shadows=DFLight-cascade, filters=temporal+bilateral, composite=colored-additive, frame={}, temporalFrames={}, historyValid={}.",
                 state.fullWidth,
                 state.fullHeight,
                 state.halfWidth,
                 state.halfHeight,
+                froxel.width,
+                froxel.height,
+                froxel.depth,
+                froxel.format,
+                froxel.dispatches,
                 completedDraws,
                 state.temporalFrames,
                 state.temporalHistoryValid);
@@ -1013,6 +1043,7 @@ namespace godrays::render
     {
         auto& state = runtime();
         std::scoped_lock lock(state.mutex);
+        const auto froxel = state.froxelVolume.snapshot();
         return {
             .preparationAttempted = state.preparationAttempted,
             .shadersReady = state.shadersReady,
@@ -1029,7 +1060,12 @@ namespace godrays::render
             .fullWidth = state.fullWidth,
             .fullHeight = state.fullHeight,
             .halfWidth = state.halfWidth,
-            .halfHeight = state.halfHeight
+            .halfHeight = state.halfHeight,
+            .froxelWidth = froxel.width,
+            .froxelHeight = froxel.height,
+            .froxelDepth = froxel.depth,
+            .froxelFormat = froxel.format,
+            .froxelDispatches = froxel.dispatches
         };
     }
 }

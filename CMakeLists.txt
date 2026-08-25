@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.17.124)
+set(VERSION 0.18.0)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -107,6 +107,12 @@ set(SUNBEAMS_OWNED_RENDERER_HEADER
   "${SOURCE_DIR}/render/SunbeamsOwnedRenderer.h")
 set(SUNBEAMS_OWNED_SHADER_SOURCE
   "${SOURCE_DIR}/render/SunbeamsOwnedShaders.h")
+set(SUNBEAMS_FROXEL_VOLUME_SOURCE
+  "${SOURCE_DIR}/render/SunbeamsFroxelVolume.cpp")
+set(SUNBEAMS_FROXEL_VOLUME_HEADER
+  "${SOURCE_DIR}/render/SunbeamsFroxelVolume.h")
+set(SUNBEAMS_FROXEL_SHADER_SOURCE
+  "${SOURCE_DIR}/render/SunbeamsFroxelShaders.h")
 set(DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER
   "${SOURCE_DIR}/render/DirectionalShadowProjectionModel.h")
 set(DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/DFLightShadowDiagnostic.cpp")
@@ -131,6 +137,7 @@ include("${ROOT_DIR}/cmake/VerifySunbeamsDrawDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsWorldFix.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsWorldVolume.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsOwnedRenderer.cmake")
+include("${ROOT_DIR}/cmake/VerifySunbeamsFroxelVolume.cmake")
 include("${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoCamera.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
@@ -213,6 +220,12 @@ godrays_verify_sunbeams_owned_renderer(
   "${SUNBEAMS_STEREO_SHADER_SOURCE}"
   "${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
   "${LOADER_SOURCE}")
+godrays_verify_sunbeams_froxel_volume(
+  "${SUNBEAMS_FROXEL_VOLUME_SOURCE}"
+  "${SUNBEAMS_FROXEL_VOLUME_HEADER}"
+  "${SUNBEAMS_FROXEL_SHADER_SOURCE}"
+  "${SUNBEAMS_OWNED_RENDERER_SOURCE}"
+  "${D3D11_STATE_GUARD_SOURCE}")
 godrays_verify_dflight_shadow_diagnostic(
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}")
 godrays_verify_stereo_camera(
@@ -262,6 +275,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${SUNBEAMS_OWNED_RENDERER_SOURCE}"
   "${SUNBEAMS_OWNED_RENDERER_HEADER}"
   "${SUNBEAMS_OWNED_SHADER_SOURCE}"
+  "${SUNBEAMS_FROXEL_VOLUME_SOURCE}"
+  "${SUNBEAMS_FROXEL_VOLUME_HEADER}"
+  "${SUNBEAMS_FROXEL_SHADER_SOURCE}"
   "${DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER}"
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
   "${STEREO_CAMERA_SOURCE}"
@@ -284,6 +300,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifySunbeamsWorldFix.cmake"
   "${ROOT_DIR}/cmake/VerifySunbeamsWorldVolume.cmake"
   "${ROOT_DIR}/cmake/VerifySunbeamsOwnedRenderer.cmake"
+  "${ROOT_DIR}/cmake/VerifySunbeamsFroxelVolume.cmake"
   "${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoCamera.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
@@ -456,7 +473,17 @@ add_custom_target(VerifySunbeamsOwnedRenderer ALL
     "-DSHADOW_RESOURCE_DIAGNOSTIC_SOURCE=${SHADOW_RESOURCE_DIAGNOSTIC_SOURCE}"
     "-DLOADER_SOURCE=${LOADER_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifySunbeamsOwnedRenderer.cmake"
-  COMMENT "Verifying owned filtered Godrays contract"
+  COMMENT "Verifying owned volumetric post pipeline contract"
+  VERBATIM)
+add_custom_target(VerifySunbeamsFroxelVolume ALL
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSUNBEAMS_FROXEL_VOLUME_SOURCE=${SUNBEAMS_FROXEL_VOLUME_SOURCE}"
+    "-DSUNBEAMS_FROXEL_VOLUME_HEADER=${SUNBEAMS_FROXEL_VOLUME_HEADER}"
+    "-DSUNBEAMS_FROXEL_SHADER_SOURCE=${SUNBEAMS_FROXEL_SHADER_SOURCE}"
+    "-DSUNBEAMS_OWNED_RENDERER_SOURCE=${SUNBEAMS_OWNED_RENDERER_SOURCE}"
+    "-DD3D11_STATE_GUARD_SOURCE=${D3D11_STATE_GUARD_SOURCE}"
+    -P "${ROOT_DIR}/cmake/VerifySunbeamsFroxelVolume.cmake"
+  COMMENT "Verifying full owned froxel volumetric contract"
   VERBATIM)
 add_custom_target(VerifyDFLightShadowDiagnostic ALL
   COMMAND "${CMAKE_COMMAND}"
@@ -529,6 +556,9 @@ add_library(${PROJECT_NAME} SHARED
   "${SUNBEAMS_OWNED_RENDERER_SOURCE}"
   "${SUNBEAMS_OWNED_RENDERER_HEADER}"
   "${SUNBEAMS_OWNED_SHADER_SOURCE}"
+  "${SUNBEAMS_FROXEL_VOLUME_SOURCE}"
+  "${SUNBEAMS_FROXEL_VOLUME_HEADER}"
+  "${SUNBEAMS_FROXEL_SHADER_SOURCE}"
   "${DIRECTIONAL_SHADOW_PROJECTION_MODEL_HEADER}"
   "${DFLIGHT_SHADOW_DIAGNOSTIC_SOURCE}"
   "${SOURCE_DIR}/render/DFLightShadowDiagnostic.h"
@@ -560,6 +590,7 @@ add_dependencies(${PROJECT_NAME}
   VerifySunbeamsWorldFix
   VerifySunbeamsWorldVolume
   VerifySunbeamsOwnedRenderer
+  VerifySunbeamsFroxelVolume
   VerifyDFLightShadowDiagnostic
   VerifyStereoCamera
   VerifyStereoDiagnostic
