@@ -41,7 +41,6 @@ function(godrays_verify_sunbeams_froxel_volume
   foreach(required_source_text IN ITEMS
       "FO4VRGodraysFroxelGenerateCS"
       "FO4VRGodraysFroxelIntegrateCS"
-      "FO4VRGodraysFroxelApplyPS"
       "D3DCOMPILE_WARNINGS_ARE_ERRORS"
       "D3D11_FORMAT_SUPPORT_TEXTURE3D"
       "D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW"
@@ -77,13 +76,7 @@ function(godrays_verify_sunbeams_froxel_volume
       "sampleNativeWorldShadow("
       "sourceAlignment * sourceAlignment"
       "[numthreads(8, 8, 1)]"
-      "accumulatedDensity += max(DensityVolume[coordinate], 0.0f)"
-      "Texture3D<float> IntegratedVolume"
-      "opticalFraction"
-      "opticalFraction - sliceTexel * 0.5f"
-      "clamp(input.uv.x, eyeMinimumX, eyeMaximumX)"
-      "float glare : SV_Target0"
-      "float receiverDepth : SV_Target1")
+      "accumulatedDensity += max(DensityVolume[coordinate], 0.0f)")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -97,7 +90,7 @@ function(godrays_verify_sunbeams_froxel_volume
       "state.froxelVolume.initializeDevice(device)"
       "state.froxelVolume.initializeResources()"
       "state.froxelVolume.dispatch("
-      "state.froxelVolume.applyShader()"
+      "state.hybridRaymarchShader.Get()"
       "state.froxelVolume.integratedVolumeSource()")
     string(FIND "${renderer_source}" "${required_renderer_text}" found_at)
     if(found_at EQUAL -1)
@@ -124,7 +117,8 @@ function(godrays_verify_sunbeams_froxel_volume
   foreach(forbidden_text IN ITEMS
       "state.raymarchShader"
       "sunbeams_owned_shaders::raymarch"
-      "OpticalSampleCount = 64u")
+      "sunbeams_froxel_shaders::apply"
+      "applyShader()")
     string(FIND "${renderer_source}\n${shader_source}"
       "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)

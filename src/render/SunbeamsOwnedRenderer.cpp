@@ -34,6 +34,7 @@ namespace godrays::render
         constexpr float temporalDepthRejectStart = 0.001F;
         constexpr float temporalDepthRejectEnd = 0.01F;
         constexpr float temporalTeleportDistance = 256.0F;
+        constexpr float detailedShaftWeight = 0.875F;
 
         struct alignas(16) TemporalConstants final
         {
@@ -57,12 +58,14 @@ namespace godrays::render
         {
             std::mutex mutex;
             ComPtr<ID3DBlob> vertexBytecode;
+            ComPtr<ID3DBlob> hybridRaymarchBytecode;
             ComPtr<ID3DBlob> blurHorizontalBytecode;
             ComPtr<ID3DBlob> blurVerticalBytecode;
             ComPtr<ID3DBlob> temporalBytecode;
             ComPtr<ID3DBlob> compositeBytecode;
             ComPtr<ID3D11Device> device;
             ComPtr<ID3D11VertexShader> vertexShader;
+            ComPtr<ID3D11PixelShader> hybridRaymarchShader;
             ComPtr<ID3D11PixelShader> blurHorizontalShader;
             ComPtr<ID3D11PixelShader> blurVerticalShader;
             ComPtr<ID3D11PixelShader> temporalShader;
@@ -246,7 +249,7 @@ namespace godrays::render
                 state.lastResult = E_NOINTERFACE;
                 return false;
             }
-            if (state.vertexShader &&
+            if (state.vertexShader && state.hybridRaymarchShader &&
                 state.blurHorizontalShader && state.blurVerticalShader &&
                 state.temporalShader && state.compositeShader &&
                 state.temporalConstants && state.samplingConstants &&
@@ -266,6 +269,13 @@ namespace godrays::render
                 state.vertexBytecode->GetBufferSize(),
                 nullptr,
                 state.vertexShader.ReleaseAndGetAddressOf());
+            if (SUCCEEDED(result)) {
+                result = device->CreatePixelShader(
+                    state.hybridRaymarchBytecode->GetBufferPointer(),
+                    state.hybridRaymarchBytecode->GetBufferSize(),
+                    nullptr,
+                    state.hybridRaymarchShader.ReleaseAndGetAddressOf());
+            }
             if (SUCCEEDED(result)) {
                 result = device->CreatePixelShader(
                     state.blurHorizontalBytecode->GetBufferPointer(),
@@ -377,6 +387,7 @@ namespace godrays::render
 
             state.lastResult = result;
             if (FAILED(result) || !state.vertexShader ||
+                !state.hybridRaymarchShader ||
                 !state.blurHorizontalShader ||
                 !state.blurVerticalShader || !state.temporalShader ||
                 !state.compositeShader || !state.temporalConstants ||
@@ -590,6 +601,7 @@ namespace godrays::render
             const auto phaseIndex = state.samplingFrames & 7u;
             values.parameters[0] = temporalPhases[phaseIndex];
             values.parameters[1] = static_cast<float>(phaseIndex);
+            values.parameters[2] = detailedShaftWeight;
 
             D3D11_MAPPED_SUBRESOURCE mapped{};
             const auto result = context->Map(
@@ -672,6 +684,14 @@ namespace godrays::render
             "vs_5_0",
             nullptr,
             state.vertexBytecode);
+        if (SUCCEEDED(result)) {
+            result = compileShader(
+                sunbeams_owned_shaders::hybridRaymarch,
+                "FO4VRGodraysOwnedHybridRaymarchPS",
+                "ps_5_0",
+                nullptr,
+                state.hybridRaymarchBytecode);
+        }
         constexpr D3D_SHADER_MACRO horizontalMacros[]{
             { "BLUR_HORIZONTAL", "1" },
             { nullptr, nullptr }
@@ -718,13 +738,15 @@ namespace godrays::render
         }
         state.lastResult = result;
         state.shadersReady = SUCCEEDED(result) &&
-            state.vertexBytecode && state.blurHorizontalBytecode &&
+            state.vertexBytecode && state.hybridRaymarchBytecode &&
+            state.blurHorizontalBytecode &&
             state.blurVerticalBytecode && state.temporalBytecode &&
             state.compositeBytecode &&
             state.froxelVolume.snapshot().shadersReady;
         if (state.shadersReady) {
             logging::info(
-                "Prepared full owned volumetric pipeline: packed-stereo 640x192x96 froxel generation, equal-extinction depth integration, DFLight object shadows, stereo temporal rejection, bilateral filtering, and colored HDR composition.");
+                "Prepared hybrid Godrays pipeline: packed-stereo 640x192x96 broad froxel volume blended with a {}-weight half-resolution 64-sample detailed DFLight integration, stereo temporal rejection, bilateral filtering, and colored HDR composition.",
+                detailedShaftWeight);
         }
         return state.shadersReady;
     }
@@ -839,38 +861,43 @@ namespace godrays::render
 
         constexpr float blendFactor[4]{};
         context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFu);
-        std::array<ID3D11RenderTargetView*, 2> applyTargets{
+        std::array<ID3D11RenderTargetView*, 2> hybridTargets{
             state.glareTargetA.Get(),
             state.receiverDepthTarget.Get()
         };
         context->OMSetRenderTargets(
-            static_cast<UINT>(applyTargets.size()),
-            applyTargets.data(),
+            static_cast<UINT>(hybridTargets.size()),
+            hybridTargets.data(),
             nullptr);
-        context->PSSetShader(
-            state.froxelVolume.applyShader(),
-            nullptr,
-            0);
-        std::array<ID3D11ShaderResourceView*, 2> applyInputs{
+        context->PSSetShader(state.hybridRaymarchShader.Get(), nullptr, 0);
+        std::array<ID3D11ShaderResourceView*, 3> hybridInputs{
             inputs[0].Get(),
+            inputs[1].Get(),
             state.froxelVolume.integratedVolumeSource()
         };
         context->PSSetShaderResources(
             0,
-            static_cast<UINT>(applyInputs.size()),
-            applyInputs.data());
-        auto* rawVolumeSampler = state.historySampler.Get();
-        context->PSSetSamplers(0, 1, &rawVolumeSampler);
-        std::array<ID3D11Buffer*, 4> applyConstants{
+            static_cast<UINT>(hybridInputs.size()),
+            hybridInputs.data());
+        std::array<ID3D11SamplerState*, 2> hybridSamplers{
+            comparisonSampler.Get(),
+            state.historySampler.Get()
+        };
+        context->PSSetSamplers(
+            0,
+            static_cast<UINT>(hybridSamplers.size()),
+            hybridSamplers.data());
+        std::array<ID3D11Buffer*, 5> hybridConstants{
             constants[1].Get(),
             constants[2].Get(),
             constants[3].Get(),
-            constants[4].Get()
+            constants[4].Get(),
+            state.samplingConstants.Get()
         };
         context->PSSetConstantBuffers(
             0,
-            static_cast<UINT>(applyConstants.size()),
-            applyConstants.data());
+            static_cast<UINT>(hybridConstants.size()),
+            hybridConstants.data());
         context->Draw(3, 0);
 
         ID3D11ShaderResourceView* resolvedGlareSource =
@@ -1022,7 +1049,7 @@ namespace godrays::render
                 std::memory_order_acq_rel)) {
             const auto froxel = state.froxelVolume.snapshot();
             logging::info(
-                "Issued first full volumetric frame: output={}x{}, scalar={}x{}, froxel={}x{}x{}/format{}, volumeDispatches={}, sampling=equal-extinction-8-phase, shadows=DFLight-cascade, filters=temporal+bilateral, composite=colored-additive, frame={}, temporalFrames={}, historyValid={}.",
+                "Issued first hybrid Godrays frame: output={}x{}, scalar={}x{}, froxel={}x{}x{}/format{}, volumeDispatches={}, detailSamples=64, detailWeight={}, sampling=equal-extinction-8-phase-world-direction, shadows=DFLight-cascade, filters=temporal+bilateral, composite=colored-additive, frame={}, temporalFrames={}, historyValid={}.",
                 state.fullWidth,
                 state.fullHeight,
                 state.halfWidth,
@@ -1032,6 +1059,7 @@ namespace godrays::render
                 froxel.depth,
                 froxel.format,
                 froxel.dispatches,
+                detailedShaftWeight,
                 completedDraws,
                 state.temporalFrames,
                 state.temporalHistoryValid);

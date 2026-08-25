@@ -42,7 +42,7 @@ function(godrays_verify_sunbeams_owned_renderer
       "state.compositeShader.Get()"
       "state.samplingConstants.Get()"
       "state.froxelVolume.dispatch("
-      "state.froxelVolume.applyShader()"
+      "state.hybridRaymarchShader.Get()"
       "state.froxelVolume.integratedVolumeSource()"
       "state.historyGlareTargets[writeIndex].Get()"
       "state.historyDepthTargets[writeIndex].Get()"
@@ -55,7 +55,7 @@ function(godrays_verify_sunbeams_owned_renderer
       "halfWidth % 2u != 0"
       "PSGetShaderResources("
       "PSGetConstantBuffers("
-      "Issued first full volumetric frame")
+      "Issued first hybrid Godrays frame")
     string(FIND "${renderer_source}"
       "${required_renderer_text}" found_at)
     if(found_at EQUAL -1)
@@ -67,6 +67,16 @@ function(godrays_verify_sunbeams_owned_renderer
   foreach(required_shader_text IN ITEMS
       "float glare : SV_Target0"
       "float receiverDepth : SV_Target1"
+      "inline constexpr char hybridRaymarch[]"
+      "OpticalSampleCount = 64u"
+      "integrateDetailedVisibility("
+      "sampleFroxelLighting("
+      "lerp("
+      "froxelLighting"
+      "detailedLighting"
+      "detailWeight"
+      "Texture2DArray<float> DirectionalShadow"
+      "Texture3D<float> IntegratedVolume"
       "BLUR_HORIZONTAL"
       "center.x < (dimensions.x >> 1)"
       "fullCoordinate.x < int(fullWidth >> 1u)"
@@ -93,8 +103,7 @@ function(godrays_verify_sunbeams_owned_renderer
 
   foreach(forbidden_shader_text IN ITEMS
       "dimensions.x / 2"
-      "fullWidth / 2u"
-      "inline constexpr char raymarch[]")
+      "fullWidth / 2u")
     string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

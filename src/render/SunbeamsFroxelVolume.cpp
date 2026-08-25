@@ -112,16 +112,9 @@ namespace godrays::render
                 "cs_5_0",
                 integrateBytecode_);
         }
-        if (SUCCEEDED(result)) {
-            result = compileShader(
-                sunbeams_froxel_shaders::apply,
-                "FO4VRGodraysFroxelApplyPS",
-                "ps_5_0",
-                applyBytecode_);
-        }
         lastResult_ = result;
         shadersReady_ = SUCCEEDED(result) &&
-            generateBytecode_ && integrateBytecode_ && applyBytecode_;
+            generateBytecode_ && integrateBytecode_;
         return shadersReady_;
     }
 
@@ -132,7 +125,7 @@ namespace godrays::render
             lastResult_ = E_NOINTERFACE;
             return false;
         }
-        if (device_ && generateShader_ && integrateShader_ && applyShader_) {
+        if (device_ && generateShader_ && integrateShader_) {
             return true;
         }
         if (!device || !shadersReady_) {
@@ -151,16 +144,8 @@ namespace godrays::render
                 nullptr,
                 integrateShader_.ReleaseAndGetAddressOf());
         }
-        if (SUCCEEDED(result)) {
-            result = device->CreatePixelShader(
-                applyBytecode_->GetBufferPointer(),
-                applyBytecode_->GetBufferSize(),
-                nullptr,
-                applyShader_.ReleaseAndGetAddressOf());
-        }
         lastResult_ = result;
-        if (FAILED(result) || !generateShader_ || !integrateShader_ ||
-            !applyShader_) {
+        if (FAILED(result) || !generateShader_ || !integrateShader_) {
             return false;
         }
         device_ = device;
@@ -314,11 +299,6 @@ namespace godrays::render
         return true;
     }
 
-    ID3D11PixelShader* SunbeamsFroxelVolume::applyShader() const noexcept
-    {
-        return applyShader_.Get();
-    }
-
     ID3D11ShaderResourceView*
         SunbeamsFroxelVolume::integratedVolumeSource() const noexcept
     {
@@ -331,8 +311,7 @@ namespace godrays::render
         return {
             .preparationAttempted = preparationAttempted_,
             .shadersReady = shadersReady_,
-            .deviceReady = device_ && generateShader_ && integrateShader_ &&
-                applyShader_,
+            .deviceReady = device_ && generateShader_ && integrateShader_,
             .resourcesReady = resourcesReady_,
             .lastResult = lastResult_,
             .dispatches = dispatches_,

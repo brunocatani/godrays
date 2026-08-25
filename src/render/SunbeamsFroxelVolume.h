@@ -45,7 +45,6 @@ namespace godrays::render
             ID3D11Buffer* nativeCameraConstants,
             ID3D11Buffer* samplingConstants) noexcept;
 
-        [[nodiscard]] ID3D11PixelShader* applyShader() const noexcept;
         [[nodiscard]] ID3D11ShaderResourceView*
             integratedVolumeSource() const noexcept;
         [[nodiscard]] SunbeamsFroxelVolumeSnapshot snapshot() const noexcept;
@@ -53,11 +52,9 @@ namespace godrays::render
     private:
         Microsoft::WRL::ComPtr<ID3DBlob> generateBytecode_;
         Microsoft::WRL::ComPtr<ID3DBlob> integrateBytecode_;
-        Microsoft::WRL::ComPtr<ID3DBlob> applyBytecode_;
         Microsoft::WRL::ComPtr<ID3D11Device> device_;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> generateShader_;
         Microsoft::WRL::ComPtr<ID3D11ComputeShader> integrateShader_;
-        Microsoft::WRL::ComPtr<ID3D11PixelShader> applyShader_;
         Microsoft::WRL::ComPtr<ID3D11Texture3D> volumeTexture_;
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> volumeSource_;
         Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> volumeTarget_;
