@@ -78,11 +78,9 @@ function(godrays_verify_sunbeams_owned_renderer
       "froxelAtmosphere"
       "detailedAtmosphere"
       "detailWeight"
-      "henyeyGreenstein("
-      "InverseFourPi = 0.0795774715f"
-      "max(AirScatter.rgb, 0.0f.xxx) * InverseFourPi"
       "mediumExtinction()"
-      "mediumDirectionalScattering("
+      "mediumScattering()"
+      "AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb"
       "accumulatedOpticalDepth"
       "Texture2DArray<float> DirectionalShadow"
       "Texture3D<float4> IntegratedVolume"
@@ -121,6 +119,17 @@ function(godrays_verify_sunbeams_owned_renderer
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
         "Owned volumetric post shader regression: forbidden implementation '${forbidden_shader_text}' is present")
+    endif()
+  endforeach()
+
+  foreach(forbidden_phase_text IN ITEMS
+      "henyeyGreenstein("
+      "InverseFourPi"
+      "mediumDirectionalScattering(")
+    string(FIND "${shader_source}" "${forbidden_phase_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Owned atmosphere regained a gaze-dependent phase lobe: '${forbidden_phase_text}'")
     endif()
   endforeach()
 

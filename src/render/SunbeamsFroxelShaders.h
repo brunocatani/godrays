@@ -47,8 +47,6 @@ Texture2DArray<float> DirectionalShadow : register(t0);
 SamplerComparisonState ShadowComparison : register(s0);
 RWTexture3D<float4> AtmosphereVolume : register(u0);
 
-static const float InverseFourPi = 0.0795774715f;
-
 bool finiteValue(float value)
 {
     return (asuint(value) & 0x7F800000u) != 0x7F800000u;
@@ -75,17 +73,6 @@ float intervalJitter(float3 worldDirection, uint slice)
         worldDirectionNoise(worldDirection) +
         SamplingParameters.x +
         (float)slice * 0.61803398875f);
-}
-
-float henyeyGreenstein(float cosTheta, float g)
-{
-    const float clampedG = clamp(g, -0.99f, 0.99f);
-    const float g2 = clampedG * clampedG;
-    const float denominator = max(
-        1.0f + g2 - 2.0f * clampedG * cosTheta,
-        1.0e-5f);
-    return InverseFourPi *
-        (1.0f - g2) / pow(denominator, 1.5f);
 }
 
 float nativeDepthFromSubmittedDepth(float depth)
@@ -366,26 +353,11 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
         viewDirection * eyeDistance);
     const float visibility = finiteValue(sampledVisibility) ?
         saturate(sampledVisibility) : 0.0f;
-    const float sunLengthSquared = dot(
-        SunDirection.xyz,
-        SunDirection.xyz);
-    const float3 normalizedSunDirection =
-        finiteValue(sunLengthSquared) && sunLengthSquared > 1.0e-8f ?
-        SunDirection.xyz * rsqrt(sunLengthSquared) :
-        float3(0.0f, 0.0f, 0.0f);
-    const float sourceAlignment = clamp(dot(
-        viewDirection,
-        normalizedSunDirection), -1.0f, 1.0f);
-    const float forwardPhase = henyeyGreenstein(
-        sourceAlignment,
-        MediumData.x);
-    const float backPhase = henyeyGreenstein(
-        sourceAlignment,
-        -abs(MediumData.y));
-    const float3 scatteringCoefficient =
-        max(AirScatter.rgb, 0.0f.xxx) * InverseFourPi +
-        max(ForwardScatter.rgb, 0.0f.xxx) * max(forwardPhase, 0.0f) +
-        max(BackScatter.rgb, 0.0f.xxx) * max(backPhase, 0.0f);
+    // Fallout has no phase-contribution field. Match the OpenShaders default
+    // contribution of zero so view direction does not create a false sun.
+    const float3 scatteringCoefficient = max(
+        AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
+        0.0f.xxx);
     const float3 totalExtinction = max(
         AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
         1.0e-7f.xxx);

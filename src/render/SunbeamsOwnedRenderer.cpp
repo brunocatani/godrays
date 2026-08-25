@@ -1108,7 +1108,7 @@ namespace godrays::render
                 std::memory_order_acq_rel)) {
             const auto froxel = state.froxelVolume.snapshot();
             logging::info(
-                "Issued first full atmosphere frame: output={}x{}, atmosphere={}x{}/RGBA16F, froxel={}x{}x{}/format{}, volumeDispatches={}, detailSamples=64, detailWeight={}, sampling=equal-extinction-8-phase-world-direction, shadows=DFLight-cascade, filters=temporal+bilateral, composite=scene-times-transmittance-plus-inscattering, frame={}, temporalFrames={}, historyValid={}.",
+                "Issued first full atmosphere frame: output={}x{}, atmosphere={}x{}/RGBA16F, froxel={}x{}x{}/format{}, volumeDispatches={}, detailSamples=64, detailWeight={}, sampling=equal-extinction-8-phase-neutral, shadows=DFLight-cascade, filters=temporal+bilateral, composite=scene-times-transmittance-plus-inscattering, frame={}, temporalFrames={}, historyValid={}.",
                 state.fullWidth,
                 state.fullHeight,
                 state.halfWidth,

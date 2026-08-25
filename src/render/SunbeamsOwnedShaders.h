@@ -85,7 +85,6 @@ struct PixelOutput
 };
 
 static const uint OpticalSampleCount = 64u;
-static const float InverseFourPi = 0.0795774715f;
 
 bool finiteValue(float value)
 {
@@ -315,17 +314,6 @@ float sampleNativeWorldShadow(uint eye, float3 relativePosition)
     return lerp(firstVisibility, secondVisibility, blend);
 }
 
-float henyeyGreenstein(float cosTheta, float g)
-{
-    const float clampedG = clamp(g, -0.99f, 0.99f);
-    const float g2 = clampedG * clampedG;
-    const float denominator = max(
-        1.0f + g2 - 2.0f * clampedG * cosTheta,
-        1.0e-5f);
-    return InverseFourPi *
-        (1.0f - g2) / pow(denominator, 1.5f);
-}
-
 float3 mediumExtinction()
 {
     return max(
@@ -333,24 +321,14 @@ float3 mediumExtinction()
         1.0e-7f.xxx);
 }
 
-float3 mediumDirectionalScattering(float3 viewDirection)
+float3 mediumScattering()
 {
-    const float sunLengthSquared = dot(
-        SunDirection.xyz,
-        SunDirection.xyz);
-    const float3 normalizedSunDirection =
-        finiteValue(sunLengthSquared) && sunLengthSquared > 1.0e-8f ?
-        SunDirection.xyz * rsqrt(sunLengthSquared) :
-        float3(0.0f, 0.0f, 0.0f);
-    const float cosTheta = clamp(dot(
-        viewDirection,
-        normalizedSunDirection), -1.0f, 1.0f);
-    return
-        max(AirScatter.rgb, 0.0f.xxx) * InverseFourPi +
-        max(ForwardScatter.rgb, 0.0f.xxx) *
-            max(henyeyGreenstein(cosTheta, MediumData.x), 0.0f) +
-        max(BackScatter.rgb, 0.0f.xxx) *
-            max(henyeyGreenstein(cosTheta, -abs(MediumData.y)), 0.0f);
+    // Fallout exposes forward and backward anisotropy but no independent
+    // phase-contribution control. OpenShaders defaults that contribution to
+    // zero, which preserves shaft energy without creating a gaze lobe.
+    return max(
+        AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
+        0.0f.xxx);
 }
 
 float3 directionalLightColor()
@@ -369,8 +347,7 @@ float4 integrateDetailedAtmosphere(
     const float referenceExtinction = max(MediumData.w, 1.0e-7f);
     const float3 extinctionRatio =
         totalExtinction / referenceExtinction;
-    const float3 scatteringCoefficient =
-        mediumDirectionalScattering(viewDirection);
+    const float3 scatteringCoefficient = mediumScattering();
     const float3 lightColor = directionalLightColor();
     float3 accumulatedLighting = 0.0f.xxx;
     float accumulatedOpticalDepth = 0.0f;

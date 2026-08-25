@@ -80,9 +80,7 @@ function(godrays_verify_sunbeams_froxel_volume
       "SamplerComparisonState ShadowComparison"
       "DirectionalShadow.SampleCmpLevelZero("
       "sampleNativeWorldShadow("
-      "henyeyGreenstein"
-      "InverseFourPi = 0.0795774715f"
-      "max(AirScatter.rgb, 0.0f.xxx) * InverseFourPi"
+      "AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb"
       "[numthreads(8, 8, 1)]"
       "accumulatedLighting"
       "accumulatedOpticalDepth"
@@ -144,6 +142,17 @@ function(godrays_verify_sunbeams_froxel_volume
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
         "Superseded 2D raymarch path remains: '${forbidden_text}'")
+    endif()
+  endforeach()
+
+  foreach(forbidden_phase_text IN ITEMS
+      "henyeyGreenstein("
+      "InverseFourPi"
+      "sourceAlignment")
+    string(FIND "${shader_source}" "${forbidden_phase_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Owned froxel volume regained a gaze-dependent phase lobe: '${forbidden_phase_text}'")
     endif()
   endforeach()
 endfunction()
