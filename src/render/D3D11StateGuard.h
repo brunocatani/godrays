@@ -28,7 +28,7 @@ namespace godrays::render
         static constexpr UINT pixelConstantBufferSlots = 13;
         static constexpr UINT computeResourceSlots = 1;
         static constexpr UINT computeSamplerSlots = 1;
-        static constexpr UINT computeConstantBufferSlots = 6;
+        static constexpr UINT computeConstantBufferSlots = 5;
         static constexpr UINT computeUnorderedAccessSlots = 1;
 
         ID3D11DeviceContext* context_{};

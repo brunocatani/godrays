@@ -32,12 +32,12 @@ function(godrays_verify_sunbeams_owned_renderer
       "rendererEnabled.load(std::memory_order_acquire)"
       "D3D11StateGuard guard(context)"
       "ScopedShadowResourceObservationSuppression suppression"
-      "DXGI_FORMAT_R16G16B16A16_FLOAT"
+      "DXGI_FORMAT_R16_FLOAT"
       "DXGI_FORMAT_R32_FLOAT"
       "DXGI_FORMAT_R11G11B10_FLOAT"
       "inspectSceneColor("
       "sceneColor.Get()"
-      "state.atmosphereTargetA.Get()"
+      "state.glareTargetA.Get()"
       "state.receiverDepthTarget.Get()"
       "state.blurHorizontalShader.Get()"
       "state.blurVerticalShader.Get()"
@@ -47,18 +47,25 @@ function(godrays_verify_sunbeams_owned_renderer
       "state.froxelVolume.dispatch("
       "state.hybridRaymarchShader.Get()"
       "state.froxelVolume.integratedVolumeSource()"
-      "state.historyAtmosphereTargets[writeIndex].Get()"
+      "state.historyGlareTargets[writeIndex].Get()"
       "state.historyDepthTargets[writeIndex].Get()"
       "captureStereoCameraSnapshot()"
       "cameraHistoryIsContinuous("
       "uploadTemporalConstants("
-      "uploadSamplingConstants("
+      "uploadSamplingConstants(state, context, currentCamera)"
+      "static_assert(sizeof(SamplingConstants) == 80)"
+      "camera.origin[eye].begin()"
+      "values.densityParameters[0] = 0.0125F"
+      "values.densityParameters[1] = 0.5F"
+      "values.densityParameters[2] = 1.0F / 128.0F"
+      "values.densityParameters[3] = 1.8F"
+      "values.applyParameters[0] = 0.35F"
       "Applied first owned Godrays temporal history frame"
       "fullWidth % 2u != 0"
       "halfWidth % 2u != 0"
       "PSGetShaderResources("
       "PSGetConstantBuffers("
-      "Issued first separated volumetric-lighting frame")
+      "Issued first structured scalar VLS frame")
     string(FIND "${renderer_source}"
       "${required_renderer_text}" found_at)
     if(found_at EQUAL -1)
@@ -68,23 +75,25 @@ function(godrays_verify_sunbeams_owned_renderer
   endforeach()
 
   foreach(required_shader_text IN ITEMS
-      "float4 atmosphere : SV_Target0"
+      "float glare : SV_Target0"
       "float receiverDepth : SV_Target1"
       "inline constexpr char hybridRaymarch[]"
       "OpticalSampleCount = 64u"
-      "integrateDetailedAtmosphere("
-      "sampleFroxelAtmosphere("
+      "integrateDetailedVisibility("
+      "sampleFroxelLighting("
       "lerp("
-      "froxelAtmosphere"
-      "detailedAtmosphere"
+      "froxelLighting"
+      "detailedLighting"
       "detailWeight"
-      "mediumExtinction()"
-      "mediumScattering()"
-      "ShaftScatteringGain = 0.2f"
-      "AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb"
-      "accumulatedOpticalDepth"
+      "float4 CurrentEyeOrigin[2]"
+      "float4 DensityParameters"
+      "float4 ApplyParameters"
+      "densityHash("
+      "densityNoise("
+      "sampleDensity("
+      "visibility * density * max("
       "Texture2DArray<float> DirectionalShadow"
-      "Texture3D<float4> IntegratedVolume"
+      "Texture3D<float> IntegratedVolume"
       "BLUR_HORIZONTAL"
       "center.x < (dimensions.x >> 1)"
       "fullCoordinate.x < int(fullWidth >> 1u)"
@@ -100,9 +109,15 @@ function(godrays_verify_sunbeams_owned_renderer
       "input.position.xy * 0.5f - 0.5f"
       "relativeDifference"
       "cbuffer ImageSpaceConstants : register(b0)"
+      "cbuffer SamplingData : register(b1)"
+      "Texture2D<float> FilteredGlare"
       "Texture2D<float3> SceneColor : register(t3)"
+      "glare - max(DensityParameters.z, 0.0f)"
+      "pow("
+      "max(DensityParameters.w, 1.0e-4f)"
+      "max(ApplyParameters.x, 0.0f)"
       "scene +"
-      "max(atmosphere.rgb, 0.0f.xxx)")
+      "shapedPower * volumeColor * volumeIntensity")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -117,7 +132,11 @@ function(godrays_verify_sunbeams_owned_renderer
       "ClearAirSuppression"
       "suppressUniformClearAir"
       "scene * saturate(transmittance)"
-      "cbuffer WorldVolume : register(b1)")
+      "cbuffer WorldVolume : register(b1)"
+      "DXGI_FORMAT_R16G16B16A16_FLOAT"
+      "Texture3D<float4> IntegratedVolume"
+      "float4 atmosphere : SV_Target0"
+      "ShaftScatteringGain")
     string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
@@ -132,7 +151,7 @@ function(godrays_verify_sunbeams_owned_renderer
     string(FIND "${shader_source}" "${forbidden_phase_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR
-        "Owned atmosphere regained a gaze-dependent phase lobe: '${forbidden_phase_text}'")
+        "Owned VLS regained a gaze-dependent phase lobe: '${forbidden_phase_text}'")
     endif()
   endforeach()
 

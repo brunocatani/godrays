@@ -90,8 +90,7 @@ namespace godrays::render
                            requiredExtendedSupport) ==
                     requiredExtendedSupport;
             }
-            return format == DXGI_FORMAT_R32_FLOAT ||
-                format == DXGI_FORMAT_R32G32B32A32_FLOAT;
+            return format == DXGI_FORMAT_R32_FLOAT;
         }
     }
 
@@ -165,9 +164,9 @@ namespace godrays::render
 
         volumeFormat_ = supportsTypedVolumeFormat(
                             device_.Get(),
-                            DXGI_FORMAT_R16G16B16A16_FLOAT) ?
-            DXGI_FORMAT_R16G16B16A16_FLOAT :
-            DXGI_FORMAT_R32G32B32A32_FLOAT;
+                            DXGI_FORMAT_R16_FLOAT) ?
+            DXGI_FORMAT_R16_FLOAT :
+            DXGI_FORMAT_R32_FLOAT;
         if (!supportsTypedVolumeFormat(device_.Get(), volumeFormat_)) {
             lastResult_ = E_NOTIMPL;
             return false;
@@ -238,8 +237,7 @@ namespace godrays::render
         ID3D11Buffer* nativeDFLightConstants,
         ID3D11Buffer* nativeStereoConstants,
         ID3D11Buffer* nativeCameraConstants,
-        ID3D11Buffer* samplingConstants,
-        ID3D11Buffer* imageSpaceConstants) noexcept
+        ID3D11Buffer* samplingConstants) noexcept
     {
         if (!context ||
             context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ||
@@ -247,7 +245,7 @@ namespace godrays::render
             !directionalShadow || !comparisonSampler ||
             !worldVolumeConstants || !nativeDFLightConstants ||
             !nativeStereoConstants || !nativeCameraConstants ||
-            !samplingConstants || !imageSpaceConstants) {
+            !samplingConstants) {
             lastResult_ = E_POINTER;
             return false;
         }
@@ -255,13 +253,12 @@ namespace godrays::render
         context->CSSetShader(generateShader_.Get(), nullptr, 0);
         context->CSSetShaderResources(0, 1, &directionalShadow);
         context->CSSetSamplers(0, 1, &comparisonSampler);
-        std::array<ID3D11Buffer*, 6> constantBuffers{
+        std::array<ID3D11Buffer*, 5> constantBuffers{
             worldVolumeConstants,
             nativeDFLightConstants,
             nativeStereoConstants,
             nativeCameraConstants,
-            samplingConstants,
-            imageSpaceConstants
+            samplingConstants
         };
         context->CSSetConstantBuffers(
             0,

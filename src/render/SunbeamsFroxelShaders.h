@@ -32,22 +32,14 @@ cbuffer NativeCamera : register(b3)
 cbuffer SamplingData : register(b4)
 {
     float4 SamplingParameters;
-};
-
-cbuffer ImageSpaceConstants : register(b5)
-{
-    float4 Reserved0;
-    float4 TexelSize;
-    float4 CameraParams;
-    float4 SunParams;
-    float4 GlareColor;
+    float4 CurrentEyeOrigin[2];
+    float4 DensityParameters;
+    float4 ApplyParameters;
 };
 
 Texture2DArray<float> DirectionalShadow : register(t0);
 SamplerComparisonState ShadowComparison : register(s0);
-RWTexture3D<float4> AtmosphereVolume : register(u0);
-
-static const float ShaftScatteringGain = 0.2f;
+RWTexture3D<float> DensityVolume : register(u0);
 
 bool finiteValue(float value)
 {
@@ -75,6 +67,56 @@ float intervalJitter(float3 worldDirection, uint slice)
         worldDirectionNoise(worldDirection) +
         SamplingParameters.x +
         (float)slice * 0.61803398875f);
+}
+
+float densityHash(float3 coordinate)
+{
+    coordinate = frac(coordinate * 0.1031f);
+    coordinate += dot(coordinate, coordinate.yzx + 33.33f);
+    return frac((coordinate.x + coordinate.y) * coordinate.z);
+}
+
+float densityNoise(float3 position)
+{
+    const float3 cell = floor(position);
+    float3 blend = frac(position);
+    blend = blend * blend * (3.0f.xxx - 2.0f * blend);
+    const float first = lerp(
+        densityHash(cell + float3(0.0f, 0.0f, 0.0f)),
+        densityHash(cell + float3(1.0f, 0.0f, 0.0f)),
+        blend.x);
+    const float second = lerp(
+        densityHash(cell + float3(0.0f, 1.0f, 0.0f)),
+        densityHash(cell + float3(1.0f, 1.0f, 0.0f)),
+        blend.x);
+    const float third = lerp(
+        densityHash(cell + float3(0.0f, 0.0f, 1.0f)),
+        densityHash(cell + float3(1.0f, 0.0f, 1.0f)),
+        blend.x);
+    const float fourth = lerp(
+        densityHash(cell + float3(0.0f, 1.0f, 1.0f)),
+        densityHash(cell + float3(1.0f, 1.0f, 1.0f)),
+        blend.x);
+    return lerp(
+        lerp(first, second, blend.y),
+        lerp(third, fourth, blend.y),
+        blend.z);
+}
+
+float sampleDensity(uint eye, float3 relativePosition)
+{
+    const float3 worldPosition =
+        relativePosition + CurrentEyeOrigin[eye].xyz;
+    const float noise = densityNoise(
+        worldPosition * DensityParameters.x);
+    const float altitude = 1.0f - 0.75f * smoothstep(
+        0.0f,
+        1.0f,
+        saturate(worldPosition.z * (2.0f / 300.0f)));
+    return lerp(
+        1.0f,
+        noise * altitude,
+        saturate(DensityParameters.y));
 }
 
 float nativeDepthFromSubmittedDepth(float depth)
@@ -263,7 +305,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
     uint volumeWidth;
     uint volumeHeight;
     uint volumeDepth;
-    AtmosphereVolume.GetDimensions(
+    DensityVolume.GetDimensions(
         volumeWidth,
         volumeHeight,
         volumeDepth);
@@ -276,7 +318,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
     }
     if (VolumeData.w < 0.5f)
     {
-        AtmosphereVolume[dispatchId] = 0.0f.xxxx;
+        DensityVolume[dispatchId] = 0.0f;
         return;
     }
 
@@ -315,7 +357,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
         !finiteValue(rayEndLength) ||
         rayEndLength <= 1.0e-4f)
     {
-        AtmosphereVolume[dispatchId] = 0.0f.xxxx;
+        DensityVolume[dispatchId] = 0.0f;
         return;
     }
     const float3 viewDirection = rayEnd / rayEndLength;
@@ -346,7 +388,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
         max(sampledTransmittance, 1.0e-7f));
     if (!finiteValue(eyeDistance))
     {
-        AtmosphereVolume[dispatchId] = 0.0f.xxxx;
+        DensityVolume[dispatchId] = 0.0f;
         return;
     }
 
@@ -355,51 +397,20 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
         viewDirection * eyeDistance);
     const float visibility = finiteValue(sampledVisibility) ?
         saturate(sampledVisibility) : 0.0f;
-    // Fallout has no phase-contribution field. Match the OpenShaders default
-    // contribution of zero so view direction does not create a false sun.
-    const float3 scatteringCoefficient = max(
-        AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
-        0.0f.xxx) * ShaftScatteringGain;
-    const float3 totalExtinction = max(
-        AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
-        1.0e-7f.xxx);
-    const float referenceExtinction = max(MediumData.w, 1.0e-7f);
-    const float sliceOpticalDepth = max(
-        log(max(startTransmittance, 1.0e-7f) /
-            max(endTransmittance, 1.0e-7f)),
+    const float density = sampleDensity(
+        eye,
+        viewDirection * eyeDistance);
+    const float opticalWeight = max(
+        startTransmittance - endTransmittance,
         0.0f);
-    const float3 extinctionRatio =
-        totalExtinction / referenceExtinction;
-    const float3 sliceTransmittance = exp(
-        -sliceOpticalDepth * extinctionRatio);
-    const float3 lightColor =
-        max(GlareColor.rgb, 0.0f.xxx) *
-        max(SunParams.z, 0.0f) *
-        max(MediumData.z, 0.0f);
-    const float3 sourceRadiance =
-        lightColor * visibility * scatteringCoefficient;
-    const float3 sliceLighting = sourceRadiance *
-        (1.0f.xxx - sliceTransmittance) / totalExtinction;
-    AtmosphereVolume[dispatchId] =
-        finiteValue3(sliceLighting) && finiteValue(sliceOpticalDepth) ?
-        float4(max(sliceLighting, 0.0f.xxx), sliceOpticalDepth) :
-        0.0f.xxxx;
+    const float sliceLighting = visibility * density * opticalWeight;
+    DensityVolume[dispatchId] = finiteValue(sliceLighting) ?
+        max(sliceLighting, 0.0f) : 0.0f;
 }
 )";
 
     inline constexpr char integrate[] = R"(
-cbuffer WorldVolume : register(b0)
-{
-    float4 CascadeData;
-    float4 SunDirection;
-    float4 VolumeData;
-    float4 AirScatter;
-    float4 ForwardScatter;
-    float4 BackScatter;
-    float4 MediumData;
-};
-
-RWTexture3D<float4> AtmosphereVolume : register(u0);
+RWTexture3D<float> DensityVolume : register(u0);
 
 [numthreads(8, 8, 1)]
 void main(uint3 dispatchId : SV_DispatchThreadID)
@@ -407,7 +418,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
     uint volumeWidth;
     uint volumeHeight;
     uint volumeDepth;
-    AtmosphereVolume.GetDimensions(
+    DensityVolume.GetDimensions(
         volumeWidth,
         volumeHeight,
         volumeDepth);
@@ -415,27 +426,13 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
     {
         return;
     }
-    const float3 totalExtinction = max(
-        AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
-        1.0e-7f.xxx);
-    const float referenceExtinction = max(MediumData.w, 1.0e-7f);
-    const float3 extinctionRatio =
-        totalExtinction / referenceExtinction;
-    float3 accumulatedLighting = 0.0f.xxx;
-    float accumulatedOpticalDepth = 0.0f;
+    float accumulatedDensity = 0.0f;
     [loop]
     for (uint slice = 0u; slice < volumeDepth; ++slice)
     {
         const uint3 coordinate = uint3(dispatchId.xy, slice);
-        const float4 sliceData = AtmosphereVolume[coordinate];
-        const float3 accumulatedTransmittance = exp(
-            -accumulatedOpticalDepth * extinctionRatio);
-        accumulatedLighting +=
-            max(sliceData.rgb, 0.0f.xxx) * accumulatedTransmittance;
-        accumulatedOpticalDepth += max(sliceData.a, 0.0f);
-        AtmosphereVolume[coordinate] = float4(
-            max(accumulatedLighting, 0.0f.xxx),
-            accumulatedOpticalDepth);
+        accumulatedDensity += max(DensityVolume[coordinate], 0.0f);
+        DensityVolume[coordinate] = accumulatedDensity;
     }
 }
 )";

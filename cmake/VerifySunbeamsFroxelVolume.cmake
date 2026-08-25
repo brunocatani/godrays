@@ -49,8 +49,8 @@ function(godrays_verify_sunbeams_froxel_volume
       "D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW"
       "D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD"
       "D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE"
-      "DXGI_FORMAT_R16G16B16A16_FLOAT"
-      "DXGI_FORMAT_R32G32B32A32_FLOAT"
+      "DXGI_FORMAT_R16_FLOAT"
+      "DXGI_FORMAT_R32_FLOAT"
       "D3D11_SRV_DIMENSION_TEXTURE3D"
       "D3D11_UAV_DIMENSION_TEXTURE3D"
       "CSSetShaderResources(0, 1, &directionalShadow)"
@@ -66,26 +66,28 @@ function(godrays_verify_sunbeams_froxel_volume
   endforeach()
 
   foreach(required_shader_text IN ITEMS
-      "RWTexture3D<float4> AtmosphereVolume"
+      "RWTexture3D<float> DensityVolume"
       "[numthreads(8, 8, 4)]"
       "const uint eyeWidth = volumeWidth >> 1u"
       "const uint eye = dispatchId.x < eyeWidth ? 0u : 1u"
       "stepCoefficients[8]"
       "SamplingParameters.y & 7u"
+      "float4 CurrentEyeOrigin[2]"
+      "float4 DensityParameters"
+      "densityHash("
+      "densityNoise("
+      "sampleDensity("
+      "worldPosition * DensityParameters.x"
       "terminalTransmittance"
-      "sliceOpticalDepth"
-      "sliceTransmittance"
-      "sourceRadiance"
+      "startTransmittance - endTransmittance"
+      "visibility * density * opticalWeight"
       "sliceLighting"
       "SamplerComparisonState ShadowComparison"
       "DirectionalShadow.SampleCmpLevelZero("
       "sampleNativeWorldShadow("
-      "ShaftScatteringGain = 0.2f"
-      "AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb"
       "[numthreads(8, 8, 1)]"
-      "accumulatedLighting"
-      "accumulatedOpticalDepth"
-      "AtmosphereVolume[coordinate] = float4(")
+      "accumulatedDensity"
+      "DensityVolume[coordinate] = accumulatedDensity")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -125,10 +127,10 @@ function(godrays_verify_sunbeams_froxel_volume
   endforeach()
 
   string(FIND "${state_guard_source}\n${state_guard_header}"
-    "computeConstantBufferSlots = 6" compute_constant_slots)
+    "computeConstantBufferSlots = 5" compute_constant_slots)
   if(compute_constant_slots EQUAL -1)
     message(FATAL_ERROR
-      "Volumetric lighting no longer preserves all six compute constant buffers")
+      "Volumetric lighting no longer preserves all five compute constant buffers")
   endif()
 
   foreach(forbidden_text IN ITEMS
@@ -136,8 +138,12 @@ function(godrays_verify_sunbeams_froxel_volume
       "sunbeams_owned_shaders::raymarch"
       "sunbeams_froxel_shaders::apply"
       "applyShader()"
-      "RWTexture3D<float> DensityVolume"
-      "accumulatedDensity")
+      "RWTexture3D<float4> AtmosphereVolume"
+      "DXGI_FORMAT_R16G16B16A16_FLOAT"
+      "DXGI_FORMAT_R32G32B32A32_FLOAT"
+      "ShaftScatteringGain"
+      "sourceRadiance"
+      "accumulatedOpticalDepth")
     string(FIND "${renderer_source}\n${shader_source}"
       "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
