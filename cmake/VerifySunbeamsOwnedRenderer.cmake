@@ -79,6 +79,8 @@ function(godrays_verify_sunbeams_owned_renderer
       "detailedAtmosphere"
       "detailWeight"
       "henyeyGreenstein("
+      "InverseFourPi = 0.0795774715f"
+      "max(AirScatter.rgb, 0.0f.xxx) * InverseFourPi"
       "mediumExtinction()"
       "mediumDirectionalScattering("
       "accumulatedOpticalDepth"

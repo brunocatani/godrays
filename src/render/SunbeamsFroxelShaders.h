@@ -47,6 +47,8 @@ Texture2DArray<float> DirectionalShadow : register(t0);
 SamplerComparisonState ShadowComparison : register(s0);
 RWTexture3D<float4> AtmosphereVolume : register(u0);
 
+static const float InverseFourPi = 0.0795774715f;
+
 bool finiteValue(float value)
 {
     return (asuint(value) & 0x7F800000u) != 0x7F800000u;
@@ -82,7 +84,8 @@ float henyeyGreenstein(float cosTheta, float g)
     const float denominator = max(
         1.0f + g2 - 2.0f * clampedG * cosTheta,
         1.0e-5f);
-    return (1.0f - g2) / pow(denominator, 1.5f);
+    return InverseFourPi *
+        (1.0f - g2) / pow(denominator, 1.5f);
 }
 
 float nativeDepthFromSubmittedDepth(float depth)
@@ -380,7 +383,7 @@ void main(uint3 dispatchId : SV_DispatchThreadID)
         sourceAlignment,
         -abs(MediumData.y));
     const float3 scatteringCoefficient =
-        max(AirScatter.rgb, 0.0f.xxx) +
+        max(AirScatter.rgb, 0.0f.xxx) * InverseFourPi +
         max(ForwardScatter.rgb, 0.0f.xxx) * max(forwardPhase, 0.0f) +
         max(BackScatter.rgb, 0.0f.xxx) * max(backPhase, 0.0f);
     const float3 totalExtinction = max(

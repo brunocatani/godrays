@@ -85,6 +85,7 @@ struct PixelOutput
 };
 
 static const uint OpticalSampleCount = 64u;
+static const float InverseFourPi = 0.0795774715f;
 
 bool finiteValue(float value)
 {
@@ -321,7 +322,8 @@ float henyeyGreenstein(float cosTheta, float g)
     const float denominator = max(
         1.0f + g2 - 2.0f * clampedG * cosTheta,
         1.0e-5f);
-    return (1.0f - g2) / pow(denominator, 1.5f);
+    return InverseFourPi *
+        (1.0f - g2) / pow(denominator, 1.5f);
 }
 
 float3 mediumExtinction()
@@ -344,7 +346,7 @@ float3 mediumDirectionalScattering(float3 viewDirection)
         viewDirection,
         normalizedSunDirection), -1.0f, 1.0f);
     return
-        max(AirScatter.rgb, 0.0f.xxx) +
+        max(AirScatter.rgb, 0.0f.xxx) * InverseFourPi +
         max(ForwardScatter.rgb, 0.0f.xxx) *
             max(henyeyGreenstein(cosTheta, MediumData.x), 0.0f) +
         max(BackScatter.rgb, 0.0f.xxx) *
