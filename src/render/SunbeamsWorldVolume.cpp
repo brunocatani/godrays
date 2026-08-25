@@ -5,6 +5,7 @@
 #include "render/D3D11Bootstrap.h"
 #include "render/DFLightShadowDiagnostic.h"
 #include "render/DepthResourceDiagnostic.h"
+#include "render/GodraysDataDiagnostic.h"
 #include "render/ShadowResourceDiagnostic.h"
 #include "render/SunbeamsStereoFix.h"
 #include "render/SunbeamsWorldFix.h"
@@ -25,6 +26,8 @@ namespace godrays::render
         using Microsoft::WRL::ComPtr;
 
         constexpr float worldVolumeContractMagic = 173.0F;
+        constexpr float mediumUnitScale = 0.0001F;
+        constexpr ULONGLONG mediumRefreshIntervalMilliseconds = 250;
         // The qualified world-volume path is the only visible retained path.
         // If its exact resource contract is unavailable, the shader copies
         // scene color instead of returning to the broken camera-relative
@@ -48,9 +51,13 @@ namespace godrays::render
             float cascadeData[4]{};
             float sunDirection[4]{};
             float volumeData[4]{};
+            float airScatter[4]{};
+            float forwardScatter[4]{};
+            float backScatter[4]{};
+            float mediumData[4]{};
         };
 
-        static_assert(sizeof(SunbeamsWorldVolumeConstants) == 48);
+        static_assert(sizeof(SunbeamsWorldVolumeConstants) == 112);
         static_assert(sizeof(SunbeamsWorldVolumeConstants) % 16 == 0);
 
         struct alignas(16) DiagnosticFloat4 final
@@ -135,6 +142,9 @@ namespace godrays::render
             std::uint32_t lastShadowArraySize{};
             std::uint32_t lastComparisonSamplerFilter{};
             std::uint32_t lastComparisonFunction{};
+            GodraysDataSnapshot medium;
+            ULONGLONG lastMediumRefreshMilliseconds{};
+            bool mediumValid{};
         };
 
         class ScopedComputeDiagnosticState final
@@ -898,6 +908,17 @@ namespace godrays::render
             const SunbeamsWorldSource& sun) noexcept
         {
             const auto depthState = depthResourceDiagnosticSnapshot();
+            const auto now = GetTickCount64();
+            if (!state.mediumValid ||
+                now - state.lastMediumRefreshMilliseconds >=
+                    mediumRefreshIntervalMilliseconds) {
+                const auto currentMedium = captureGodraysDataSnapshot();
+                state.lastMediumRefreshMilliseconds = now;
+                if (currentMedium.valid) {
+                    state.medium = currentMedium;
+                    state.mediumValid = true;
+                }
+            }
             if (!shadow || shadow.cascadeCount < 2 ||
                 !shadow.cascades[0].active ||
                 !shadow.cascades[1].active ||
@@ -908,7 +929,8 @@ namespace godrays::render
                     shadow.cascades[0].splitDistance ||
                 !sun.valid ||
                 !finiteDirection(sun.direction) ||
-                depthState.depthComparison == 0) {
+                depthState.depthComparison == 0 ||
+                !state.mediumValid) {
                 state.lastResult = E_PENDING;
                 return false;
             }
@@ -939,13 +961,38 @@ namespace godrays::render
                 sun.direction.begin(),
                 sun.direction.end(),
                 constants->sunDirection);
-            constants->sunDirection[3] = 0.55F;
+            constants->sunDirection[3] = 0.0F;
             constants->volumeData[0] =
                 shadow.cascades[1].splitDistance;
             constants->volumeData[1] = 32.0F;
-            constants->volumeData[2] = 600.0F;
+            std::array<float, 3> totalExtinction{};
+            for (std::size_t component = 0; component < 3; ++component) {
+                constants->airScatter[component] =
+                    state.medium.medium[component] * mediumUnitScale;
+                constants->forwardScatter[component] =
+                    state.medium.medium[3 + component] * mediumUnitScale;
+                constants->backScatter[component] =
+                    state.medium.medium[6 + component] * mediumUnitScale;
+                totalExtinction[component] =
+                    constants->airScatter[component] +
+                    constants->forwardScatter[component] +
+                    constants->backScatter[component];
+            }
+            const auto referenceExtinction = std::max(
+                totalExtinction[0] * 0.2126F +
+                    totalExtinction[1] * 0.7152F +
+                    totalExtinction[2] * 0.0722F,
+                1.0e-7F);
+            constants->volumeData[2] = 1.0F / referenceExtinction;
             constants->volumeData[3] =
                 worldVolumeVisibleForCurrentRuntime ? 1.0F : 0.0F;
+            constants->mediumData[0] = std::clamp(
+                state.medium.medium[9], -0.99F, 0.99F);
+            constants->mediumData[1] = std::clamp(
+                state.medium.medium[10], -0.99F, 0.99F);
+            constants->mediumData[2] = std::max(
+                state.medium.intensity, 0.0F);
+            constants->mediumData[3] = referenceExtinction;
             context->Unmap(state.constants.Get(), 0);
             return true;
         }

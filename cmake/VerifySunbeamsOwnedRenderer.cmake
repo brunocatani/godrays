@@ -32,11 +32,12 @@ function(godrays_verify_sunbeams_owned_renderer
       "rendererEnabled.load(std::memory_order_acquire)"
       "D3D11StateGuard guard(context)"
       "ScopedShadowResourceObservationSuppression suppression"
-      "DXGI_FORMAT_R16_FLOAT"
+      "DXGI_FORMAT_R16G16B16A16_FLOAT"
       "DXGI_FORMAT_R32_FLOAT"
       "DXGI_FORMAT_R11G11B10_FLOAT"
-      "D3D11_BLEND_ONE"
-      "state.glareTargetA.Get()"
+      "inspectSceneColor("
+      "sceneColor.Get()"
+      "state.atmosphereTargetA.Get()"
       "state.receiverDepthTarget.Get()"
       "state.blurHorizontalShader.Get()"
       "state.blurVerticalShader.Get()"
@@ -46,7 +47,7 @@ function(godrays_verify_sunbeams_owned_renderer
       "state.froxelVolume.dispatch("
       "state.hybridRaymarchShader.Get()"
       "state.froxelVolume.integratedVolumeSource()"
-      "state.historyGlareTargets[writeIndex].Get()"
+      "state.historyAtmosphereTargets[writeIndex].Get()"
       "state.historyDepthTargets[writeIndex].Get()"
       "captureStereoCameraSnapshot()"
       "cameraHistoryIsContinuous("
@@ -57,7 +58,7 @@ function(godrays_verify_sunbeams_owned_renderer
       "halfWidth % 2u != 0"
       "PSGetShaderResources("
       "PSGetConstantBuffers("
-      "Issued first hybrid Godrays frame")
+      "Issued first full atmosphere frame")
     string(FIND "${renderer_source}"
       "${required_renderer_text}" found_at)
     if(found_at EQUAL -1)
@@ -67,22 +68,22 @@ function(godrays_verify_sunbeams_owned_renderer
   endforeach()
 
   foreach(required_shader_text IN ITEMS
-      "float glare : SV_Target0"
+      "float4 atmosphere : SV_Target0"
       "float receiverDepth : SV_Target1"
       "inline constexpr char hybridRaymarch[]"
       "OpticalSampleCount = 64u"
-      "integrateDetailedVisibility("
-      "sampleFroxelLighting("
+      "integrateDetailedAtmosphere("
+      "sampleFroxelAtmosphere("
       "lerp("
-      "froxelLighting"
-      "detailedLighting"
+      "froxelAtmosphere"
+      "detailedAtmosphere"
       "detailWeight"
-      "ClearAirSuppressionStart = 0.97f"
-      "ClearAirSuppressionEnd = 0.999f"
-      "suppressUniformClearAir("
-      "visibilityFraction"
+      "henyeyGreenstein("
+      "mediumExtinction()"
+      "mediumDirectionalScattering("
+      "accumulatedOpticalDepth"
       "Texture2DArray<float> DirectionalShadow"
-      "Texture3D<float> IntegratedVolume"
+      "Texture3D<float4> IntegratedVolume"
       "BLUR_HORIZONTAL"
       "center.x < (dimensions.x >> 1)"
       "fullCoordinate.x < int(fullWidth >> 1u)"
@@ -98,8 +99,9 @@ function(godrays_verify_sunbeams_owned_renderer
       "input.position.xy * 0.5f - 0.5f"
       "relativeDifference"
       "cbuffer ImageSpaceConstants : register(b0)"
-      "const float3 volumeColor = max(GlareColor.xyz, 0.0f)"
-      "glare * volumeColor * volumeIntensity")
+      "Texture2D<float3> SceneColor : register(t3)"
+      "scene * saturate(transmittance)"
+      "max(atmosphere.rgb, 0.0f.xxx)")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -109,7 +111,10 @@ function(godrays_verify_sunbeams_owned_renderer
 
   foreach(forbidden_shader_text IN ITEMS
       "dimensions.x / 2"
-      "fullWidth / 2u")
+      "fullWidth / 2u"
+      "D3D11_BLEND_ONE"
+      "ClearAirSuppression"
+      "suppressUniformClearAir")
     string(FIND "${shader_source}" "${forbidden_shader_text}" found_at)
     if(NOT found_at EQUAL -1)
       message(FATAL_ERROR

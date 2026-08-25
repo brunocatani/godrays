@@ -43,7 +43,8 @@ namespace godrays::render
             ID3D11Buffer* nativeDFLightConstants,
             ID3D11Buffer* nativeStereoConstants,
             ID3D11Buffer* nativeCameraConstants,
-            ID3D11Buffer* samplingConstants) noexcept;
+            ID3D11Buffer* samplingConstants,
+            ID3D11Buffer* imageSpaceConstants) noexcept;
 
         [[nodiscard]] ID3D11ShaderResourceView*
             integratedVolumeSource() const noexcept;

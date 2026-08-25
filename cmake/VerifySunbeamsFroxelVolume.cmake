@@ -3,13 +3,15 @@ function(godrays_verify_sunbeams_froxel_volume
     volume_header_path
     shader_path
     renderer_path
-    state_guard_path)
+    state_guard_path
+    state_guard_header_path)
   foreach(required_path IN ITEMS
       "${volume_path}"
       "${volume_header_path}"
       "${shader_path}"
       "${renderer_path}"
-      "${state_guard_path}")
+      "${state_guard_path}"
+      "${state_guard_header_path}")
     if(NOT EXISTS "${required_path}")
       message(FATAL_ERROR
         "Owned froxel contract source is missing: ${required_path}")
@@ -21,6 +23,7 @@ function(godrays_verify_sunbeams_froxel_volume
   file(READ "${shader_path}" shader_source)
   file(READ "${renderer_path}" renderer_source)
   file(READ "${state_guard_path}" state_guard_source)
+  file(READ "${state_guard_header_path}" state_guard_header)
 
   foreach(required_header_text IN ITEMS
       "class SunbeamsFroxelVolume final"
@@ -46,8 +49,8 @@ function(godrays_verify_sunbeams_froxel_volume
       "D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW"
       "D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD"
       "D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE"
-      "DXGI_FORMAT_R16_FLOAT"
-      "DXGI_FORMAT_R32_FLOAT"
+      "DXGI_FORMAT_R16G16B16A16_FLOAT"
+      "DXGI_FORMAT_R32G32B32A32_FLOAT"
       "D3D11_SRV_DIMENSION_TEXTURE3D"
       "D3D11_UAV_DIMENSION_TEXTURE3D"
       "CSSetShaderResources(0, 1, &directionalShadow)"
@@ -63,20 +66,25 @@ function(godrays_verify_sunbeams_froxel_volume
   endforeach()
 
   foreach(required_shader_text IN ITEMS
-      "RWTexture3D<float> DensityVolume"
+      "RWTexture3D<float4> AtmosphereVolume"
       "[numthreads(8, 8, 4)]"
       "const uint eyeWidth = volumeWidth >> 1u"
       "const uint eye = dispatchId.x < eyeWidth ? 0u : 1u"
       "stepCoefficients[8]"
       "SamplingParameters.y & 7u"
       "terminalTransmittance"
-      "startTransmittance - endTransmittance"
+      "sliceOpticalDepth"
+      "sliceTransmittance"
+      "sourceRadiance"
+      "sliceLighting"
       "SamplerComparisonState ShadowComparison"
       "DirectionalShadow.SampleCmpLevelZero("
       "sampleNativeWorldShadow("
-      "sourceAlignment * sourceAlignment"
+      "henyeyGreenstein"
       "[numthreads(8, 8, 1)]"
-      "accumulatedDensity += max(DensityVolume[coordinate], 0.0f)")
+      "accumulatedLighting"
+      "accumulatedOpticalDepth"
+      "AtmosphereVolume[coordinate] = float4(")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
@@ -107,18 +115,28 @@ function(godrays_verify_sunbeams_froxel_volume
       "CSGetUnorderedAccessViews("
       "CSSetUnorderedAccessViews("
       "releaseClassInstances(computeClasses_")
-    string(FIND "${state_guard_source}" "${required_guard_text}" found_at)
+    string(FIND "${state_guard_source}\n${state_guard_header}"
+      "${required_guard_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Owned froxel state-restoration regression: '${required_guard_text}' is absent")
     endif()
   endforeach()
 
+  string(FIND "${state_guard_source}\n${state_guard_header}"
+    "computeConstantBufferSlots = 6" compute_constant_slots)
+  if(compute_constant_slots EQUAL -1)
+    message(FATAL_ERROR
+      "Full atmosphere no longer preserves all six compute constant buffers")
+  endif()
+
   foreach(forbidden_text IN ITEMS
       "state.raymarchShader"
       "sunbeams_owned_shaders::raymarch"
       "sunbeams_froxel_shaders::apply"
-      "applyShader()")
+      "applyShader()"
+      "RWTexture3D<float> DensityVolume"
+      "accumulatedDensity")
     string(FIND "${renderer_source}\n${shader_source}"
       "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
@@ -132,11 +150,13 @@ if(DEFINED SUNBEAMS_FROXEL_VOLUME_SOURCE AND
     DEFINED SUNBEAMS_FROXEL_VOLUME_HEADER AND
     DEFINED SUNBEAMS_FROXEL_SHADER_SOURCE AND
     DEFINED SUNBEAMS_OWNED_RENDERER_SOURCE AND
-    DEFINED D3D11_STATE_GUARD_SOURCE)
+    DEFINED D3D11_STATE_GUARD_SOURCE AND
+    DEFINED D3D11_STATE_GUARD_HEADER)
   godrays_verify_sunbeams_froxel_volume(
     "${SUNBEAMS_FROXEL_VOLUME_SOURCE}"
     "${SUNBEAMS_FROXEL_VOLUME_HEADER}"
     "${SUNBEAMS_FROXEL_SHADER_SOURCE}"
     "${SUNBEAMS_OWNED_RENDERER_SOURCE}"
-    "${D3D11_STATE_GUARD_SOURCE}")
+    "${D3D11_STATE_GUARD_SOURCE}"
+    "${D3D11_STATE_GUARD_HEADER}")
 endif()

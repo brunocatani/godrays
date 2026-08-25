@@ -31,6 +31,10 @@ cbuffer WorldVolume : register(b0)
     float4 CascadeData;
     float4 SunDirection;
     float4 VolumeData;
+    float4 AirScatter;
+    float4 ForwardScatter;
+    float4 BackScatter;
+    float4 MediumData;
 };
 
 cbuffer NativeDFLight : register(b1)
@@ -53,9 +57,18 @@ cbuffer SamplingData : register(b4)
     float4 SamplingParameters;
 };
 
+cbuffer ImageSpaceConstants : register(b5)
+{
+    float4 Reserved0;
+    float4 TexelSize;
+    float4 CameraParams;
+    float4 SunParams;
+    float4 GlareColor;
+};
+
 Texture2D<float> SceneDepth : register(t0);
 Texture2DArray<float> DirectionalShadow : register(t1);
-Texture3D<float> IntegratedVolume : register(t2);
+Texture3D<float4> IntegratedVolume : register(t2);
 SamplerComparisonState ShadowComparison : register(s0);
 SamplerState VolumeSampler : register(s1);
 
@@ -67,13 +80,11 @@ struct PixelInput
 
 struct PixelOutput
 {
-    float glare : SV_Target0;
+    float4 atmosphere : SV_Target0;
     float receiverDepth : SV_Target1;
 };
 
 static const uint OpticalSampleCount = 64u;
-static const float ClearAirSuppressionStart = 0.97f;
-static const float ClearAirSuppressionEnd = 0.999f;
 
 bool finiteValue(float value)
 {
@@ -303,7 +314,24 @@ float sampleNativeWorldShadow(uint eye, float3 relativePosition)
     return lerp(firstVisibility, secondVisibility, blend);
 }
 
-float directionalPhase(float3 viewDirection)
+float henyeyGreenstein(float cosTheta, float g)
+{
+    const float clampedG = clamp(g, -0.99f, 0.99f);
+    const float g2 = clampedG * clampedG;
+    const float denominator = max(
+        1.0f + g2 - 2.0f * clampedG * cosTheta,
+        1.0e-5f);
+    return (1.0f - g2) / pow(denominator, 1.5f);
+}
+
+float3 mediumExtinction()
+{
+    return max(
+        AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
+        1.0e-7f.xxx);
+}
+
+float3 mediumDirectionalScattering(float3 viewDirection)
 {
     const float sunLengthSquared = dot(
         SunDirection.xyz,
@@ -312,22 +340,38 @@ float directionalPhase(float3 viewDirection)
         finiteValue(sunLengthSquared) && sunLengthSquared > 1.0e-8f ?
         SunDirection.xyz * rsqrt(sunLengthSquared) :
         float3(0.0f, 0.0f, 0.0f);
-    const float sourceAlignment = saturate(dot(
+    const float cosTheta = clamp(dot(
         viewDirection,
-        normalizedSunDirection));
-    const float phase = lerp(
-        SunDirection.w,
-        1.0f,
-        sourceAlignment * sourceAlignment);
-    return finiteValue(phase) ? max(phase, 0.0f) : 0.0f;
+        normalizedSunDirection), -1.0f, 1.0f);
+    return
+        max(AirScatter.rgb, 0.0f.xxx) +
+        max(ForwardScatter.rgb, 0.0f.xxx) *
+            max(henyeyGreenstein(cosTheta, MediumData.x), 0.0f) +
+        max(BackScatter.rgb, 0.0f.xxx) *
+            max(henyeyGreenstein(cosTheta, -abs(MediumData.y)), 0.0f);
 }
 
-float integrateDetailedVisibility(
+float3 directionalLightColor()
+{
+    return max(GlareColor.rgb, 0.0f.xxx) *
+        max(SunParams.z, 0.0f) *
+        max(MediumData.z, 0.0f);
+}
+
+float4 integrateDetailedAtmosphere(
     uint eye,
     float3 viewDirection,
     float rayLength)
 {
-    float integratedScattering = 0.0f;
+    const float3 totalExtinction = mediumExtinction();
+    const float referenceExtinction = max(MediumData.w, 1.0e-7f);
+    const float3 extinctionRatio =
+        totalExtinction / referenceExtinction;
+    const float3 scatteringCoefficient =
+        mediumDirectionalScattering(viewDirection);
+    const float3 lightColor = directionalLightColor();
+    float3 accumulatedLighting = 0.0f.xxx;
+    float accumulatedOpticalDepth = 0.0f;
     [loop]
     for (uint sampleIndex = 0u;
          sampleIndex < OpticalSampleCount;
@@ -363,14 +407,27 @@ float integrateDetailedVisibility(
             viewDirection * eyeDistance);
         const float visibility = finiteValue(sampledVisibility) ?
             saturate(sampledVisibility) : 0.0f;
-        integratedScattering += visibility * max(
-            startTransmittance - endTransmittance,
+        const float sliceOpticalDepth = max(
+            log(max(startTransmittance, 1.0e-7f) /
+                max(endTransmittance, 1.0e-7f)),
             0.0f);
+        const float3 sliceTransmittance = exp(
+            -sliceOpticalDepth * extinctionRatio);
+        const float3 sourceRadiance =
+            lightColor * visibility * scatteringCoefficient;
+        const float3 sliceLighting = sourceRadiance *
+            (1.0f.xxx - sliceTransmittance) / totalExtinction;
+        const float3 accumulatedTransmittance = exp(
+            -accumulatedOpticalDepth * extinctionRatio);
+        accumulatedLighting += sliceLighting * accumulatedTransmittance;
+        accumulatedOpticalDepth += sliceOpticalDepth;
     }
-    return integratedScattering * directionalPhase(viewDirection);
+    return float4(
+        max(accumulatedLighting, 0.0f.xxx),
+        max(accumulatedOpticalDepth, 0.0f));
 }
 
-float sampleFroxelLighting(
+float4 sampleFroxelAtmosphere(
     float2 packedUv,
     uint eye,
     float rayLength)
@@ -402,7 +459,7 @@ float sampleFroxelLighting(
         opticalFraction - sliceTexel * 0.5f,
         sliceTexel * 0.5f,
         1.0f - sliceTexel * 0.5f);
-    const float volumeValue = IntegratedVolume.SampleLevel(
+    const float4 volumeValue = IntegratedVolume.SampleLevel(
         VolumeSampler,
         float3(
             clamp(packedUv.x, eyeMinimumX, eyeMaximumX),
@@ -414,25 +471,8 @@ float sampleFroxelLighting(
         0.0f);
     const float firstSliceScale = saturate(
         opticalFraction / max(sliceTexel, 1.0e-7f));
-    return finiteValue(volumeValue) ?
-        max(volumeValue, 0.0f) * firstSliceScale : 0.0f;
-}
-
-float suppressUniformClearAir(
-    float lighting,
-    float phase,
-    float rayLength)
-{
-    const float maximumLighting = max(
-        phase * (1.0f - opticalTransmittance(rayLength)),
-        1.0e-7f);
-    const float visibilityFraction = saturate(
-        lighting / maximumLighting);
-    const float shaftContrast = 1.0f - smoothstep(
-        ClearAirSuppressionStart,
-        ClearAirSuppressionEnd,
-        visibilityFraction);
-    return lighting * shaftContrast;
+    return all(isfinite(volumeValue)) ?
+        max(volumeValue, 0.0f.xxxx) * firstSliceScale : 0.0f.xxxx;
 }
 
 PixelOutput main(PixelInput input)
@@ -447,7 +487,7 @@ PixelOutput main(PixelInput input)
 
     PixelOutput output;
     output.receiverDepth = finiteValue(depth) ? depth : 0.0f;
-    output.glare = 0.0f;
+    output.atmosphere = 0.0f.xxxx;
     if (!finiteValue(depth) || VolumeData.w < 0.5f)
     {
         return output;
@@ -468,36 +508,27 @@ PixelOutput main(PixelInput input)
 
     const float rayLength = min(reconstructedDistance, VolumeData.x);
     const float3 viewDirection = relativePosition / reconstructedDistance;
-    const float detailedLighting = integrateDetailedVisibility(
+    const float4 detailedAtmosphere = integrateDetailedAtmosphere(
         eye,
         viewDirection,
         rayLength);
-    const float froxelLighting = sampleFroxelLighting(
+    const float4 froxelAtmosphere = sampleFroxelAtmosphere(
         input.uv,
         eye,
         rayLength);
-    const float phase = directionalPhase(viewDirection);
-    const float detailedShaft = suppressUniformClearAir(
-        detailedLighting,
-        phase,
-        rayLength);
-    const float froxelShaft = suppressUniformClearAir(
-        froxelLighting,
-        phase,
-        rayLength);
     const float detailWeight = saturate(SamplingParameters.z);
-    const float hybridLighting = lerp(
-        froxelShaft,
-        detailedShaft,
+    const float4 hybridAtmosphere = lerp(
+        froxelAtmosphere,
+        detailedAtmosphere,
         detailWeight);
-    output.glare = finiteValue(hybridLighting) ?
-        max(hybridLighting, 0.0f) : 0.0f;
+    output.atmosphere = all(isfinite(hybridAtmosphere)) ?
+        max(hybridAtmosphere, 0.0f.xxxx) : 0.0f.xxxx;
     return output;
 }
 )";
 
     inline constexpr char blur[] = R"(
-Texture2D<float> InputGlare : register(t0);
+Texture2D<float4> InputAtmosphere : register(t0);
 Texture2D<float> ReceiverDepth : register(t1);
 
 struct PixelInput
@@ -517,11 +548,11 @@ int2 clampCoordinate(int2 coordinate, int2 dimensions, uint eye)
     return coordinate;
 }
 
-float main(PixelInput input) : SV_Target0
+float4 main(PixelInput input) : SV_Target0
 {
     uint width;
     uint height;
-    InputGlare.GetDimensions(width, height);
+    InputAtmosphere.GetDimensions(width, height);
     const int2 dimensions = int2(width, height);
     const int2 center = min(
         int2(input.position.xy),
@@ -560,17 +591,17 @@ float main(PixelInput input) : SV_Target0
         ReceiverDepth.Load(int3(minus6, 0)) -
         ReceiverDepth.Load(int3(plus6, 0)) -
         ReceiverDepth.Load(int3(plus12, 0)));
-    const float centerGlare = InputGlare.Load(int3(center, 0));
+    const float4 centerAtmosphere = InputAtmosphere.Load(int3(center, 0));
     if (depthDifference > 0.002f)
     {
-        return centerGlare;
+        return centerAtmosphere;
     }
     return
-        InputGlare.Load(int3(minus12, 0)) * 0.178400f +
-        InputGlare.Load(int3(minus6, 0)) * 0.210431f +
-        centerGlare * 0.222338f +
-        InputGlare.Load(int3(plus6, 0)) * 0.210431f +
-        InputGlare.Load(int3(plus12, 0)) * 0.178400f;
+        InputAtmosphere.Load(int3(minus12, 0)) * 0.178400f +
+        InputAtmosphere.Load(int3(minus6, 0)) * 0.210431f +
+        centerAtmosphere * 0.222338f +
+        InputAtmosphere.Load(int3(plus6, 0)) * 0.210431f +
+        InputAtmosphere.Load(int3(plus12, 0)) * 0.178400f;
 }
 )";
 
@@ -598,9 +629,9 @@ cbuffer NativeCamera : register(b3)
     float4 NativeCameraData[51];
 };
 
-Texture2D<float> CurrentGlare : register(t0);
+Texture2D<float4> CurrentAtmosphere : register(t0);
 Texture2D<float> CurrentDepth : register(t1);
-Texture2D<float> PreviousGlare : register(t2);
+Texture2D<float4> PreviousAtmosphere : register(t2);
 Texture2D<float> PreviousDepth : register(t3);
 SamplerState HistorySampler : register(s0);
 
@@ -612,7 +643,7 @@ struct PixelInput
 
 struct PixelOutput
 {
-    float glare : SV_Target0;
+    float4 atmosphere : SV_Target0;
     float receiverDepth : SV_Target1;
 };
 
@@ -625,6 +656,12 @@ bool finiteValue(float value)
 }
 
 bool finiteValue3(float3 value)
+{
+    return all(
+        (asuint(value) & 0x7F800000u) != 0x7F800000u);
+}
+
+bool finiteValue4(float4 value)
 {
     return all(
         (asuint(value) & 0x7F800000u) != 0x7F800000u);
@@ -670,17 +707,19 @@ PixelOutput main(PixelInput input)
 {
     uint width;
     uint height;
-    CurrentGlare.GetDimensions(width, height);
+    CurrentAtmosphere.GetDimensions(width, height);
     const int2 dimensions = int2(width, height);
     const int2 coordinate = min(
         int2(input.position.xy),
         dimensions - 1);
     const uint eye = coordinate.x < (dimensions.x >> 1) ? 0u : 1u;
-    const float currentGlare = CurrentGlare.Load(int3(coordinate, 0));
+    const float4 currentAtmosphere = CurrentAtmosphere.Load(
+        int3(coordinate, 0));
     const float currentDepth = CurrentDepth.Load(int3(coordinate, 0));
 
     PixelOutput output;
-    output.glare = finiteValue(currentGlare) ? currentGlare : 0.0f;
+    output.atmosphere = finiteValue4(currentAtmosphere) ?
+        max(currentAtmosphere, 0.0f.xxxx) : 0.0f.xxxx;
     output.receiverDepth = finiteValue(currentDepth) ? currentDepth : 0.0f;
     if (TemporalParameters.x < 0.5f ||
         !finiteValue(currentDepth) ||
@@ -741,7 +780,7 @@ PixelOutput main(PixelInput input)
         dimensions - 1);
     const float previousDepth = PreviousDepth.Load(
         int3(previousCoordinate, 0));
-    const float previousGlare = PreviousGlare.SampleLevel(
+    const float4 previousAtmosphere = PreviousAtmosphere.SampleLevel(
         HistorySampler,
         previousPackedUv,
         0.0f);
@@ -749,7 +788,7 @@ PixelOutput main(PixelInput input)
     const float storedPreviousNativeDepth =
         nativeDepthFromSubmittedDepth(previousDepth);
     if (!finiteValue(previousDepth) ||
-        !finiteValue(previousGlare) ||
+        !finiteValue4(previousAtmosphere) ||
         !finiteValue(expectedPreviousNativeDepth) ||
         !finiteValue(storedPreviousNativeDepth) ||
         previousDepth >= SkyDepthThreshold)
@@ -765,10 +804,16 @@ PixelOutput main(PixelInput input)
         depthDifference);
     const float historyContribution =
         saturate(TemporalParameters.y * depthConfidence);
-    output.glare = clamp(
-        lerp(output.glare, previousGlare, historyContribution),
-        0.0f,
-        MaximumHdrChannel);
+    const float4 resolvedAtmosphere = lerp(
+        output.atmosphere,
+        previousAtmosphere,
+        historyContribution);
+    output.atmosphere = float4(
+        clamp(
+            resolvedAtmosphere.rgb,
+            0.0f.xxx,
+            MaximumHdrChannel.xxx),
+        clamp(resolvedAtmosphere.a, 0.0f, MaximumHdrChannel));
     return output;
 }
 )";
@@ -783,9 +828,21 @@ cbuffer ImageSpaceConstants : register(b0)
     float4 GlareColor;
 };
 
-Texture2D<float> FilteredGlare : register(t0);
+cbuffer WorldVolume : register(b1)
+{
+    float4 CascadeData;
+    float4 SunDirection;
+    float4 VolumeData;
+    float4 AirScatter;
+    float4 ForwardScatter;
+    float4 BackScatter;
+    float4 MediumData;
+};
+
+Texture2D<float4> FilteredAtmosphere : register(t0);
 Texture2D<float> ReceiverDepth : register(t1);
 Texture2D<float> FullDepth : register(t2);
+Texture2D<float3> SceneColor : register(t3);
 
 struct PixelInput
 {
@@ -811,7 +868,7 @@ float4 main(PixelInput input) : SV_Target0
 {
     uint halfWidth;
     uint halfHeight;
-    FilteredGlare.GetDimensions(halfWidth, halfHeight);
+    FilteredAtmosphere.GetDimensions(halfWidth, halfHeight);
     uint fullWidth;
     uint fullHeight;
     FullDepth.GetDimensions(fullWidth, fullHeight);
@@ -842,7 +899,7 @@ float4 main(PixelInput input) : SV_Target0
     const float depthScale = max(
         abs(1.0f - fullReceiverDepth),
         1.0e-4f);
-    float weightedGlare = 0.0f;
+    float4 weightedAtmosphere = 0.0f.xxxx;
     float weightSum = 0.0f;
     [unroll]
     for (uint tap = 0u; tap < 4u; ++tap)
@@ -853,17 +910,26 @@ float4 main(PixelInput input) : SV_Target0
             abs(fullReceiverDepth - tapDepth) / depthScale;
         const float weight = weights[tap] /
             (0.01f + relativeDifference);
-        weightedGlare += weight * FilteredGlare.Load(
+        weightedAtmosphere += weight * FilteredAtmosphere.Load(
             int3(coordinates[tap], 0));
         weightSum += weight;
     }
-    const float glare = weightSum > 1.0e-6f ?
-        weightedGlare / weightSum : 0.0f;
-    const float3 volumeColor = max(GlareColor.xyz, 0.0f);
-    const float volumeIntensity = max(SunParams.z, 0.0f) * 0.2f;
-    return float4(
-        glare * volumeColor * volumeIntensity,
-        0.0f);
+    const float4 atmosphere = weightSum > 1.0e-6f ?
+        weightedAtmosphere / weightSum : 0.0f.xxxx;
+    const float3 totalExtinction = max(
+        AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
+        1.0e-7f.xxx);
+    const float referenceExtinction = max(MediumData.w, 1.0e-7f);
+    const float3 transmittance = exp(
+        -max(atmosphere.a, 0.0f) *
+            totalExtinction / referenceExtinction);
+    const float3 scene = max(
+        SceneColor.Load(int3(fullCoordinate, 0)),
+        0.0f.xxx);
+    const float3 composed =
+        scene * saturate(transmittance) +
+        max(atmosphere.rgb, 0.0f.xxx);
+    return float4(composed, 1.0f);
 }
 )";
 }

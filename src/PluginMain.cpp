@@ -18,6 +18,7 @@
 #include "render/StereoDiagnosticCompositor.h"
 #include "render/StereoSubmission.h"
 #include "runtime/SunbeamsAvailabilityGate.h"
+#include "runtime/NativeFogOwnership.h"
 #include "support/Logger.h"
 
 extern "C" __declspec(dllexport) constinit F4SE::PluginVersionData F4SEPlugin_Version = []() noexcept {
@@ -58,6 +59,8 @@ namespace
     {
         const auto sunbeams =
             godrays::runtime::sunbeamsAvailabilitySnapshot();
+        const auto nativeFog =
+            godrays::runtime::nativeFogOwnershipSnapshot();
         const auto bootstrap = godrays::render::d3d11BootstrapSnapshot();
         const auto submission =
             godrays::render::stereoSubmissionSnapshot();
@@ -110,6 +113,14 @@ namespace
             sunbeams.applications,
             sunbeams.acceptedReloads,
             sunbeams.rejectedReloads);
+        godrays::logging::info(
+            "Native fog ownership snapshot [{}]: started={}, customAtmosphere={}, original={}, current={}, applications={}.",
+            trigger ? trigger : "unknown",
+            nativeFog.started,
+            nativeFog.customAtmosphereEnabled,
+            nativeFog.originalFogEnabled,
+            nativeFog.currentFogEnabled,
+            nativeFog.applications);
         godrays::logging::info(
             "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}.",
             trigger ? trigger : "unknown",
@@ -828,6 +839,9 @@ namespace
                 godrays::runtime::sunbeamsAvailabilitySnapshot();
             godrays::render::setSunbeamsOwnedRendererEnabled(
                 sunbeams.godraysRequested);
+            if (!sunbeams.godraysRequested) {
+                godrays::runtime::setCustomAtmosphereEnabled(false);
+            }
             (void)godrays::render::prepareShadowResourceDiagnostic();
         }
 
@@ -916,6 +930,7 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
 {
     bool listenerRegistered{};
     bool sunbeamsGateStarted{};
+    bool nativeFogOwnershipStarted{};
     try {
         if (!a_f4se) {
             return false;
@@ -1032,6 +1047,21 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 godrays::render::ownsDFLightShadowDiagnosticHook();
         }
 
+        nativeFogOwnershipStarted =
+            godrays::runtime::startNativeFogOwnership(false);
+        if (!nativeFogOwnershipStarted) {
+            godrays::render::setSunbeamsOwnedRendererEnabled(false);
+            godrays::logging::critical(
+                "Verified native fog ownership could not be acquired; the custom atmosphere is disabled to prevent double fog.");
+            return godrays::render::ownsD3D11CreationImport() ||
+                godrays::render::ownsSunbeamsWorldFixHook() ||
+                godrays::render::ownsStereoSubmissionHooks() ||
+                godrays::render::ownsGfsdkLateCompositeHook() ||
+                godrays::render::ownsDepthResourceDiagnosticHook() ||
+                godrays::render::ownsShadowResourceDiagnosticHooks() ||
+                godrays::render::ownsDFLightShadowDiagnosticHook();
+        }
+
         const auto* messaging = F4SE::GetMessagingInterface();
         listenerRegistered = messaging &&
             messaging->RegisterListener(onF4SEMessage);
@@ -1070,6 +1100,9 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
         godrays::render::ownsDFLightShadowDiagnosticHook();
     if (sunbeamsGateStarted && !listenerRegistered &&
         !residentHooksOwned) {
+        if (nativeFogOwnershipStarted) {
+            godrays::runtime::restoreNativeFogOwnership();
+        }
         godrays::runtime::restoreSunbeamsAvailabilityGate();
     }
     return listenerRegistered || residentHooksOwned;
