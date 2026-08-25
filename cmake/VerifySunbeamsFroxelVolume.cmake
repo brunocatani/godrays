@@ -80,7 +80,7 @@ function(godrays_verify_sunbeams_froxel_volume
       "SamplerComparisonState ShadowComparison"
       "DirectionalShadow.SampleCmpLevelZero("
       "sampleNativeWorldShadow("
-      "IsotropicPhase = 0.0795774715f"
+      "ShaftScatteringGain = 0.2f"
       "AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb"
       "[numthreads(8, 8, 1)]"
       "accumulatedLighting"

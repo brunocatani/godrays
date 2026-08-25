@@ -80,7 +80,7 @@ function(godrays_verify_sunbeams_owned_renderer
       "detailWeight"
       "mediumExtinction()"
       "mediumScattering()"
-      "IsotropicPhase = 0.0795774715f"
+      "ShaftScatteringGain = 0.2f"
       "AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb"
       "accumulatedOpticalDepth"
       "Texture2DArray<float> DirectionalShadow"

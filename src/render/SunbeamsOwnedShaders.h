@@ -85,7 +85,7 @@ struct PixelOutput
 };
 
 static const uint OpticalSampleCount = 64u;
-static const float IsotropicPhase = 0.0795774715f;
+static const float ShaftScatteringGain = 0.2f;
 
 bool finiteValue(float value)
 {
@@ -324,12 +324,11 @@ float3 mediumExtinction()
 
 float3 mediumScattering()
 {
-    // The standalone renderer has no engine-authored phase-contribution
-    // control. Use an isotropic phase so energy is spread uniformly without
-    // the false forward lobe produced by the raw GFSDK anisotropy values.
+    // Preserve the established 0.2 shaft response without reintroducing a
+    // gaze-dependent phase lobe or changing the engine-owned fog medium.
     return max(
         AirScatter.rgb + ForwardScatter.rgb + BackScatter.rgb,
-        0.0f.xxx) * IsotropicPhase;
+        0.0f.xxx) * ShaftScatteringGain;
 }
 
 float3 directionalLightColor()

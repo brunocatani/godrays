@@ -751,7 +751,7 @@ namespace godrays::render
             state.froxelVolume.snapshot().shadersReady;
         if (state.shadersReady) {
             logging::info(
-                "Prepared separated volumetric-lighting pipeline: phase-neutral isotropic RGB scattering, packed-stereo 640x192x96 froxel integration blended with a {}-weight half-resolution 64-sample detailed DFLight integration, stereo temporal rejection, bilateral filtering, and engine-fog-preserving HDR composition.",
+                "Prepared separated volumetric-lighting pipeline: phase-neutral calibrated RGB shaft scattering, packed-stereo 640x192x96 froxel integration blended with a {}-weight half-resolution 64-sample detailed DFLight integration, stereo temporal rejection, bilateral filtering, and engine-fog-preserving HDR composition.",
                 detailedShaftWeight);
         }
         return state.shadersReady;
@@ -1083,7 +1083,7 @@ namespace godrays::render
                 std::memory_order_acq_rel)) {
             const auto froxel = state.froxelVolume.snapshot();
             logging::info(
-                "Issued first separated volumetric-lighting frame: output={}x{}, atmosphere={}x{}/RGBA16F, froxel={}x{}x{}/format{}, volumeDispatches={}, detailSamples=64, detailWeight={}, sampling=equal-extinction-8-isotropic, shadows=DFLight-cascade, filters=temporal+bilateral, composite=engine-fogged-scene-plus-inscattering, frame={}, temporalFrames={}, historyValid={}.",
+                "Issued first separated volumetric-lighting frame: output={}x{}, atmosphere={}x{}/RGBA16F, froxel={}x{}x{}/format{}, volumeDispatches={}, detailSamples=64, detailWeight={}, sampling=equal-extinction-8-shaft-gain-0.2, shadows=DFLight-cascade, filters=temporal+bilateral, composite=engine-fogged-scene-plus-inscattering, frame={}, temporalFrames={}, historyValid={}.",
                 state.fullWidth,
                 state.fullHeight,
                 state.halfWidth,
