@@ -2,7 +2,7 @@
 
 #include "runtime/SunbeamsAvailabilityGate.h"
 
-#include "config/SunbeamsPolicy.h"
+#include "config/GodraysPolicy.h"
 #include "support/Logger.h"
 
 #include <ShlObj.h>
@@ -95,12 +95,12 @@ namespace godrays::runtime
                     reloadIfChanged(true);
                 } else {
                     logging::warn(
-                        "Sunbeams gate could not resolve FO4VRGodrays.ini; built-in bUseSunbeams=1 remains active.");
+                        "Godrays host gate could not resolve FO4VRGodrays.ini; built-in bEnableGodrays=1 remains active.");
                 }
                 applyPolicy();
                 started_ = true;
                 logging::info(
-                    "Sunbeams availability gate started: requested={}, settingRecord=true, availability={}, config='{}'.",
+                    "Godrays host gate started: requested={}, settingRecord=true, availability={}, config='{}'.",
                     activePolicy_.enabled,
                     activePolicy_.enabled,
                     configPath_.empty() ? "<unresolved>" :
@@ -148,9 +148,7 @@ namespace godrays::runtime
                     .started = started_,
                     .contractValid = contractValid_,
                     .configResolved = !configPath_.empty(),
-                    .requested = activePolicy_.enabled,
-                    .stereoDiagnosticOverlayRequested =
-                        activePolicy_.stereoDiagnosticOverlay,
+                    .godraysRequested = activePolicy_.enabled,
                     .applications = applications_,
                     .acceptedReloads = acceptedReloads_,
                     .rejectedReloads = rejectedReloads_,
@@ -289,15 +287,15 @@ namespace godrays::runtime
                         std::ios::binary | std::ios::out | std::ios::trunc);
                     if (!output) {
                         logging::warn(
-                            "Could not create '{}'; built-in bUseSunbeams=1 remains active.",
+                            "Could not create '{}'; built-in bEnableGodrays=1 remains active.",
                             configPath_.string());
                         return;
                     }
-                    output << config::sunbeamsPolicyTemplate();
+                    output << config::godraysPolicyTemplate();
                     output.flush();
                     if (!output) {
                         logging::warn(
-                            "Could not finish writing '{}'; built-in bUseSunbeams=1 remains active.",
+                            "Could not finish writing '{}'; built-in bEnableGodrays=1 remains active.",
                             configPath_.string());
                         return;
                     }
@@ -306,11 +304,11 @@ namespace godrays::runtime
                         configPath_.string());
                 } catch (const std::exception& error) {
                     logging::warn(
-                        "Could not create FO4VRGodrays.ini: {}; built-in bUseSunbeams=1 remains active.",
+                        "Could not create FO4VRGodrays.ini: {}; built-in bEnableGodrays=1 remains active.",
                         error.what());
                 } catch (...) {
                     logging::warn(
-                        "Could not create FO4VRGodrays.ini; built-in bUseSunbeams=1 remains active.");
+                        "Could not create FO4VRGodrays.ini; built-in bEnableGodrays=1 remains active.");
                 }
             }
 
@@ -374,7 +372,7 @@ namespace godrays::runtime
                         return;
                     }
 
-                    const auto parsed = config::parseSunbeamsPolicy(source);
+                    const auto parsed = config::parseGodraysPolicy(source);
                     if (!parsed.policy) {
                         publishRejection(parsed.diagnostic);
                         return;
@@ -386,9 +384,8 @@ namespace godrays::runtime
                     ++acceptedReloads_;
                     if (force || changed) {
                         logging::info(
-                            "Accepted FO4VRGodrays.ini policy: bUseSunbeams={}, bShowStereoDiagnosticOverlay={}.",
-                            activePolicy_.enabled,
-                            activePolicy_.stereoDiagnosticOverlay);
+                            "Accepted FO4VRGodrays.ini policy: bEnableGodrays={}.",
+                            activePolicy_.enabled);
                     }
                 } catch (const std::exception& error) {
                     publishRejection(error.what());
@@ -405,7 +402,7 @@ namespace godrays::runtime
                 lastRejection_ = diagnostic;
                 ++rejectedReloads_;
                 logging::warn(
-                    "Rejected FO4VRGodrays.ini reload: {}; the last valid sunbeams policy remains active.",
+                    "Rejected FO4VRGodrays.ini reload: {}; the last valid Godrays policy remains active.",
                     diagnostic);
             }
 
@@ -428,7 +425,7 @@ namespace godrays::runtime
             std::mutex mutex_;
             std::uintptr_t moduleBase_{};
             std::filesystem::path configPath_;
-            config::SunbeamsPolicy activePolicy_{};
+            config::GodraysPolicy activePolicy_{};
             std::optional<std::filesystem::file_time_type>
                 acceptedWriteTime_;
             std::string lastRejection_;

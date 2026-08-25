@@ -1,4 +1,4 @@
-#include "config/SunbeamsPolicy.h"
+#include "config/GodraysPolicy.h"
 
 #include <cctype>
 #include <cstddef>
@@ -49,7 +49,7 @@ namespace godrays::config
             return std::nullopt;
         }
 
-        [[nodiscard]] SunbeamsPolicyParseResult reject(
+        [[nodiscard]] GodraysPolicyParseResult reject(
             const std::size_t line,
             std::string diagnostic)
         {
@@ -60,14 +60,13 @@ namespace godrays::config
         }
     }
 
-    SunbeamsPolicyParseResult parseSunbeamsPolicy(
+    GodraysPolicyParseResult parseGodraysPolicy(
         const std::string_view source) noexcept
     {
         try {
-            SunbeamsPolicy policy;
+            GodraysPolicy policy;
             std::string section;
-            bool sunbeamsAssigned{};
-            bool stereoOverlayAssigned{};
+            bool enabledAssigned{};
             std::size_t lineNumber{};
             std::size_t cursor{};
 
@@ -116,21 +115,16 @@ namespace godrays::config
                 if (key.empty() || value.empty()) {
                     return reject(lineNumber, "empty key or value");
                 }
-                if (section != "display" && section != "diagnostics") {
+                if (section != "godrays") {
                     continue;
                 }
-                const auto sunbeamsKey = section == "display" &&
-                    key == "busesunbeams";
-                const auto stereoOverlayKey = section == "diagnostics" &&
-                    key == "bshowstereodiagnosticoverlay";
-                if (!sunbeamsKey && !stereoOverlayKey) {
+                const auto enabledKey = key == "benablegodrays";
+                if (!enabledKey) {
                     return reject(
                         lineNumber,
                         "unknown managed key '" + section + "." + key + "'");
                 }
-                auto& assigned = sunbeamsKey ? sunbeamsAssigned :
-                    stereoOverlayAssigned;
-                if (assigned) {
+                if (enabledAssigned) {
                     return reject(
                         lineNumber,
                         "duplicate managed key '" + section + "." + key + "'");
@@ -139,17 +133,10 @@ namespace godrays::config
                 if (!parsed) {
                     return reject(
                         lineNumber,
-                        (sunbeamsKey ? "bUseSunbeams" :
-                            "bShowStereoDiagnosticOverlay") +
-                            std::string{
-                                " must be 0/1, true/false, yes/no, or on/off" });
+                        "bEnableGodrays must be 0/1, true/false, yes/no, or on/off");
                 }
-                if (sunbeamsKey) {
-                    policy.enabled = *parsed;
-                } else {
-                    policy.stereoDiagnosticOverlay = *parsed;
-                }
-                assigned = true;
+                policy.enabled = *parsed;
+                enabledAssigned = true;
             }
 
             return { .policy = policy };
@@ -160,19 +147,13 @@ namespace godrays::config
         }
     }
 
-    std::string_view sunbeamsPolicyTemplate() noexcept
+    std::string_view godraysPolicyTemplate() noexcept
     {
-        return R"ini(# FO4VR Godrays owns the Fallout4VR sunbeams availability gate.
-# The setting enables the native path; GFSDK rendering and stereo correction
-# remain separate responsibilities of this plugin.
+        return R"ini(# Enables or disables the complete custom FO4VR Godrays effect.
+# 0 disables both the internal renderer and its native scheduling host.
 
-[Display]
-bUseSunbeams=1
-
-[Diagnostics]
-# Draws the red/green stereo classification over the submitted VR image.
-# Keep disabled while evaluating native Godrays.
-bShowStereoDiagnosticOverlay=0
+[Godrays]
+bEnableGodrays=1
 )ini";
     }
 }

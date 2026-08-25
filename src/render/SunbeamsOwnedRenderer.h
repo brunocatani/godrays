@@ -8,6 +8,7 @@ namespace godrays::render
 {
     struct SunbeamsOwnedRendererSnapshot final
     {
+        bool enabled{};
         bool preparationAttempted{};
         bool shadersReady{};
         bool resourcesReady{};
@@ -31,6 +32,7 @@ namespace godrays::render
     };
 
     [[nodiscard]] bool prepareSunbeamsOwnedRenderer() noexcept;
+    void setSunbeamsOwnedRendererEnabled(bool enabled) noexcept;
     void renderSunbeamsOwnedRenderer(
         ID3D11DeviceContext* context) noexcept;
     [[nodiscard]] SunbeamsOwnedRendererSnapshot

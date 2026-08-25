@@ -99,13 +99,12 @@ namespace
         const auto dfCompositeScene =
             godrays::render::dfCompositeSceneProbeSnapshot();
         godrays::logging::info(
-            "Sunbeams availability snapshot [{}]: started={}, contract={}, configResolved={}, requested={}, stereoDiagnosticOverlay={}, settingRecord={}, availability={}, applications={}, reloads=[accepted={},rejected={}].",
+            "Godrays host snapshot [{}]: started={}, contract={}, configResolved={}, requested={}, settingRecord={}, availability={}, applications={}, reloads=[accepted={},rejected={}].",
             trigger ? trigger : "unknown",
             sunbeams.started,
             sunbeams.contractValid,
             sunbeams.configResolved,
-            sunbeams.requested,
-            sunbeams.stereoDiagnosticOverlayRequested,
+            sunbeams.godraysRequested,
             sunbeams.settingValue,
             sunbeams.availabilityValue,
             sunbeams.applications,
@@ -827,8 +826,8 @@ namespace
             godrays::runtime::refreshSunbeamsAvailabilityGate();
             const auto sunbeams =
                 godrays::runtime::sunbeamsAvailabilitySnapshot();
-            godrays::render::setStereoDiagnosticOverlayEnabled(
-                sunbeams.stereoDiagnosticOverlayRequested);
+            godrays::render::setSunbeamsOwnedRendererEnabled(
+                sunbeams.godraysRequested);
             (void)godrays::render::prepareShadowResourceDiagnostic();
         }
 
@@ -942,9 +941,11 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 "Verified FO4VR sunbeams availability ownership could not be acquired; refusing to install renderer hooks.");
             return false;
         }
-        godrays::render::setStereoDiagnosticOverlayEnabled(
-            godrays::runtime::sunbeamsAvailabilitySnapshot()
-                .stereoDiagnosticOverlayRequested);
+        const auto godraysPolicy =
+            godrays::runtime::sunbeamsAvailabilitySnapshot();
+        godrays::render::setSunbeamsOwnedRendererEnabled(
+            godraysPolicy.godraysRequested);
+        godrays::render::setStereoDiagnosticOverlayEnabled(false);
 
         if (!godrays::render::prepareSunbeamsStereoFix()) {
             godrays::runtime::restoreSunbeamsAvailabilityGate();

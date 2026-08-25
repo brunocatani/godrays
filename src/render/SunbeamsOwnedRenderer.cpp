@@ -121,6 +121,7 @@ namespace godrays::render
         std::atomic_uint64_t attempts{};
         std::atomic_uint64_t draws{};
         std::atomic_uint64_t failures{};
+        std::atomic_bool rendererEnabled{ true };
         std::atomic_bool firstDrawReported{};
         std::atomic_bool firstHistoryBlendReported{};
 
@@ -751,9 +752,24 @@ namespace godrays::render
         return state.shadersReady;
     }
 
+    void setSunbeamsOwnedRendererEnabled(const bool enabled) noexcept
+    {
+        const auto previous = rendererEnabled.exchange(
+            enabled,
+            std::memory_order_acq_rel);
+        if (previous != enabled) {
+            logging::info(
+                "Custom Godrays renderer activation changed: enabled={}.",
+                enabled);
+        }
+    }
+
     void renderSunbeamsOwnedRenderer(
         ID3D11DeviceContext* context) noexcept
     {
+        if (!rendererEnabled.load(std::memory_order_acquire)) {
+            return;
+        }
         attempts.fetch_add(1, std::memory_order_relaxed);
         if (!context || context->GetType() !=
                 D3D11_DEVICE_CONTEXT_IMMEDIATE) {
@@ -1073,6 +1089,7 @@ namespace godrays::render
         std::scoped_lock lock(state.mutex);
         const auto froxel = state.froxelVolume.snapshot();
         return {
+            .enabled = rendererEnabled.load(std::memory_order_acquire),
             .preparationAttempted = state.preparationAttempted,
             .shadersReady = state.shadersReady,
             .resourcesReady = state.resourcesReady,

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 set(NAME "FO4VRGodrays")
-set(VERSION 0.18.1)
+set(VERSION 0.18.2)
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
 get_filename_component(WORKSPACE_ROOT "${ROOT_DIR}/../.." ABSOLUTE)
@@ -53,8 +53,8 @@ configure_file(
   @ONLY)
 
 set(LOADER_SOURCE "${SOURCE_DIR}/PluginMain.cpp")
-set(SUNBEAMS_POLICY_SOURCE "${SOURCE_DIR}/config/SunbeamsPolicy.cpp")
-set(SUNBEAMS_POLICY_HEADER "${SOURCE_DIR}/config/SunbeamsPolicy.h")
+set(GODRAYS_POLICY_SOURCE "${SOURCE_DIR}/config/GodraysPolicy.cpp")
+set(GODRAYS_POLICY_HEADER "${SOURCE_DIR}/config/GodraysPolicy.h")
 set(SUNBEAMS_GATE_SOURCE
   "${SOURCE_DIR}/runtime/SunbeamsAvailabilityGate.cpp")
 set(SUNBEAMS_GATE_HEADER
@@ -146,8 +146,8 @@ godrays_verify_fo4vr_loader("${LOADER_SOURCE}")
 godrays_verify_sunbeams_availability_gate(
   "${SUNBEAMS_GATE_SOURCE}"
   "${SUNBEAMS_GATE_HEADER}"
-  "${SUNBEAMS_POLICY_SOURCE}"
-  "${SUNBEAMS_POLICY_HEADER}"
+  "${GODRAYS_POLICY_SOURCE}"
+  "${GODRAYS_POLICY_HEADER}"
   "${LOADER_SOURCE}")
 godrays_verify_d3d11_bootstrap("${D3D11_BOOTSTRAP_SOURCE}")
 godrays_verify_depth_resource_diagnostic(
@@ -240,8 +240,8 @@ godrays_verify_stereo_submission(
   "${EXECUTABLE_CALL_PATCH_SOURCE}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${LOADER_SOURCE}"
-  "${SUNBEAMS_POLICY_SOURCE}"
-  "${SUNBEAMS_POLICY_HEADER}"
+  "${GODRAYS_POLICY_SOURCE}"
+  "${GODRAYS_POLICY_HEADER}"
   "${SUNBEAMS_GATE_SOURCE}"
   "${SUNBEAMS_GATE_HEADER}"
   "${D3D11_BOOTSTRAP_SOURCE}"
@@ -316,8 +316,8 @@ add_custom_target(VerifySunbeamsAvailabilityGate ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DSUNBEAMS_GATE_SOURCE=${SUNBEAMS_GATE_SOURCE}"
     "-DSUNBEAMS_GATE_HEADER=${SUNBEAMS_GATE_HEADER}"
-    "-DSUNBEAMS_POLICY_SOURCE=${SUNBEAMS_POLICY_SOURCE}"
-    "-DSUNBEAMS_POLICY_HEADER=${SUNBEAMS_POLICY_HEADER}"
+    "-DSUNBEAMS_POLICY_SOURCE=${GODRAYS_POLICY_SOURCE}"
+    "-DSUNBEAMS_POLICY_HEADER=${GODRAYS_POLICY_HEADER}"
     "-DLOADER_SOURCE=${LOADER_SOURCE}"
     -P "${ROOT_DIR}/cmake/VerifySunbeamsAvailabilityGate.cmake"
   COMMENT "Verifying exact FO4VR sunbeams availability contract"
@@ -514,8 +514,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/PCH.h"
   "${LOADER_SOURCE}"
   "${SOURCE_DIR}/exports.def"
-  "${SUNBEAMS_POLICY_SOURCE}"
-  "${SUNBEAMS_POLICY_HEADER}"
+  "${GODRAYS_POLICY_SOURCE}"
+  "${GODRAYS_POLICY_HEADER}"
   "${SUNBEAMS_GATE_SOURCE}"
   "${SUNBEAMS_GATE_HEADER}"
   "${D3D11_BOOTSTRAP_SOURCE}"
@@ -656,14 +656,14 @@ endif()
 option(BUILD_GODRAYS_TESTS "Enable FO4VR Godrays source-contract tests." ON)
 if(BUILD_GODRAYS_TESTS)
   enable_testing()
-  add_executable(FO4VRGodraysSunbeamsPolicyTests
-    "${ROOT_DIR}/tests/SunbeamsPolicyTests.cpp"
-    "${SUNBEAMS_POLICY_SOURCE}"
-    "${SUNBEAMS_POLICY_HEADER}")
+  add_executable(FO4VRGodraysPolicyTests
+    "${ROOT_DIR}/tests/GodraysPolicyTests.cpp"
+    "${GODRAYS_POLICY_SOURCE}"
+    "${GODRAYS_POLICY_HEADER}")
   target_compile_features(
-    FO4VRGodraysSunbeamsPolicyTests PRIVATE cxx_std_23)
+    FO4VRGodraysPolicyTests PRIVATE cxx_std_23)
   target_include_directories(
-    FO4VRGodraysSunbeamsPolicyTests PRIVATE "${SOURCE_DIR}")
+    FO4VRGodraysPolicyTests PRIVATE "${SOURCE_DIR}")
 
   add_executable(FO4VRGodraysGfsdkDescriptorsTests
     "${ROOT_DIR}/tests/GfsdkDescriptorsTests.cpp"
@@ -784,8 +784,8 @@ if(BUILD_GODRAYS_TESTS)
     COMMAND "${CMAKE_COMMAND}"
       "-DSUNBEAMS_GATE_SOURCE=${SUNBEAMS_GATE_SOURCE}"
       "-DSUNBEAMS_GATE_HEADER=${SUNBEAMS_GATE_HEADER}"
-      "-DSUNBEAMS_POLICY_SOURCE=${SUNBEAMS_POLICY_SOURCE}"
-      "-DSUNBEAMS_POLICY_HEADER=${SUNBEAMS_POLICY_HEADER}"
+      "-DSUNBEAMS_POLICY_SOURCE=${GODRAYS_POLICY_SOURCE}"
+      "-DSUNBEAMS_POLICY_HEADER=${GODRAYS_POLICY_HEADER}"
       "-DLOADER_SOURCE=${LOADER_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifySunbeamsAvailabilityGate.cmake")
   add_test(NAME FO4VRGodrays.D3D11BootstrapSourceContract
@@ -899,8 +899,8 @@ if(BUILD_GODRAYS_TESTS)
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifySunbeamsAvailabilityGate.cmake"
       "-DSOURCE_UNDER_TEST=${SUNBEAMS_GATE_SOURCE}"
       "-DHEADER_UNDER_TEST=${SUNBEAMS_GATE_HEADER}"
-      "-DPOLICY_SOURCE=${SUNBEAMS_POLICY_SOURCE}"
-      "-DPOLICY_HEADER=${SUNBEAMS_POLICY_HEADER}"
+      "-DPOLICY_SOURCE=${GODRAYS_POLICY_SOURCE}"
+      "-DPOLICY_HEADER=${GODRAYS_POLICY_HEADER}"
       "-DLOADER_UNDER_TEST=${LOADER_SOURCE}"
       "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
       -P "${ROOT_DIR}/tests/VerifySunbeamsAvailabilityGateValidator.cmake")
@@ -1039,8 +1039,8 @@ if(BUILD_GODRAYS_TESTS)
     COMMAND FO4VRGodraysGfsdkDescriptorsTests)
   add_test(NAME FO4VRGodrays.DFCompositeSceneModel
     COMMAND FO4VRGodraysDFCompositeSceneModelTests)
-  add_test(NAME FO4VRGodrays.SunbeamsPolicy
-    COMMAND FO4VRGodraysSunbeamsPolicyTests)
+  add_test(NAME FO4VRGodrays.GodraysPolicy
+    COMMAND FO4VRGodraysPolicyTests)
   add_test(NAME FO4VRGodrays.OutputMergerDetourSmoke
     COMMAND FO4VRGodraysOutputMergerDetourSmokeTests)
   add_test(NAME FO4VRGodrays.DrawDetourSmoke

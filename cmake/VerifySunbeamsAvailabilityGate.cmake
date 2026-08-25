@@ -42,23 +42,37 @@ function(godrays_verify_sunbeams_availability_gate
       "moduleBase_ + sunbeamsSettingRecordRva + 8"
       "moduleBase_ + sunbeamsAvailabilityRva"
       "activePolicy_.enabled"
-      "activePolicy_.stereoDiagnosticOverlay"
-      "bShowStereoDiagnosticOverlay"
+      "GodraysPolicy"
+      "godraysRequested"
+      "bEnableGodrays"
       "FOLDERID_Documents"
       "L\"My Games\" / L\"Fallout4VR\""
       "L\"FO4VRGodrays.ini\""
       "maximumConfigSize = 1024 * 1024"
       "stableWriteTime != writeTime"
       "source.size() != sizeBefore"
-      "parseSunbeamsPolicy("
-      "sunbeamsPolicyTemplate()"
+      "parseGodraysPolicy("
+      "godraysPolicyTemplate()"
       "startSunbeamsAvailabilityGate()"
       "restoreSunbeamsAvailabilityGate()"
-      "refreshSunbeamsAvailabilityGate()")
+      "refreshSunbeamsAvailabilityGate()"
+      "setSunbeamsOwnedRendererEnabled(")
     string(FIND "${contract}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
         "Sunbeams availability contract regression: '${required_text}' is absent")
+    endif()
+  endforeach()
+
+  foreach(removed_policy_text IN ITEMS
+      "bUseSunbeams="
+      "bShowStereoDiagnosticOverlay"
+      "stereoDiagnosticOverlay")
+    string(FIND "${policy_declarations}\n${policy}"
+      "${removed_policy_text}" found_at)
+    if(NOT found_at EQUAL -1)
+      message(FATAL_ERROR
+        "Godrays policy still exposes removed setting '${removed_policy_text}'")
     endif()
   endforeach()
 
@@ -111,15 +125,15 @@ function(godrays_verify_sunbeams_availability_gate
   string(FIND "${load_source}"
     "startSunbeamsAvailabilityGate()" gate_at)
   string(FIND "${load_source}"
-    "setStereoDiagnosticOverlayEnabled(" overlay_policy_at)
+    "setSunbeamsOwnedRendererEnabled(" renderer_policy_at)
   string(FIND "${load_source}"
     "installEarlyD3D11Bootstrap()" bootstrap_at)
-  if(init_at EQUAL -1 OR gate_at EQUAL -1 OR overlay_policy_at EQUAL -1 OR
+  if(init_at EQUAL -1 OR gate_at EQUAL -1 OR renderer_policy_at EQUAL -1 OR
       bootstrap_at EQUAL -1 OR NOT init_at LESS gate_at OR
-      NOT gate_at LESS overlay_policy_at OR
-      NOT overlay_policy_at LESS bootstrap_at)
+      NOT gate_at LESS renderer_policy_at OR
+      NOT renderer_policy_at LESS bootstrap_at)
     message(FATAL_ERROR
-      "Sunbeams availability contract regression: gate and diagnostic policy must publish after F4SE initialization and before renderer interception")
+      "Godrays host contract regression: gate and renderer policy must publish after F4SE initialization and before renderer interception")
   endif()
 endfunction()
 

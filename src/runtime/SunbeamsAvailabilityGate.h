@@ -9,8 +9,7 @@ namespace godrays::runtime
         bool started{};
         bool contractValid{};
         bool configResolved{};
-        bool requested{};
-        bool stereoDiagnosticOverlayRequested{};
+        bool godraysRequested{};
         bool settingValue{};
         bool availabilityValue{};
         std::uint64_t applications{};

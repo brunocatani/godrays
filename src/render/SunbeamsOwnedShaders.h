@@ -72,6 +72,8 @@ struct PixelOutput
 };
 
 static const uint OpticalSampleCount = 64u;
+static const float ClearAirSuppressionStart = 0.97f;
+static const float ClearAirSuppressionEnd = 0.999f;
 
 bool finiteValue(float value)
 {
@@ -416,6 +418,23 @@ float sampleFroxelLighting(
         max(volumeValue, 0.0f) * firstSliceScale : 0.0f;
 }
 
+float suppressUniformClearAir(
+    float lighting,
+    float phase,
+    float rayLength)
+{
+    const float maximumLighting = max(
+        phase * (1.0f - opticalTransmittance(rayLength)),
+        1.0e-7f);
+    const float visibilityFraction = saturate(
+        lighting / maximumLighting);
+    const float shaftContrast = 1.0f - smoothstep(
+        ClearAirSuppressionStart,
+        ClearAirSuppressionEnd,
+        visibilityFraction);
+    return lighting * shaftContrast;
+}
+
 PixelOutput main(PixelInput input)
 {
     uint depthWidth;
@@ -457,10 +476,19 @@ PixelOutput main(PixelInput input)
         input.uv,
         eye,
         rayLength);
+    const float phase = directionalPhase(viewDirection);
+    const float detailedShaft = suppressUniformClearAir(
+        detailedLighting,
+        phase,
+        rayLength);
+    const float froxelShaft = suppressUniformClearAir(
+        froxelLighting,
+        phase,
+        rayLength);
     const float detailWeight = saturate(SamplingParameters.z);
     const float hybridLighting = lerp(
-        froxelLighting,
-        detailedLighting,
+        froxelShaft,
+        detailedShaft,
         detailWeight);
     output.glare = finiteValue(hybridLighting) ?
         max(hybridLighting, 0.0f) : 0.0f;

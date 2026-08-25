@@ -27,7 +27,9 @@ function(godrays_verify_sunbeams_owned_renderer
 
   foreach(required_renderer_text IN ITEMS
       "prepareSunbeamsOwnedRenderer()"
+      "setSunbeamsOwnedRendererEnabled("
       "renderSunbeamsOwnedRenderer("
+      "rendererEnabled.load(std::memory_order_acquire)"
       "D3D11StateGuard guard(context)"
       "ScopedShadowResourceObservationSuppression suppression"
       "DXGI_FORMAT_R16_FLOAT"
@@ -75,6 +77,10 @@ function(godrays_verify_sunbeams_owned_renderer
       "froxelLighting"
       "detailedLighting"
       "detailWeight"
+      "ClearAirSuppressionStart = 0.97f"
+      "ClearAirSuppressionEnd = 0.999f"
+      "suppressUniformClearAir("
+      "visibilityFraction"
       "Texture2DArray<float> DirectionalShadow"
       "Texture3D<float> IntegratedVolume"
       "BLUR_HORIZONTAL"
@@ -113,10 +119,12 @@ function(godrays_verify_sunbeams_owned_renderer
 
   foreach(required_header_text IN ITEMS
       "struct SunbeamsOwnedRendererSnapshot"
+      "bool enabled{}"
       "temporalHistoryValid"
       "temporalFrames"
       "temporalResets"
       "prepareSunbeamsOwnedRenderer()"
+      "setSunbeamsOwnedRendererEnabled(bool enabled)"
       "renderSunbeamsOwnedRenderer("
       "sunbeamsOwnedRendererSnapshot()")
     string(FIND "${renderer_header}"
