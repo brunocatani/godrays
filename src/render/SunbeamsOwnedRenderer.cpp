@@ -624,6 +624,9 @@ namespace godrays::render
             values.densityParameters[2] = 1.0F / 128.0F;
             values.densityParameters[3] = 1.8F;
             values.applyParameters[0] = 0.35F;
+            values.applyParameters[1] = 0.75F;
+            values.applyParameters[2] = 1.2F;
+            values.applyParameters[3] = 0.01F;
 
             D3D11_MAPPED_SUBRESOURCE mapped{};
             const auto result = context->Map(
@@ -767,7 +770,7 @@ namespace godrays::render
             state.froxelVolume.snapshot().shadersReady;
         if (state.shadersReady) {
             logging::info(
-                "Prepared structured scalar VLS pipeline: world-stable density modulation, packed-stereo 640x192x96 prefix integration blended with a {}-weight half-resolution 64-sample detailed DFLight integration, stereo temporal rejection, bilateral filtering, thresholded nonlinear shaft composition, and engine-owned fog preservation.",
+                "Prepared dual-band scalar VLS pipeline: world-stable density modulation, packed-stereo 640x192x96 prefix integration blended with a {}-weight half-resolution 64-sample detailed DFLight integration, stereo temporal rejection, bilateral volume filtering, positive local shaft-contrast extraction, and engine-owned fog preservation.",
                 detailedShaftWeight);
         }
         return state.shadersReady;
@@ -779,8 +782,16 @@ namespace godrays::render
             enabled,
             std::memory_order_acq_rel);
         if (previous != enabled) {
+            auto& state = runtime();
+            std::scoped_lock lock(state.mutex);
+            if (state.temporalHistoryValid) {
+                ++state.temporalResets;
+            }
+            state.temporalHistoryValid = false;
+            state.historyWriteIndex = 0;
+            state.previousCamera = {};
             logging::info(
-                "Custom Godrays renderer activation changed: enabled={}.",
+                "Custom Godrays renderer activation changed: enabled={}, temporalHistoryReset=true.",
                 enabled);
         }
     }
@@ -1068,11 +1079,12 @@ namespace godrays::render
         context->OMSetRenderTargets(1, &rawOutput, nullptr);
         context->OMSetBlendState(nullptr, blendFactor, 0xFFFFFFFFu);
         context->PSSetShader(state.compositeShader.Get(), nullptr, 0);
-        std::array<ID3D11ShaderResourceView*, 4> compositeInputs{
+        std::array<ID3D11ShaderResourceView*, 5> compositeInputs{
             filteredGlareSource,
             state.receiverDepthSource.Get(),
             inputs[0].Get(),
-            sceneColor.Get()
+            sceneColor.Get(),
+            resolvedGlareSource
         };
         context->PSSetShaderResources(
             0,
@@ -1088,7 +1100,7 @@ namespace godrays::render
             compositeConstants.data());
         context->Draw(3, 0);
 
-        constexpr std::array<ID3D11ShaderResourceView*, 4> nullInputs{};
+        constexpr std::array<ID3D11ShaderResourceView*, 5> nullInputs{};
         context->PSSetShaderResources(
             0,
             static_cast<UINT>(nullInputs.size()),
@@ -1103,7 +1115,7 @@ namespace godrays::render
                 std::memory_order_acq_rel)) {
             const auto froxel = state.froxelVolume.snapshot();
             logging::info(
-                "Issued first structured scalar VLS frame: output={}x{}, glare={}x{}/R16F, froxel={}x{}x{}/format{}, volumeDispatches={}, detailSamples=64, detailWeight={}, densityNoiseScale=0.0125, densityContribution=0.5, applyThreshold=0.0078125, applyGamma=1.8, applyGain=0.35, phase=view-neutral, shadows=DFLight-cascade, filters=temporal+bilateral, composite=engine-fogged-scene-plus-shaped-glare, frame={}, temporalFrames={}, historyValid={}.",
+                "Issued first dual-band scalar VLS frame: output={}x{}, glare={}x{}/R16F, froxel={}x{}x{}/format{}, volumeDispatches={}, detailSamples=64, detailWeight={}, densityNoiseScale=0.0125, densityContribution=0.5, applyThreshold=0.0078125, volume=[gamma=1.8,gain=0.35], shafts=[gamma=1.2,gain=0.75,contrastFloor=0.01], phase=view-neutral, shadows=DFLight-cascade, filters=temporal+bilateral, composite=engine-fogged-scene-plus-volume-plus-local-shafts, frame={}, temporalFrames={}, historyValid={}.",
                 state.fullWidth,
                 state.fullHeight,
                 state.halfWidth,

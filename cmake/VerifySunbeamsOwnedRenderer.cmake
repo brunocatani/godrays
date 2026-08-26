@@ -60,12 +60,18 @@ function(godrays_verify_sunbeams_owned_renderer
       "values.densityParameters[2] = 1.0F / 128.0F"
       "values.densityParameters[3] = 1.8F"
       "values.applyParameters[0] = 0.35F"
+      "values.applyParameters[1] = 0.75F"
+      "values.applyParameters[2] = 1.2F"
+      "values.applyParameters[3] = 0.01F"
+      "std::array<ID3D11ShaderResourceView*, 5> compositeInputs"
+      "resolvedGlareSource"
+      "temporalHistoryReset=true"
       "Applied first owned Godrays temporal history frame"
       "fullWidth % 2u != 0"
       "halfWidth % 2u != 0"
       "PSGetShaderResources("
       "PSGetConstantBuffers("
-      "Issued first structured scalar VLS frame")
+      "Issued first dual-band scalar VLS frame")
     string(FIND "${renderer_source}"
       "${required_renderer_text}" found_at)
     if(found_at EQUAL -1)
@@ -111,13 +117,18 @@ function(godrays_verify_sunbeams_owned_renderer
       "cbuffer ImageSpaceConstants : register(b0)"
       "cbuffer SamplingData : register(b1)"
       "Texture2D<float> FilteredGlare"
+      "Texture2D<float> StructuredGlare : register(t4)"
       "Texture2D<float3> SceneColor : register(t3)"
       "glare - max(DensityParameters.z, 0.0f)"
       "pow("
       "max(DensityParameters.w, 1.0e-4f)"
       "max(ApplyParameters.x, 0.0f)"
+      "structuredGlare - glare - max(ApplyParameters.w, 0.0f)"
+      "positiveContrast / contrastReference"
+      "shaftMask"
+      "shaftPower"
       "scene +"
-      "shapedPower * volumeColor * volumeIntensity")
+      "(volumePower + shaftPower) * volumeColor * volumeIntensity")
     string(FIND "${shader_source}" "${required_shader_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR

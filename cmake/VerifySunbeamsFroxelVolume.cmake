@@ -133,6 +133,13 @@ function(godrays_verify_sunbeams_froxel_volume
       "Volumetric lighting no longer preserves all five compute constant buffers")
   endif()
 
+  string(FIND "${state_guard_header}"
+    "pixelResourceSlots = 5" pixel_resource_slots)
+  if(pixel_resource_slots EQUAL -1)
+    message(FATAL_ERROR
+      "Volumetric lighting no longer preserves all five pixel resources")
+  endif()
+
   foreach(forbidden_text IN ITEMS
       "state.raymarchShader"
       "sunbeams_owned_shaders::raymarch"

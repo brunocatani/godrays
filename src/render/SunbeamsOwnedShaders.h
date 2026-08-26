@@ -811,6 +811,7 @@ Texture2D<float> FilteredGlare : register(t0);
 Texture2D<float> ReceiverDepth : register(t1);
 Texture2D<float> FullDepth : register(t2);
 Texture2D<float3> SceneColor : register(t3);
+Texture2D<float> StructuredGlare : register(t4);
 
 struct PixelInput
 {
@@ -868,6 +869,7 @@ float4 main(PixelInput input) : SV_Target0
         abs(1.0f - fullReceiverDepth),
         1.0e-4f);
     float weightedGlare = 0.0f;
+    float weightedStructuredGlare = 0.0f;
     float weightSum = 0.0f;
     [unroll]
     for (uint tap = 0u; tap < 4u; ++tap)
@@ -880,24 +882,41 @@ float4 main(PixelInput input) : SV_Target0
             (0.01f + relativeDifference);
         weightedGlare += weight * FilteredGlare.Load(
             int3(coordinates[tap], 0));
+        weightedStructuredGlare += weight * StructuredGlare.Load(
+            int3(coordinates[tap], 0));
         weightSum += weight;
     }
     const float glare = weightSum > 1.0e-6f ?
         weightedGlare / weightSum : 0.0f;
+    const float structuredGlare = weightSum > 1.0e-6f ?
+        weightedStructuredGlare / weightSum : 0.0f;
     const float adjustedPower = max(
         glare - max(DensityParameters.z, 0.0f),
         0.0f);
-    const float shapedPower = pow(
+    const float volumePower = pow(
         adjustedPower,
         max(DensityParameters.w, 1.0e-4f)) *
         max(ApplyParameters.x, 0.0f);
+    const float positiveContrast = max(
+        structuredGlare - glare - max(ApplyParameters.w, 0.0f),
+        0.0f);
+    const float contrastReference = max(glare * 0.25f, 0.025f);
+    const float shaftMask = saturate(
+        positiveContrast / contrastReference);
+    const float structuredPower = max(
+        structuredGlare - max(DensityParameters.z, 0.0f),
+        0.0f);
+    const float shaftPower = pow(
+        structuredPower,
+        max(ApplyParameters.z, 1.0e-4f)) *
+        shaftMask * max(ApplyParameters.y, 0.0f);
     const float3 scene = max(
         SceneColor.Load(int3(fullCoordinate, 0)),
         0.0f.xxx);
     const float3 volumeColor = max(GlareColor.rgb, 0.0f.xxx);
     const float volumeIntensity = max(SunParams.z, 0.0f);
     const float3 composed = scene +
-        shapedPower * volumeColor * volumeIntensity;
+        (volumePower + shaftPower) * volumeColor * volumeIntensity;
     return float4(composed, 1.0f);
 }
 )";

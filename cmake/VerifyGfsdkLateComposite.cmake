@@ -65,7 +65,7 @@ function(godrays_verify_gfsdk_late_composite
       "installGfsdkLateCompositeHook()"
       "ownsGfsdkLateCompositeHook()"
       "gfsdkLateCompositeSnapshot()"
-      "pixelResourceSlots = 4")
+      "pixelResourceSlots = 5")
     string(FIND "${contract}" "${required_text}" found_at)
     if(found_at EQUAL -1)
       message(FATAL_ERROR
