@@ -99,7 +99,7 @@ namespace
         const auto dfCompositeScene =
             godrays::render::dfCompositeSceneProbeSnapshot();
         godrays::logging::info(
-            "Godrays host snapshot [{}]: started={}, contract={}, configResolved={}, requested={}, settingRecord={}, availability={}, applications={}, reloads=[accepted={},rejected={}].",
+            "Godrays host snapshot [{}]: started={}, contract={}, configResolved={}, requested={}, settingRecord={}, availability={}, applications={}, reloads=[accepted={},rejected={}], hotReload=[started={},running={},events={}].",
             trigger ? trigger : "unknown",
             sunbeams.started,
             sunbeams.contractValid,
@@ -109,7 +109,10 @@ namespace
             sunbeams.availabilityValue,
             sunbeams.applications,
             sunbeams.acceptedReloads,
-            sunbeams.rejectedReloads);
+            sunbeams.rejectedReloads,
+            sunbeams.hotReloadStarted,
+            sunbeams.hotReloadRunning,
+            sunbeams.hotReloadEvents);
         godrays::logging::info(
             "Retained Sunbeams stereo snapshot [{}]: prepared={}, ready={}, enabled={}, compile=0x{:08X}, replacementBytes={}, stockMatches={}, attempts={}, creations={}, failures={}, stockFallbacks={}, fallbackFailures={}.",
             trigger ? trigger : "unknown",
@@ -1044,10 +1047,19 @@ extern "C" __declspec(dllexport) bool F4SEAPI F4SEPlugin_Load(
                 godrays::render::ownsDFLightShadowDiagnosticHook();
         }
 
+        const auto configHotReloadStarted =
+            godrays::runtime::startSunbeamsAvailabilityHotReload(
+                &godrays::render::setSunbeamsOwnedRendererEnabled);
+        if (!configHotReloadStarted) {
+            godrays::logging::critical(
+                "FO4VRGodrays.ini hot reload could not start; the startup policy remains active for this session.");
+        }
+
         godrays::logging::info(
-            "FO4VR Godrays loaded: retainedWorldProjection={}, retainedStereoReplacement={}, stereo depth reconstruction, native DFLight shadow projection, weather/cell Godrays data, and bounded dual-context GFSDK restoration are initialized.",
+            "FO4VR Godrays loaded: retainedWorldProjection={}, retainedStereoReplacement={}, configHotReload={}, stereo depth reconstruction, native DFLight shadow projection, weather/cell Godrays data, and bounded dual-context GFSDK restoration are initialized.",
             sunbeamsWorldInstalled,
-            sunbeamsWorldInstalled);
+            sunbeamsWorldInstalled,
+            configHotReloadStarted);
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

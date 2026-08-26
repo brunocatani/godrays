@@ -8,10 +8,12 @@
 #include <ShlObj.h>
 
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <thread>
 
 namespace godrays::runtime
 {
@@ -23,7 +25,45 @@ namespace godrays::runtime
         constexpr std::uintptr_t sunbeamsAvailabilityRva = 0x0689AC94;
         constexpr std::uintptr_t sunbeamsConsumerRva = 0x0288D156;
         constexpr std::size_t maximumConfigSize = 1024 * 1024;
+        constexpr auto configChangeDebounce = std::chrono::milliseconds(100);
+        constexpr DWORD configChangeWaitMilliseconds = 250;
         constexpr char sunbeamsSettingName[] = "bUseSunbeams:Display";
+
+        class ChangeNotification final
+        {
+        public:
+            explicit ChangeNotification(const HANDLE handle) noexcept :
+                handle_(handle)
+            {}
+
+            ~ChangeNotification()
+            {
+                if (valid()) {
+                    (void)FindCloseChangeNotification(handle_);
+                }
+            }
+
+            ChangeNotification(ChangeNotification&& other) noexcept :
+                handle_(std::exchange(other.handle_, INVALID_HANDLE_VALUE))
+            {}
+
+            ChangeNotification& operator=(ChangeNotification&&) = delete;
+            ChangeNotification(const ChangeNotification&) = delete;
+            ChangeNotification& operator=(const ChangeNotification&) = delete;
+
+            [[nodiscard]] bool valid() const noexcept
+            {
+                return handle_ != nullptr && handle_ != INVALID_HANDLE_VALUE;
+            }
+
+            [[nodiscard]] HANDLE get() const noexcept
+            {
+                return handle_;
+            }
+
+        private:
+            HANDLE handle_{ INVALID_HANDLE_VALUE };
+        };
 
         [[nodiscard]] bool readableRange(
             const void* address,
@@ -76,6 +116,74 @@ namespace godrays::runtime
                 return value;
             }
 
+            [[nodiscard]] bool startHotReload(
+                const GodraysPolicyConsumer consumer) noexcept
+            {
+                std::scoped_lock lock(mutex_);
+                if (hotReloadStarted_) {
+                    return hotReloadRunning_.load(
+                        std::memory_order_acquire);
+                }
+                if (!started_ || !contractValid_ || configPath_.empty() ||
+                    !consumer) {
+                    return false;
+                }
+
+                ChangeNotification notification{
+                    FindFirstChangeNotificationW(
+                        configPath_.parent_path().c_str(),
+                        FALSE,
+                        FILE_NOTIFY_CHANGE_FILE_NAME |
+                            FILE_NOTIFY_CHANGE_SIZE |
+                            FILE_NOTIFY_CHANGE_LAST_WRITE) };
+                if (!notification.valid()) {
+                    logging::critical(
+                        "Could not create FO4VRGodrays.ini change notification: error={}.",
+                        GetLastError());
+                    return false;
+                }
+
+                policyConsumer_ = consumer;
+                policyConsumer_(activePolicy_.enabled);
+                try {
+                    hotReloadRunning_.store(
+                        true,
+                        std::memory_order_release);
+                    hotReloadThread_ = std::jthread(
+                        [this,
+                         notification = std::move(notification)](
+                            const std::stop_token stopToken) mutable noexcept {
+                            monitorConfigChanges(
+                                stopToken,
+                                std::move(notification));
+                        });
+                } catch (const std::exception& error) {
+                    hotReloadRunning_.store(
+                        false,
+                        std::memory_order_release);
+                    policyConsumer_ = nullptr;
+                    logging::critical(
+                        "Could not start FO4VRGodrays.ini hot reload: {}.",
+                        error.what());
+                    return false;
+                } catch (...) {
+                    hotReloadRunning_.store(
+                        false,
+                        std::memory_order_release);
+                    policyConsumer_ = nullptr;
+                    logging::critical(
+                        "Could not start FO4VRGodrays.ini hot reload: unknown thread creation failure.");
+                    return false;
+                }
+
+                hotReloadStarted_ = true;
+                logging::info(
+                    "FO4VRGodrays.ini hot reload started: config='{}', debounceMs={}.",
+                    configPath_.string(),
+                    configChangeDebounce.count());
+                return true;
+            }
+
             [[nodiscard]] bool start() noexcept
             {
                 std::scoped_lock lock(mutex_);
@@ -92,7 +200,7 @@ namespace godrays::runtime
                 configPath_ = resolveConfigPath();
                 if (!configPath_.empty()) {
                     ensureConfigExists();
-                    reloadIfChanged(true);
+                    (void)reloadIfChanged(true);
                 } else {
                     logging::warn(
                         "Godrays host gate could not resolve FO4VRGodrays.ini; built-in bEnableGodrays=1 remains active.");
@@ -115,7 +223,7 @@ namespace godrays::runtime
                     return;
                 }
                 if (!configPath_.empty()) {
-                    reloadIfChanged(false);
+                    (void)reloadIfChanged(false);
                 }
                 applyPolicy();
             }
@@ -152,6 +260,10 @@ namespace godrays::runtime
                     .applications = applications_,
                     .acceptedReloads = acceptedReloads_,
                     .rejectedReloads = rejectedReloads_,
+                    .hotReloadEvents = hotReloadEvents_,
+                    .hotReloadStarted = hotReloadStarted_,
+                    .hotReloadRunning = hotReloadRunning_.load(
+                        std::memory_order_acquire),
                 };
                 if (!contractValid_) {
                     return result;
@@ -173,6 +285,64 @@ namespace godrays::runtime
 
         private:
             SunbeamsAvailabilityGate() = default;
+
+            void monitorConfigChanges(
+                const std::stop_token stopToken,
+                ChangeNotification notification) noexcept
+            {
+                while (!stopToken.stop_requested()) {
+                    const auto waitResult = WaitForSingleObject(
+                        notification.get(),
+                        configChangeWaitMilliseconds);
+                    if (waitResult == WAIT_TIMEOUT) {
+                        continue;
+                    }
+                    if (waitResult != WAIT_OBJECT_0) {
+                        logging::critical(
+                            "FO4VRGodrays.ini hot reload stopped after change-notification wait failure: result={}, error={}.",
+                            waitResult,
+                            GetLastError());
+                        break;
+                    }
+                    if (!FindNextChangeNotification(notification.get())) {
+                        logging::critical(
+                            "FO4VRGodrays.ini hot reload stopped because the directory notification could not be rearmed: error={}.",
+                            GetLastError());
+                        break;
+                    }
+
+                    std::this_thread::sleep_for(configChangeDebounce);
+                    if (!stopToken.stop_requested()) {
+                        applyHotReloadFromDisk();
+                    }
+                }
+                hotReloadRunning_.store(false, std::memory_order_release);
+            }
+
+            void applyHotReloadFromDisk() noexcept
+            {
+                GodraysPolicyConsumer consumer{};
+                bool enabled{};
+                {
+                    std::scoped_lock lock(mutex_);
+                    if (!started_ || !contractValid_ ||
+                        configPath_.empty() ||
+                        !reloadIfChanged(false)) {
+                        return;
+                    }
+                    applyPolicy();
+                    enabled = activePolicy_.enabled;
+                    consumer = policyConsumer_;
+                    ++hotReloadEvents_;
+                }
+
+                if (consumer) {
+                    consumer(enabled);
+                }
+                logging::info(
+                    "Applied FO4VRGodrays.ini hot reload: bEnableGodrays={}.",
+                    enabled);
+            }
 
             [[nodiscard]] bool validateContract() noexcept
             {
@@ -312,7 +482,7 @@ namespace godrays::runtime
                 }
             }
 
-            void reloadIfChanged(const bool force) noexcept
+            [[nodiscard]] bool reloadIfChanged(const bool force) noexcept
             {
                 try {
                     std::error_code timeError;
@@ -323,11 +493,11 @@ namespace godrays::runtime
                         publishRejection(
                             "could not inspect FO4VRGodrays.ini: " +
                             timeError.message());
-                        return;
+                        return false;
                     }
                     if (!force && acceptedWriteTime_ &&
                         *acceptedWriteTime_ == writeTime) {
-                        return;
+                        return false;
                     }
 
                     std::error_code sizeError;
@@ -340,19 +510,19 @@ namespace godrays::runtime
                                 "could not size FO4VRGodrays.ini: " +
                                     sizeError.message() :
                                 "FO4VRGodrays.ini exceeds the 1 MiB safety limit");
-                        return;
+                        return false;
                     }
                     std::ifstream input(configPath_, std::ios::binary);
                     if (!input) {
                         publishRejection("could not open FO4VRGodrays.ini");
-                        return;
+                        return false;
                     }
                     std::string source{
                         std::istreambuf_iterator<char>(input),
                         std::istreambuf_iterator<char>{} };
                     if (!input.eof() && input.fail()) {
                         publishRejection("could not read FO4VRGodrays.ini");
-                        return;
+                        return false;
                     }
 
                     std::error_code stableTimeError;
@@ -368,14 +538,14 @@ namespace godrays::runtime
                         stableWriteTime != writeTime ||
                         stableSize != sizeBefore || source.size() != sizeBefore) {
                         publishRejection(
-                            "FO4VRGodrays.ini changed while it was being read; retrying on the next game lifecycle event");
-                        return;
+                            "FO4VRGodrays.ini changed while it was being read; retrying on the next change notification or game lifecycle event");
+                        return false;
                     }
 
                     const auto parsed = config::parseGodraysPolicy(source);
                     if (!parsed.policy) {
                         publishRejection(parsed.diagnostic);
-                        return;
+                        return false;
                     }
                     const auto changed = *parsed.policy != activePolicy_;
                     activePolicy_ = *parsed.policy;
@@ -387,11 +557,13 @@ namespace godrays::runtime
                             "Accepted FO4VRGodrays.ini policy: bEnableGodrays={}.",
                             activePolicy_.enabled);
                     }
+                    return changed;
                 } catch (const std::exception& error) {
                     publishRejection(error.what());
                 } catch (...) {
                     publishRejection("unknown FO4VRGodrays.ini reload failure");
                 }
+                return false;
             }
 
             void publishRejection(const std::string& diagnostic) noexcept
@@ -432,16 +604,29 @@ namespace godrays::runtime
             std::uint64_t applications_{};
             std::uint64_t acceptedReloads_{};
             std::uint64_t rejectedReloads_{};
+            std::uint64_t hotReloadEvents_{};
+            GodraysPolicyConsumer policyConsumer_{};
+            std::atomic_bool hotReloadRunning_{};
+            bool hotReloadStarted_{};
             bool started_{};
             bool contractValid_{};
             bool originalSettingValue_{};
             bool originalAvailabilityValue_{};
+            // Destroyed first so shutdown requests stop and joins before any
+            // state used by the watcher is destroyed.
+            std::jthread hotReloadThread_;
         };
     }
 
     bool startSunbeamsAvailabilityGate() noexcept
     {
         return SunbeamsAvailabilityGate::get().start();
+    }
+
+    bool startSunbeamsAvailabilityHotReload(
+        const GodraysPolicyConsumer consumer) noexcept
+    {
+        return SunbeamsAvailabilityGate::get().startHotReload(consumer);
     }
 
     void restoreSunbeamsAvailabilityGate() noexcept

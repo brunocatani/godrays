@@ -49,11 +49,22 @@ function(godrays_verify_sunbeams_availability_gate
       "L\"My Games\" / L\"Fallout4VR\""
       "L\"FO4VRGodrays.ini\""
       "maximumConfigSize = 1024 * 1024"
+      "configChangeDebounce = std::chrono::milliseconds(100)"
       "stableWriteTime != writeTime"
       "source.size() != sizeBefore"
       "parseGodraysPolicy("
       "godraysPolicyTemplate()"
+      "GodraysPolicyConsumer"
+      "ChangeNotification"
+      "FindFirstChangeNotificationW("
+      "FindNextChangeNotification("
+      "WaitForSingleObject("
+      "std::jthread"
+      "monitorConfigChanges("
+      "applyHotReloadFromDisk()"
+      "consumer(enabled)"
       "startSunbeamsAvailabilityGate()"
+      "startSunbeamsAvailabilityHotReload("
       "restoreSunbeamsAvailabilityGate()"
       "refreshSunbeamsAvailabilityGate()"
       "setSunbeamsOwnedRendererEnabled(")
@@ -83,8 +94,6 @@ function(godrays_verify_sunbeams_availability_gate
       "Data/F4SE/Plugins"
       "profiles/"
       "modlist.txt"
-      "std::thread"
-      "std::jthread"
       "CreateThread(")
     string(FIND "${gate}" "${forbidden_text}" found_at)
     if(NOT found_at EQUAL -1)
@@ -134,6 +143,16 @@ function(godrays_verify_sunbeams_availability_gate
       NOT renderer_policy_at LESS bootstrap_at)
     message(FATAL_ERROR
       "Godrays host contract regression: gate and renderer policy must publish after F4SE initialization and before renderer interception")
+  endif()
+
+  string(FIND "${load_source}"
+    "RegisterListener(onF4SEMessage)" listener_at)
+  string(FIND "${load_source}"
+    "startSunbeamsAvailabilityHotReload(" hot_reload_at)
+  if(listener_at EQUAL -1 OR hot_reload_at EQUAL -1 OR
+      NOT listener_at LESS hot_reload_at)
+    message(FATAL_ERROR
+      "Godrays hot-reload contract regression: the config watcher must start only after F4SE listener ownership is established")
   endif()
 endfunction()
 
