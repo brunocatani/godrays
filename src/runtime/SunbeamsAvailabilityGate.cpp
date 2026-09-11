@@ -436,8 +436,8 @@ namespace godrays::runtime
                     const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)>
                         documents{ documentsPath, &CoTaskMemFree };
                     return std::filesystem::path(documents.get()) /
-                        L"My Games" / L"Fallout4VR" /
-                        L"FO4VRGodrays.ini";
+                        L"My Games" / L"Fallout4VR" / L"Mods_Config" /
+                        L"FO4VRGodrays" / L"FO4VRGodrays.ini";
                 } catch (...) {
                     return {};
                 }

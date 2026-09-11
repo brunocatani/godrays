@@ -47,6 +47,8 @@ function(godrays_verify_sunbeams_availability_gate
       "bEnableGodrays"
       "FOLDERID_Documents"
       "L\"My Games\" / L\"Fallout4VR\""
+      "L\"Mods_Config\""
+      "L\"FO4VRGodrays\""
       "L\"FO4VRGodrays.ini\""
       "maximumConfigSize = 1024 * 1024"
       "configChangeDebounce = std::chrono::milliseconds(100)"
