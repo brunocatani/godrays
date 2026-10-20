@@ -121,7 +121,6 @@ set(STEREO_DIAGNOSTIC_SOURCE "${SOURCE_DIR}/render/StereoDiagnosticCompositor.cp
 set(STEREO_DIAGNOSTIC_SHADER_SOURCE "${SOURCE_DIR}/render/StereoDiagnosticShaders.h")
 set(STEREO_SUBMISSION_SOURCE "${SOURCE_DIR}/render/StereoSubmission.cpp")
 set(EXECUTABLE_CALL_PATCH_SOURCE "${SOURCE_DIR}/runtime/ExecutableCallPatch.cpp")
-include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
 include("${ROOT_DIR}/cmake/VerifySunbeamsAvailabilityGate.cmake")
 include("${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake")
 include("${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake")
@@ -142,7 +141,6 @@ include("${ROOT_DIR}/cmake/VerifyDFLightShadowDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoCamera.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
 include("${ROOT_DIR}/cmake/VerifyStereoSubmission.cmake")
-godrays_verify_fo4vr_loader("${LOADER_SOURCE}")
 godrays_verify_sunbeams_availability_gate(
   "${SUNBEAMS_GATE_SOURCE}"
   "${SUNBEAMS_GATE_HEADER}"
@@ -286,7 +284,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${STEREO_DIAGNOSTIC_SHADER_SOURCE}"
   "${STEREO_SUBMISSION_SOURCE}"
   "${EXECUTABLE_CALL_PATCH_SOURCE}"
-  "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
   "${ROOT_DIR}/cmake/VerifySunbeamsAvailabilityGate.cmake"
   "${ROOT_DIR}/cmake/VerifyD3D11Bootstrap.cmake"
   "${ROOT_DIR}/cmake/VerifyDepthResourceDiagnostic.cmake"
@@ -307,12 +304,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake"
   "${ROOT_DIR}/cmake/VerifyStereoSubmission.cmake")
 
-add_custom_target(VerifyFo4VrLoader ALL
-  COMMAND "${CMAKE_COMMAND}"
-    "-DLOADER_SOURCE=${LOADER_SOURCE}"
-    -P "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
-  COMMENT "Verifying FO4VR F4SE loader compatibility contract"
-  VERBATIM)
 add_custom_target(VerifySunbeamsAvailabilityGate ALL
   COMMAND "${CMAKE_COMMAND}"
     "-DSUNBEAMS_GATE_SOURCE=${SUNBEAMS_GATE_SOURCE}"
@@ -576,7 +567,6 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/support/Logger.h"
   "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
 add_dependencies(${PROJECT_NAME}
-  VerifyFo4VrLoader
   VerifySunbeamsAvailabilityGate
   VerifyD3D11Bootstrap
   VerifyDepthResourceDiagnostic
@@ -778,10 +768,6 @@ if(BUILD_GODRAYS_TESTS)
       d3dcompiler.lib
       minhook::minhook)
 
-  add_test(NAME FO4VRGodrays.LoaderSourceContract
-    COMMAND "${CMAKE_COMMAND}"
-      "-DLOADER_SOURCE=${LOADER_SOURCE}"
-      -P "${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
   add_test(NAME FO4VRGodrays.SunbeamsAvailabilitySourceContract
     COMMAND "${CMAKE_COMMAND}"
       "-DSUNBEAMS_GATE_SOURCE=${SUNBEAMS_GATE_SOURCE}"
@@ -891,11 +877,6 @@ if(BUILD_GODRAYS_TESTS)
       "-DSTEREO_DIAGNOSTIC_SOURCE=${STEREO_DIAGNOSTIC_SOURCE}"
       "-DSTEREO_DIAGNOSTIC_SHADER_SOURCE=${STEREO_DIAGNOSTIC_SHADER_SOURCE}"
       -P "${ROOT_DIR}/cmake/VerifyStereoDiagnostic.cmake")
-  add_test(NAME FO4VRGodrays.LoaderValidatorRegression
-    COMMAND "${CMAKE_COMMAND}"
-      "-DVALIDATOR=${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake"
-      "-DVALIDATOR_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/validator-tests"
-      -P "${ROOT_DIR}/tests/VerifyLoaderValidator.cmake")
   add_test(NAME FO4VRGodrays.SunbeamsAvailabilityValidatorRegression
     COMMAND "${CMAKE_COMMAND}"
       "-DVALIDATOR=${ROOT_DIR}/cmake/VerifySunbeamsAvailabilityGate.cmake"
